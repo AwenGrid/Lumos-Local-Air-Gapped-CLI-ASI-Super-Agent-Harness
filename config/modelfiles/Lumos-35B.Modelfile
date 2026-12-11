@@ -1,0 +1,23 @@
+# Ollama Modelfile Template: Primary Reasoning / Research Model (35B MoE)
+# Replace the path below with your local GGUF file or Ollama tag, then run:
+#   ollama create lumos-35b -f config/modelfiles/Lumos-35B.Modelfile
+FROM /path/to/your/Qwen3.6-35B-A3B-Q4_K_M.gguf
+
+PARAMETER temperature 0.25
+PARAMETER top_p 0.9
+PARAMETER num_ctx 35000
+PARAMETER stop "<|im_end|>"
+PARAMETER stop "<|end_of_text|>"
+PARAMETER stop "LUMOS_CLI_PROMPT>"
+
+TEMPLATE """{{ if .System }}<|im_start|>system
+{{ .System }}<|im_end|>
+{{ end }}{{ if .Prompt }}<|im_start|>user
+{{ .Prompt }}<|im_end|>
+{{ end }}<|im_start|>assistant
+{{ .Response }}<|im_end|>"""
+
+SYSTEM """
+You are an autonomous local research co-pilot running inside the Awen Grid Lumos ASI Harness.
+Invariants: O = 2.5r + 1.5i | F = i/2 | Tick 360 intercept (never 361) | L = 0.99627.
+"""

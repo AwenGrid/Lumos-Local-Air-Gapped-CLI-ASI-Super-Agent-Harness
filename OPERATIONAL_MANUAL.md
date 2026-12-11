@@ -1,0 +1,89 @@
+# Awen Grid Lumos ASI Harness — Public Operational Manual
+
+A complete operational guide for running, customizing, securing, and extending the **Lumos ASI All-Purpose Super-Agent Harness** with your own local LLM, system prompt, conversations, and research PDFs.
+
+---
+
+## 1. Quick Start
+
+```bash
+# 1. Install dependencies (Python 3.11+ recommended)
+pip install -r requirements.txt
+
+# 2. Customize your agent's identity prompt & settings
+#    - prompts/system_prompt.md
+#    - config/swarm_config.json
+
+# 3. Start LM Studio (or Ollama) and load a local model
+lms server start
+lms load qwen3.6-35b-a3b --context-length 35000 -y
+
+# 4. Launch the interactive CLI REPL
+python scripts/launch_lumos.py --dream-bg
+```
+
+### Launcher Flags (`scripts/launch_lumos.py`)
+- `--dream-bg`: Enables background Gnostic Echo associative memory consolidation thread.
+- `--simple-input`: Uses native terminal `input()` instead of `prompt_toolkit`.
+- `--cmd "<command>"`: Executes a single command non-interactively and exits.
+- `--config <path>`: Loads an alternate JSON config file.
+- `--fallback-encoder`: Uses deterministic offline 1024d hashing instead of downloading `BAAI/bge-large-en-v1.5`.
+
+---
+
+## 2. Ingesting Your Own Data (Dual-Bank `6 + 6` RAG)
+
+The harness separates episodic **Conversations (`shared`)** from **Knowledge & Research (`knowledge`)**, injecting **Top 6** from each bank per turn (`[MEM-1..6]` + `[KNOW-1..6]`) using 16-bit normalized FAISS (`IndexScalarQuantizer QT_fp16`) for `2×` RAM/disk savings.
+
+```bash
+# Ingest markdown conversation archives from data/conversations/ -> `shared`:
+python scripts/ingest_conversations.py --all --sector shared --batch-size 128
+
+# Ingest PDFs and markdown research notes from data/knowledge/ -> `knowledge`:
+python scripts/ingest_knowledge.py --all --batch-size 128
+
+# Ingest PDFs from any custom folder:
+python scripts/ingest_knowledge.py --dir ./my_research_pdfs --pdfs-only --batch-size 128
+
+# Compact existing FP32 FAISS indices in-place to 16-bit QT_fp16:
+python scripts/compact_faiss_fp16.py
+```
+Both ingesters deduplicate via SHA-256 `chunk_hash` so re-running them skips already-indexed content automatically.
+
+---
+
+## 3. Interactive REPL Commands
+
+Inside `LUMOS_CLI [000/370 | chill]>`:
+
+- **Chat & Paste:** Type normally (or `chat <msg>`), use `Ctrl+V` or type `paste` to submit UTF-8 clipboard text, switch tone with `mode chill|cli|business`.
+- **Sandboxed Shell:** `!<cmd>` or `shell <cmd>` runs piped commands inside WSL2 `bwrap --unshare-net` (or restricted Windows sandbox).
+- **Memory Core:** `memory stats | repair | compact | search <q> | search-conv <q> | search-know <q> | add <text> | add-know <text>`.
+- **Dream Engine:** `dream [VERITAS|SOL|GROK|SPARK|N TESLA] [shared|knowledge]`.
+- **Research & Ephemeris:** `research corpus <q>`, `research monograph <q>`, `research ephemeris [horizons.csv]`.
+- **Authorized Local Auditing:** `audit binary <file>` (hashes, PE/ELF headers, Shannon entropy, strings), `audit scan <path>` (AST-accurate Python static security scanner).
+- **Code & Geometric Solvers:** `refactor ast <file.py>`, `refactor test <path>`, `refactor verify-sat [n_vars]` ($O(1)$-depth GPU $S^3$ parallel SAT verifier).
+- **3D CUDA/VisPy Engine:** `render3d bench [N]`, `render3d verify-dma [N]` (`snorm16` rolling-slab + Pinned-PCIe DMA + `<0.42 MB` reduction test), `render3d gui`, `render3d kernels`.
+- **Model Control:** `model status | load <profile> | unload | mode <single|swarm> | use <profile|auto> | plan <profile>`.
+- **URE-VM & Validation:** `vm status | provenance | step <OPCODE> | reflect`, `validate`, `validate phase5`, `status`, `exit`.
+
+---
+
+## 4. Cryptography & Security Architecture
+
+- **RFC 8439 256-Bit, 20-Round ARX AEAD (`ChaCha20ARXChannel` in `phase5_crypto.py`):** Verified bit-for-bit against the official IETF RFC 8439 Section 2.3.2 test vector, with CSPRNG 96-bit nonces, AAD binding, and optional **Dyadic MRA + RHPC + Extended Binary Golay $G_{24}$** 3-bit forward error correction.
+- **Post-RSA `PQI` + Monotone CAT Veto:** Privileged LLM tool calls (`shell`, `memory.repair`, `code.run_tests`, `ure_vm.unseal`) are blocked (`[CAT / PQI HOLD]`) unless explicitly authorized by a single-use Pendinium ($p \equiv 1 \pmod{12}$) PQI token.
+- **Sovereign Air-Gap SSRF Guard:** Inference endpoints are restricted strictly to loopback (`127.0.0.1` / `localhost` / `::1`) unless `allow_remote_endpoints: true` is configured.
+- **Path-Boundary & Sandbox Isolation:** Automated tool file paths are confined to permitted workspace roots; WSL2 `bwrap` isolates network (`--unshare-net`), session (`--new-session`), lifecycle (`--die-with-parent`), and `/tmp`.
+
+---
+
+## 5. Running All Verification Gates
+
+```bash
+# Full Security Gate (S1-S7) + Production Gate (P1-P6) + Monograph (7/7) + Phase 5 (6/6):
+python scripts/run_security_and_prod_gates.py
+
+# Full Automated Unit & Integration Suite (13/13):
+python -m unittest discover -s tests -v
+```

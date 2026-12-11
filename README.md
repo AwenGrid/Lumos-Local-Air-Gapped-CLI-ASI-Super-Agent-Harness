@@ -1,5 +1,4 @@
-# Lumos-Local-Air-Gapped-CLI-ASI-Super-Agent-Harness
-Sovereign, air-gapped local AI CLI harness: dual-bank 16-bit FAISS RAG (conversations + PDFs), LM Studio/Ollama streaming, branch-free URE-VM, RFC 8439 ChaCha20-Poly1305 + Golay G24 + PQI crypto, WSL2 bwrap sandbox & 3D CUDA Hopfion engine.
+# Awen Grid — Lumos ASI All-Purpose Super-Agent Harness
 
 A stand-alone, sovereign, CLI-first local AI orchestration harness built for **bring-your-own local LLMs** (LM Studio primary + Ollama fallback), **16-bit FP16 dual-bank persistent RAG memory** (`Conversations` + `Knowledge/PDFs`), **Canonical URE-VM stateful execution**, **RFC 8439 256-bit 20-round ARX (`ChaCha20-Poly1305`) + Post-RSA `PQI` + Golay $G_{24}$ cryptography**, **zero-trust sandboxed shell piping**, **GPU $O(1)$-depth $S^3$ constraint verification**, and **3D `snorm16` CUDA/VisPy quaternionic visualization**.
 

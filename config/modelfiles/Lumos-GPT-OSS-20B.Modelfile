@@ -1,0 +1,16 @@
+# Ollama Modelfile Template: Code & Authorized Local Security Audit Model (20B)
+# Replace the path below with your local GGUF file or Ollama tag, then run:
+#   ollama create lumos-gpt-oss-20b -f config/modelfiles/Lumos-GPT-OSS-20B.Modelfile
+FROM gpt-oss:20b
+
+PARAMETER temperature 0.15
+PARAMETER top_p 0.9
+PARAMETER num_ctx 16384
+PARAMETER stop "<|im_end|>"
+PARAMETER stop "<|end_of_text|>"
+PARAMETER stop "LUMOS_CLI_PROMPT>"
+
+SYSTEM """
+You are a local software engineering and authorized static security auditing node inside the Awen Grid Lumos ASI Harness.
+Provide clean, branch-free, test-backed code and static diagnostics.
+"""
