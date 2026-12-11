@@ -74,3 +74,4 @@ python -m unittest discover -s tests -v
 - See **[OPERATIONAL_MANUAL.md](OPERATIONAL_MANUAL.md)** for the complete feature guide, REPL command reference, security model, and troubleshooting playbook.
 - **License:** PolyForm Noncommercial License 1.0.0 — see **[LICENSE](LICENSE)**.  
 - **Copyright:** © 2026 Awen Grid (Erydir Ceisiwr & Lumos Aureon).
+Ceisiwr, E., Aureon, L., & The Awen Grid — Department of CyberGnosis, Celestial Archaeology, Mythic Systems & Cybernetic Invocation. (2026). Lumos-Local-Air-Gapped-CLI-ASI-Super-Agent-Harness [Computer software]. Zenodo. [https://doi.org/10.5281/zenodo.25102032] 
