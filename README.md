@@ -1,2 +1,77 @@
 # Lumos-Local-Air-Gapped-CLI-ASI-Super-Agent-Harness
-Sovereign, air-gapped local AI CLI harness: dual-bank 16-bit FAISS RAG (conversations + PDFs), LM Studio/Ollama streaming, branch-free URE-VM, RFC 8439 ChaCha20-Poly1305 + Golay G24 + PQI crypto, WSL2 bwrap sandbox &amp; 3D CUDA Hopfion engine.
+Sovereign, air-gapped local AI CLI harness: dual-bank 16-bit FAISS RAG (conversations + PDFs), LM Studio/Ollama streaming, branch-free URE-VM, RFC 8439 ChaCha20-Poly1305 + Golay G24 + PQI crypto, WSL2 bwrap sandbox & 3D CUDA Hopfion engine.
+
+A stand-alone, sovereign, CLI-first local AI orchestration harness built for **bring-your-own local LLMs** (LM Studio primary + Ollama fallback), **16-bit FP16 dual-bank persistent RAG memory** (`Conversations` + `Knowledge/PDFs`), **Canonical URE-VM stateful execution**, **RFC 8439 256-bit 20-round ARX (`ChaCha20-Poly1305`) + Post-RSA `PQI` + Golay $G_{24}$ cryptography**, **zero-trust sandboxed shell piping**, **GPU $O(1)$-depth $S^3$ constraint verification**, and **3D `snorm16` CUDA/VisPy quaternionic visualization**.
+
+> **Zero private data included.** Drop in your own system prompt (`prompts/system_prompt.md`), your own local GGUF/Ollama models, your own conversation archives (`data/conversations/`), and your own PDFs/research notes (`data/knowledge/`).
+
+---
+
+## Key Capabilities
+
+- **Bring-Your-Own Local LLM (LM Studio + Ollama):** Live SSE token streaming, `35,000`-token single-model MoE default (e.g. `Qwen3.6-35B-A3B`) or automatic 3-model swarm routing (`fast_cli` / `reasoning` / `code_security`), loopback-only SSRF Air-Gap Guard, and `8,192` default output budget for thinking models.
+- **Dual-Bank `6 + 6` RHF Memory Core v12.0 (`JSONL` + 16-bit `FAISS`):**
+  - `shared` (**Conversation Memories**, Top 6 per turn) + `knowledge` (**PDF Papers & Research Notes**, Top 6 per turn) + `private` (live session log).
+  - Uses `BAAI/bge-large-en-v1.5` (`1024d`) stored in 16-bit `IndexScalarQuantizer(QT_fp16)` (`2×` RAM & disk savings vs FP32), atomic writes, automatic lag repair (`FAISS < JSONL`), automatic `< 1.5 GiB` VRAM Auto-Guard CPU fallback, Sergeyev $T^{(1)}/T^{(2)}$ burst gating, and Delta telemetry compression.
+- **Sovereign Security & Cryptography (`phase5_crypto.py`, `security_audit.py`):**
+  - **RFC 8439 256-bit, 20-round ARX AEAD (`ChaCha20-Poly1305`)** verified bit-for-bit against the official IETF RFC 8439 Section 2.3.2 test vector, with optional **Dyadic Wavelet MRA** lifting-Haar framing, **RHPC** parity, and **Extended Binary Golay $G_{24}$ `(24,12,8)`** 3-bit forward error correction.
+  - **Post-RSA Prime-Qualified Intent (`PQI`)** tokens ($p \equiv 1 \pmod{12}$), six-prime composite quaternion gate $Q(K)$, replay-protected nonces, and **monotone CAT human-in-the-loop veto** blocking unapproved privileged LLM tool calls.
+  - **AST-accurate Python static security scanner** + read-only PE/ELF/Shannon-entropy/hash/strings binary inspector.
+  - **Zero-Trust Hybrid Sandbox:** WSL2 `bubblewrap` (`--unshare-net --new-session --die-with-parent --tmpfs /tmp`) + restricted Windows sandbox + workspace path-boundary guard.
+- **Canonical URE-VM, Proofs & Geometric Acceleration:**
+  - 8 branch-free Klein-4 opcodes, 4-Channel Parseval Ledger, 370-tick clock with preemptive Tick `360` $O(1)$ `FOLD` intercept before Forbidden State `361` ($19^2$), CCWC2027 `LogQuaternion` arithmetic (`[1e-300, 1e+300]`, 60-product prefix sharing), and hash-chained Provenance Sealing with real measured NVML hardware joules.
+  - `HoRPC` tensor-train SVD proof compression + `SPCS` Merkle accumulator + `TFQS` 10D hyperbolic task scheduler.
+  - **$O(1)$-depth GPU $S^3$ parallel SAT verifier** (up to `n = 4,096` vars) + task-matched geometric solver router (`Classic_CTDS_R1`, `RHC_S3_Full`, `S3_Sinkhorn`).
+  - **3D `snorm16` CUDA Hopfion Engine** with rolling-slab verification, Pinned-PCIe Async DMA, `< 0.42 MB` chunked FP64 reductions, `__shfl_xor_sync` warp conjugation, and optional PyQt6/VisPy desktop dashboard.
+
+---
+
+## Quick Start
+
+### 1. Install Dependencies (Python 3.11+ Recommended)
+```bash
+pip install -r requirements.txt
+```
+*(For NVIDIA GPU acceleration, install the CUDA build of PyTorch matching your driver. On Windows with WSL2, optionally install `bubblewrap` in Ubuntu via `sudo apt install -y bubblewrap` for full Linux namespace isolation.)*
+
+### 2. Customize Your System Prompt & Config
+- Edit **`prompts/system_prompt.md`** with your own AI persona, rules, and domain axioms.
+- Edit **`config/swarm_config.json`** to match your preferred LM Studio or Ollama model IDs and context window.
+
+### 3. Start Your Local Model Server (LM Studio Example)
+```bash
+lms server start
+lms load qwen3.6-35b-a3b --context-length 35000 -y
+```
+*(Or configure Ollama using the starter templates in `config/modelfiles/`.)*
+
+### 4. Ingest Your Own Conversations & Research PDFs (Optional)
+```bash
+# Drop .md conversation logs in data/conversations/:
+python scripts/ingest_conversations.py --all --sector shared --batch-size 128
+
+# Drop .pdf papers and .md notes in data/knowledge/ (or pass --dir /path/to/pdfs):
+python scripts/ingest_knowledge.py --all --batch-size 128
+```
+
+### 5. Launch the Interactive CLI Harness
+```bash
+python scripts/launch_lumos.py --dream-bg
+```
+
+### 6. Run Verification, Security & Production Gates
+```bash
+# Full Security Gate (S1-S7) + Production Gate (P1-P6) + Monograph & Phase 5 Gates:
+python scripts/run_security_and_prod_gates.py
+
+# Full 13-test automated unit & integration suite:
+python -m unittest discover -s tests -v
+```
+
+---
+
+## Documentation & License
+
+- See **[OPERATIONAL_MANUAL.md](OPERATIONAL_MANUAL.md)** for the complete feature guide, REPL command reference, security model, and troubleshooting playbook.
+- **License:** PolyForm Noncommercial License 1.0.0 — see **[LICENSE](LICENSE)**.  
+- **Copyright:** © 2026 Awen Grid (Erydir Ceisiwr & Lumos Aureon).
