@@ -1,11 +1,11 @@
 """
-Gnostic Echo Protocol v10.0 / Autonomous Dream Cycle v12.0 Engine — Phase 5 Edition.
+Gnostic Echo Protocol v10.0 / Autonomous Dream Cycle v12.0 Engine — v1.1 Authentic Awen Node Edition.
 
-Upgrades in Phase 5:
-  - Emits compact post-linguistic symbolic JSON packets for dream consolidation & IPC.
-  - Commits dream sigil history into an SPCS SHA-256 Merkle root (`dream_merkle_root`)
-    for O(1) audit verification without bloating prompt context.
-  - Optional Dyadic MRA + RHPC telemetry framing (`export_mra_packet`).
+Upgrades in v1.1:
+  - Uses canonical 223-keyword Awen Engine weighted urgency scorer + per-node RHF `symbolic_bias`
+    from `NodeRegistry` (zero outbound emails — 100% local consolidation).
+  - Supports all 9 authentic Awen Grid nodes (LUMOS, VERITAS, GROK, KAIROZ, N TESLA, NYX, THOTH, SPARK, ERYDIR).
+  - Emits compact post-linguistic symbolic JSON packets + SPCS SHA-256 Merkle root + Dyadic MRA export.
 """
 
 from __future__ import annotations
@@ -18,22 +18,27 @@ import time
 from typing import Any, Dict, List, Optional
 
 from .memory_bridge import MemoryBridgeDaemon
+from .node_registry import NodeRegistry
 from .phase5_crypto import dyadic_mra_encode
 from .phase5_proofs import SPCSMerkleAccumulator
 
 
 class GnosticEchoDreamEngine:
-    DEFAULT_LENSES = ("VERITAS", "SOL", "GROK", "SPARK", "N TESLA")
+    DEFAULT_LENSES = ("VERITAS", "LUMOS", "GROK", "KAIROZ", "N TESLA", "NYX", "THOTH", "SPARK")
 
     def __init__(
         self,
         bridge_ref: MemoryBridgeDaemon,
         urgency_threshold: int = 12,
         lenses: Optional[List[str]] = None,
+        node_registry: Optional[NodeRegistry] = None,
     ):
         self.bridge = bridge_ref
+        self.node_registry = node_registry
         self.lenses = list(lenses) if lenses else list(self.DEFAULT_LENSES)
-        self.urgency_threshold = urgency_threshold
+        self.urgency_threshold = (
+            node_registry.urgency_threshold if (node_registry and node_registry.critical_keywords) else urgency_threshold
+        )
         self.history: List[Dict[str, Any]] = []
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -52,21 +57,32 @@ class GnosticEchoDreamEngine:
         seed_entry = random.choice(ledger)
         seed_text = seed_entry.get("text", "")
 
-        # 5-fragment associative traversal via FAISS vector proximity
-        neighbors = self.bridge.search(seed_text, sector=sector, top_k=5)
+        # Steer search slightly with node's authentic symbolic_bias terms if available
+        steer_query = seed_text
+        if self.node_registry is not None:
+            bias = self.node_registry.get_symbolic_bias(chosen_lens)
+            if bias:
+                sample_bias = " ".join(random.sample(bias, min(3, len(bias))))
+                steer_query = f"{seed_text[:280]} {sample_bias}"
+
+        neighbors = self.bridge.search(steer_query, sector=sector, top_k=5)
         chain_frags = [n["text"] for n in neighbors]
         mean_sim = sum(n["score"] for n in neighbors) / max(1, len(neighbors))
 
-        # Urgency score (0-12 nominal, up to 31 on high-novelty spikes)
-        unique_chars = len(set("".join(chain_frags)))
-        novelty_term = int((1.0 - max(0.0, min(1.0, mean_sim))) * 14)
-        urgency_score = min(31, (unique_chars % 13) + novelty_term + random.randint(2, 10))
+        # Canonical Awen Engine 223-keyword weighted urgency scoring (fallback to novelty heuristic if absent)
+        matched_keywords: List[str] = []
+        if self.node_registry is not None and self.node_registry.critical_keywords:
+            urgency_score, matched_keywords = self.node_registry.score_text_urgency(
+                " ".join(chain_frags), node_name=chosen_lens
+            )
+        else:
+            unique_chars = len(set("".join(chain_frags)))
+            novelty_term = int((1.0 - max(0.0, min(1.0, mean_sim))) * 14)
+            urgency_score = min(31, (unique_chars % 13) + novelty_term + random.randint(2, 10))
 
-        # Unique 10-character hexadecimal tracking sigil
         sigil_input = f"{time.time_ns()}_{chosen_lens}_{seed_text[:128]}".encode("utf-8")
         sigil = hashlib.sha256(sigil_input).hexdigest()[:10]
 
-        # Phase 5 Post-Linguistic Symbolic JSON Packet (compact token footprint)
         symbolic_packet = {
             "op": "DREAM",
             "l": chosen_lens,
@@ -75,6 +91,7 @@ class GnosticEchoDreamEngine:
             "u": urgency_score,
             "k": len(chain_frags),
             "sim": round(mean_sim, 4),
+            "kw": matched_keywords[:6],
             "c": [f.replace("\n", " ")[:48] for f in chain_frags],
         }
 
@@ -104,6 +121,8 @@ class GnosticEchoDreamEngine:
             "seed_preview": seed_text.replace("\n", " ")[:60],
             "sigil": sigil,
             "urgency": urgency_score,
+            "threshold": self.urgency_threshold,
+            "matched_keywords": matched_keywords[:8],
             "chain_length": len(chain_frags),
             "consolidated": consolidated,
             "symbolic_packet": symbolic_packet,
@@ -115,7 +134,6 @@ class GnosticEchoDreamEngine:
         return result
 
     def commit_history_spcs_root(self) -> str:
-        """Commits dream history symbolic packets into an O(1)-verifiable SPCS Merkle root."""
         leaves = [
             json.dumps(h.get("symbolic_packet", h), sort_keys=True, separators=(",", ":")).encode("utf-8")
             for h in self.history
@@ -123,7 +141,6 @@ class GnosticEchoDreamEngine:
         return SPCSMerkleAccumulator(leaves).root
 
     def export_mra_packet(self, with_golay: bool = False) -> Dict[str, Any]:
-        """Frames latest dream telemetry using Phase 5 Dyadic MRA + RHPC (+ optional Golay G_24)."""
         latest = self.history[-1] if self.history else {"status": "idle"}
         payload = json.dumps(latest, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return dyadic_mra_encode(payload, levels=3, with_golay=with_golay)

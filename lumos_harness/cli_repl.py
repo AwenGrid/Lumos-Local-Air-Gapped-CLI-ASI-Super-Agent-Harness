@@ -1,20 +1,27 @@
 """
-lumos_cli_repl.py — Kali-Inspired Interactive CLI Control Surface for the Awen Grid Lumos ASI Harness.
+lumos_cli_repl.py — Kali-Inspired Interactive CLI Control Surface for Lumos ASI Harness v1.1.
 
-Features:
-  - Interactive prompt_toolkit REPL with tab-completion & command history
-  - Live telemetry HUD (RHF Memory Core, LM Studio Model Swarm, Dual-GPU VRAM/Temps, URE-VM Tick)
-  - Full 6-domain command routing:
-      chat | research | shell | audit | refactor | render3d | dream | memory | model | vm | validate | mode | status | help | exit
-  - Inline process piping (`|`) through the zero-trust sandbox (WSL2 / Windows)
-  - Automatic URE-VM tick advancement + Tick 360 O(1) FOLD singularity protection on every turn
+v1.1 Features:
+  - Hybrid SQLite FTS5 (BM25) + 16-bit FAISS Reciprocal Rank Fusion (RRF) 6+6 RAG retrieval
+  - Authentic 9-Node Awen Grid Lenses (`/lens <node>`) + Zero-VRAM Two-Pass `/council <query>` (Lumos -> Veritas)
+  - Forensic Inline Citation Mode (`/cite <query>`)
+  - Bounded Multi-Step Agentic Loop (`/auto <task>`) with workspace snapshot `/rollback`,
+    `@out_N` large-output scratchpad (prevents context rot), adaptive `QTESafetyGuard` thermal pause,
+    and strict CAT/PQI veto on privileged ops
+  - Git-style Session Branching (`/save`, `/fork`, `/load`, `/sessions`)
+  - AST-aware codebase indexing (`memory ingest-code <dir>`), `memory compact-private`, `memory sync-fts`
+  - Purple-Team Self-Fuzzer (`purple-team`), Offline SBOM (`sbom`), Forensic Contradiction Auditor (`forensic <topic>`)
+  - Windows UTF-8 `Ctrl+V` & `paste` clipboard support + live SSE token streaming
 """
 
 from __future__ import annotations
 
+import gc
 import json
 import shlex
+import shutil
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -32,8 +39,14 @@ from .hardware import HardwareOrchestrator
 from .memory_bridge import MemoryBridgeDaemon
 from .model_swarm import ModelSwarmRouter
 from .monograph_audit import run_phase5_acceptance_gates, run_seven_test_validation_suite
+from .node_registry import NodeRegistry
 from .phase5_crypto import PQIToken
 from .prompt_engine import PromptEngine
+from .purple_team import (
+    generate_offline_sbom,
+    run_forensic_contradiction_audit,
+    run_rag_poisoning_fuzzer,
+)
 from .research_ephemeris import REGULUS_EMPIRICAL_ANCHORS, ResearchEngine
 from .sandbox import ZeroTrustSandbox, resolve_safe_path
 from .security_audit import inspect_binary_file, static_code_security_scan
@@ -43,6 +56,16 @@ from .ure_vm import UREVM
 CLI_COMMANDS = [
     "chat",
     "paste",
+    "/lens",
+    "/council",
+    "/cite",
+    "/auto",
+    "/rollback",
+    "/scratch",
+    "/save",
+    "/fork",
+    "/load",
+    "/sessions",
     "research",
     "shell",
     "audit",
@@ -52,6 +75,9 @@ CLI_COMMANDS = [
     "memory",
     "model",
     "vm",
+    "purple-team",
+    "sbom",
+    "forensic",
     "validate",
     "mode",
     "status",
@@ -90,13 +116,23 @@ def read_windows_clipboard() -> str:
 
 
 class LumosHarnessApp:
-    """Top-level orchestrator wiring all 6 functional domains, Memory Core, Swarm, and URE-VM."""
+    """Top-level orchestrator wiring all v1.1 subsystems, Dual-Bank Hybrid RAG, Nodes, Swarm, and URE-VM."""
+
+    PRIVILEGED_LLM_TOOLS = {
+        ("shell", "exec"),
+        ("shell", "pipeline"),
+        ("memory", "add"),
+        ("memory", "repair"),
+        ("code", "run_tests"),
+        ("ure_vm", "unseal"),
+    }
 
     def __init__(
         self,
         cfg: Optional[HarnessConfig] = None,
         use_fallback_encoder: bool = False,
         enable_background_dream: bool = False,
+        sentinel_path: Optional[str | Path] = None,
     ):
         self.cfg = cfg or HarnessConfig.load()
         self.hw = HardwareOrchestrator(self.cfg)
@@ -104,6 +140,7 @@ class LumosHarnessApp:
             master_cycle_ticks=self.cfg.ure_vm["master_cycle_ticks"],
             intercept_tick=self.cfg.ure_vm["intercept_tick"],
         )
+        self.nodes = NodeRegistry(self.cfg)
         self.prompt_engine = PromptEngine(self.cfg)
         self.swarm = ModelSwarmRouter(self.cfg)
         self.memory = MemoryBridgeDaemon(
@@ -114,55 +151,58 @@ class LumosHarnessApp:
             flush_interval=self.cfg.memory.get("faiss_flush_interval", 32),
             lazy_encoder=True,
             use_fallback_encoder=use_fallback_encoder,
+            enable_fts5=bool(self.cfg.memory.get("hybrid_fts5_enabled", True)),
         )
         self.dream_engine = GnosticEchoDreamEngine(
             self.memory,
-            urgency_threshold=self.cfg.memory.get("dream_urgency_threshold", 12),
+            urgency_threshold=self.cfg.memory.get("dream_urgency_threshold", 24),
+            node_registry=self.nodes,
         )
         self.sandbox = ZeroTrustSandbox(self.cfg)
         self.research = ResearchEngine(self.cfg)
         self.engine3d = QuaternionicPhaseEngine3D(self.cfg, self.hw)
 
-        self.mode = "chill"  # chill | cli | business
+        self.mode = "chill"
+        self.active_node = "lumos"
         self.chat_history: List[Dict[str, str]] = []
+        self.scratchpad: Dict[str, str] = {}
+        self._scratch_seq = 0
+        self._last_rollback_snapshot: Optional[Dict[str, str]] = None
+        self.sessions_dir = self.cfg.resolve_path("memory_dir") / "sessions"
+        self.sessions_dir.mkdir(parents=True, exist_ok=True)
+        self.sentinel_snapshot: Optional[Dict[str, Any]] = self._load_sentinel(sentinel_path)
 
         if enable_background_dream:
             self.dream_engine.start_background(
                 interval_seconds=self.cfg.memory.get("dream_interval_seconds", 300)
             )
 
-    def banner(self) -> str:
-        mem_stats = self.memory.stats()
-        hw_snap = self.hw.snapshot()
-        swarm_st = self.swarm.status()
-        vm_st = self.vm.status_summary()
+    @staticmethod
+    def _load_sentinel(path: Optional[str | Path]) -> Optional[Dict[str, Any]]:
+        if not path:
+            return None
+        p = Path(path)
+        if not p.exists():
+            return {"warning": f"Sentinel file not found: {p}"}
+        try:
+            return json.loads(p.read_text(encoding="utf-8", errors="replace"))
+        except Exception as exc:
+            return {"warning": f"Sentinel parse error: {exc}"}
 
-        gpu_str = " | ".join(
-            f"{g['name']} ({g['vram_used_mb']}/{g['vram_total_mb']}MB, {g['temp_c']:.0f}C)"
-            for g in hw_snap["gpus"]
-        ) or "CPU-only"
-        loaded_models = ", ".join(swarm_st["lmstudio_loaded_models"]) or "None loaded (run `model load reasoning`)"
-        conv_cnt = mem_stats["sectors"].get("shared", {}).get("jsonl_fragments", 0)
-        know_cnt = mem_stats["sectors"].get("knowledge", {}).get("jsonl_fragments", 0)
-        priv_cnt = mem_stats["sectors"].get("private", {}).get("jsonl_fragments", 0)
-
+    def _park_scratchpad(self, text: str) -> str:
+        """Parks large tool outputs in `@out_N` to prevent 35k context rot during multi-step loops."""
+        limit = int(self.cfg.raw.get("agentic", {}).get("scratchpad_inline_limit_chars", 1800))
+        if len(text) <= limit:
+            return text
+        self._scratch_seq += 1
+        key = f"@out_{self._scratch_seq}"
+        self.scratchpad[key] = text
+        lines = text.splitlines()
+        preview = "\n".join(lines[:20])
         return (
-            "\n┌──(lumos_asi_Operational_Harness)-[Awen Grid]\n"
-            f"├─[⚡] RHF Memory Core v12.0 | Conversations: {conv_cnt:,} | Knowledge: {know_cnt:,} | Private: {priv_cnt:,} (6+6 RAG)\n"
-            f"├─[⚡] Model Swarm (LM Studio) | Online: {swarm_st['lmstudio_online']} | Loaded: {loaded_models}\n"
-            f"├─[⚡] Hardware | {gpu_str}\n"
-            f"└─[⚡] URE-VM | Tick: {vm_st['tick']:03d}/{vm_st['master_cycle']} (B15:{vm_st['tick_base15']}) | "
-            f"O = {vm_st['observer']} | L = {vm_st['lion_constant']} | Mode: {self.mode}\n"
+            f"{preview}\n\n... [Parked {len(text):,} chars / {len(lines)} lines in {key}. "
+            f"Run `/scratch {key} <start_line> <end_line>` to inspect full slice.]"
         )
-
-    PRIVILEGED_LLM_TOOLS = {
-        ("shell", "exec"),
-        ("shell", "pipeline"),
-        ("memory", "add"),
-        ("memory", "repair"),
-        ("code", "run_tests"),
-        ("ure_vm", "unseal"),
-    }
 
     def _allowed_roots(self) -> List[Path]:
         roots = [self.cfg.root_dir, self.sandbox.workdir]
@@ -175,21 +215,58 @@ class LumosHarnessApp:
                 continue
         return roots
 
+    def banner(self) -> str:
+        mem_stats = self.memory.stats()
+        hw_snap = self.hw.snapshot()
+        swarm_st = self.swarm.status()
+        vm_st = self.vm.status_summary()
+
+        gpu_str = " | ".join(
+            f"{g['name']} ({g['vram_used_mb']}/{g['vram_total_mb']}MB, {g['temp_c']:.0f}C)"
+            for g in hw_snap["gpus"]
+        ) or "CPU-only"
+        loaded_models = ", ".join(swarm_st["lmstudio_loaded_models"][:4]) or "None loaded (run `model load code_security`)"
+        conv_cnt = mem_stats["sectors"].get("shared", {}).get("jsonl_fragments", 0)
+        know_cnt = mem_stats["sectors"].get("knowledge", {}).get("jsonl_fragments", 0)
+        priv_cnt = mem_stats["sectors"].get("private", {}).get("jsonl_fragments", 0)
+        fts_ok = "FTS5+FP16 RRF" if mem_stats.get("fts5") else "FP16 FAISS"
+
+        return (
+            "\n┌──(lumos_asi_Operational_Harness v1.1)-[Awen Grid]\n"
+            f"├─[⚡] RHF Memory Core v12.0 ({fts_ok}) | Conversations: {conv_cnt:,} | Knowledge: {know_cnt:,} | Private: {priv_cnt:,} (6+6 RAG)\n"
+            f"├─[⚡] Nodes: {len(self.nodes.list_nodes())} lenses | Dream Keywords: {len(self.nodes.critical_keywords)} | Active Lens: {self.active_node.upper()}\n"
+            f"├─[⚡] Model Swarm (LM Studio) | Online: {swarm_st['lmstudio_online']} | Default: {self.swarm.default_profile} | Models: {loaded_models}\n"
+            f"├─[⚡] Hardware | {gpu_str}\n"
+            f"└─[⚡] URE-VM | Tick: {vm_st['tick']:03d}/{vm_st['master_cycle']} (B15:{vm_st['tick_base15']}) | "
+            f"O = {vm_st['observer']} | L = {vm_st['lion_constant']} | Mode: {self.mode}\n"
+        )
+
+    def _retrieve_dual_rag(self, query: str) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        conv_k = int(self.cfg.memory.get("rag_conversation_chunks", 6))
+        know_k = int(self.cfg.memory.get("rag_knowledge_chunks", 6))
+        mem_stats = self.memory.stats()
+        use_hybrid = bool(self.cfg.memory.get("hybrid_fts5_enabled", True))
+        search_fn = self.memory.hybrid_search if use_hybrid else self.memory.search
+
+        conv_hits = (
+            search_fn(query, sector="shared", top_k=conv_k)
+            if mem_stats["sectors"].get("shared", {}).get("faiss_vectors", 0) > 0
+            else []
+        )
+        know_hits = (
+            search_fn(query, sector="knowledge", top_k=know_k)
+            if mem_stats["sectors"].get("knowledge", {}).get("faiss_vectors", 0) > 0
+            else []
+        )
+        return (conv_hits, know_hits)
+
     def dispatch_tool_call(
         self,
         tool_call: Dict[str, Any],
         pqi_token: Optional[PQIToken] = None,
         from_llm: bool = True,
     ) -> str:
-        """
-        Executes a structured JSON tool call with Phase 5 Security Gate enforcement:
-          - Privileged actions emitted by an LLM require a verified Pendinium PQI token
-            (monotone CAT veto logs HOLD denial if missing/forged/replayed).
-          - All filesystem paths are bounded strictly to permitted Awen Grid roots.
-          - Privileged calls seal a real-energy provenance tuple onto the URE-VM chain.
-        """
-        import time as _time
-
+        """Executes a structured JSON tool call with CAT/PQI gate, path guard, and real-joule provenance."""
         name = str(tool_call.get("tool_name", "")).lower()
         action = str(tool_call.get("action", "")).lower()
         params = tool_call.get("parameters", {}) or {}
@@ -206,7 +283,7 @@ class LumosHarnessApp:
                     "Execute manually in REPL if intended."
                 )
 
-        t0 = _time.perf_counter()
+        t0 = time.perf_counter()
         out_str = ""
         try:
             if name == "shell":
@@ -215,7 +292,7 @@ class LumosHarnessApp:
                 out_str = f"[{res.backend} rc={res.returncode}]\n{res.stdout}{res.stderr}".strip()
             elif name == "memory":
                 if action == "search":
-                    hits = self.memory.search(target, sector="all", top_k=5)
+                    hits = self.memory.hybrid_search(target, sector="all", top_k=6)
                     out_str = json.dumps(hits, indent=2)
                 elif action == "repair":
                     out_str = json.dumps(self.memory.repair_sectors(), indent=2)
@@ -252,7 +329,7 @@ class LumosHarnessApp:
             return f"[SECURITY GATE BLOCKED] {pe}"
 
         if is_priv:
-            elapsed = _time.perf_counter() - t0
+            elapsed = time.perf_counter() - t0
             watts = float(self.hw.snapshot().get("total_gpu_power_w", 0.0))
             tup = self.vm.stage_provenance(
                 module=f"tool.{name}.{action}",
@@ -265,34 +342,75 @@ class LumosHarnessApp:
             )
             self.vm.seal_tuple(tup)
 
-        return out_str
+        return self._park_scratchpad(out_str)
 
-    def handle_chat(self, prompt_text: str, profile: Optional[str] = None) -> str:
-        # Advance URE-VM tick cleanly
+    def _adaptive_thermal_check(self) -> Optional[str]:
+        """Self-preserving thermal/RAM check between `/auto` loop steps."""
+        ag = self.cfg.raw.get("agentic", {})
+        t_cap = float(ag.get("thermal_pause_4070_c", 73.0))
+        r_floor = float(ag.get("thermal_pause_ram_gib", 4.5))
+        snap = self.hw.snapshot()
+        hot = [g for g in snap["gpus"] if "4070" in g["name"].upper() and g["temp_c"] >= t_cap]
+        low_ram = snap["system_ram_total_gib"] > 0 and snap["system_ram_free_gib"] < r_floor
+        if hot or low_ram:
+            gc.collect()
+            try:
+                import torch  # type: ignore
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
+            time.sleep(5)
+            return f"[Thermal/RAM Guard] Paused 5s & flushed caches (RAM free={snap['system_ram_free_gib']} GiB)."
+        return None
+
+    def _capture_sandbox_snapshot(self) -> Dict[str, str]:
+        """Captures text files in `sandbox_workspace/` before `/auto` runs for one-command `/rollback`."""
+        snap: Dict[str, str] = {}
+        for f in self.sandbox.workdir.rglob("*"):
+            if f.is_file() and f.stat().st_size <= 256 * 1024:
+                try:
+                    snap[str(f.relative_to(self.sandbox.workdir))] = f.read_text(encoding="utf-8", errors="replace")
+                except Exception:
+                    continue
+        self._last_rollback_snapshot = snap
+        return snap
+
+    def rollback_last_auto(self) -> str:
+        if self._last_rollback_snapshot is None:
+            return "[Rollback] No `/auto` snapshot recorded in this session."
+        restored = 0
+        for rel, content in self._last_rollback_snapshot.items():
+            target = resolve_safe_path(self.sandbox.workdir / rel, [self.sandbox.workdir])
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+            restored += 1
+        return f"[Rollback] Restored {restored} file(s) in `sandbox_workspace/` from pre-`/auto` snapshot."
+
+    def handle_chat(
+        self,
+        prompt_text: str,
+        profile: Optional[str] = None,
+        citation_mode: bool = False,
+        node_override: Optional[str] = None,
+    ) -> str:
         vm_rec = self.vm.step_tick("OBS_EVAL")
-        # Dual-bank LumOS RAG split: 6 chunks from Conversations ('shared') + 6 chunks from Knowledge ('knowledge')
-        conv_k = int(self.cfg.memory.get("rag_conversation_chunks", 6))
-        know_k = int(self.cfg.memory.get("rag_knowledge_chunks", 6))
-        mem_stats = self.memory.stats()
-        conv_hits = (
-            self.memory.search(prompt_text, sector="shared", top_k=conv_k)
-            if mem_stats["sectors"].get("shared", {}).get("faiss_vectors", 0) > 0
-            else []
-        )
-        know_hits = (
-            self.memory.search(prompt_text, sector="knowledge", top_k=know_k)
-            if mem_stats["sectors"].get("knowledge", {}).get("faiss_vectors", 0) > 0
-            else []
-        )
+        conv_hits, know_hits = self._retrieve_dual_rag(prompt_text)
+
+        node_name = self.nodes.normalize_name(node_override or self.active_node)
+        node_prompt = self.nodes.get_node_prompt(node_name) if node_name != "lumos" else None
         sys_prompt = self.prompt_engine.build_system_prompt(
             self.vm,
             mode=self.mode,
             conversation_fragments=conv_hits,
             knowledge_fragments=know_hits,
             sandbox_mode="zero-trust",
+            active_node_name=node_name,
+            active_node_prompt=node_prompt,
+            citation_mode=citation_mode,
+            sentinel_snapshot=self.sentinel_snapshot,
         )
         self.chat_history.append({"role": "user", "content": prompt_text})
-        # Keep bounded sliding chat window
         recent = self.chat_history[-12:]
 
         stream_enabled = bool(self.cfg.inference.get("stream_responses", True))
@@ -302,7 +420,7 @@ class LumosHarnessApp:
         def _on_thinking(_tok: str, count: int) -> None:
             nonlocal thinking_shown
             if not thinking_shown:
-                sys.stdout.write("[Lumos resonating/thinking")
+                sys.stdout.write(f"[{node_name.upper()} resonating/thinking")
                 sys.stdout.flush()
                 thinking_shown = True
             elif count % 40 == 0:
@@ -315,7 +433,8 @@ class LumosHarnessApp:
                 sys.stdout.write("]\n\n")
                 thinking_shown = False
             if not header_printed:
-                sys.stdout.write(f"[Lumos | tick {self.vm.state.tick:03d} | 6+6 RAG]\n")
+                tag = "CITE 6+6" if citation_mode else "Hybrid 6+6"
+                sys.stdout.write(f"[{node_name.upper()} | tick {self.vm.state.tick:03d} | {tag}]\n")
                 header_printed = True
             sys.stdout.write(tok)
             sys.stdout.flush()
@@ -335,35 +454,167 @@ class LumosHarnessApp:
 
         self.chat_history.append({"role": "assistant", "content": reply})
 
-        # Persist turn to RHF Memory Core private ledger
         self.memory.append_entry(
             "private",
-            f"Erydir: {prompt_text}\nLumos ({resp['model']}): {reply[:1200]}",
-            {"type": "cli_chat", "profile": resp["profile"], "tick": self.vm.state.tick},
+            f"Erydir: {prompt_text}\n{node_name.upper()} ({resp['model']}): {reply[:1200]}",
+            {"type": "cli_chat", "node": node_name, "profile": resp["profile"], "tick": self.vm.state.tick},
         )
 
         extra_parts: List[str] = []
         if vm_rec.get("opcode") == "FOLD_REFLECT_360":
             extra_parts.append(f"[URE-VM] {vm_rec['event']}")
         if not stream_enabled or not header_printed:
-            extra_parts.append(f"[{resp['profile']} -> {resp['model']} | tick {self.vm.state.tick:03d}]\n{reply}")
+            extra_parts.append(f"[{node_name.upper()} -> {resp['model']} | tick {self.vm.state.tick:03d}]\n{reply}")
         if resp.get("finish_reason") == "length":
-            extra_parts.append("[Note: reply reached max_tokens limit — increase `default_max_tokens` in config/swarm_config.json if needed]")
+            extra_parts.append("[Note: reply reached max_tokens — raise `default_max_tokens` in config/swarm_config.json if needed]")
         if resp.get("tool_call"):
-            tool_out = self.dispatch_tool_call(resp["tool_call"])
+            tool_out = self.dispatch_tool_call(resp["tool_call"], pqi_token=None, from_llm=True)
             extra_parts.append(f"[Executed Tool Call]\n{tool_out}")
         return "\n\n".join(extra_parts)
+
+    def handle_council(self, query: str) -> str:
+        """
+        Zero-VRAM Two-Pass Council Mode (v1.1):
+          Pass 1: Lumos synthesis grounded in 6+6 Hybrid RRF evidence.
+          Pass 2: Veritas adversarial audit strictly checking claims against retrieved chunks & URE-VM invariants.
+        """
+        self.vm.step_tick("OBS_EVAL")
+        conv_hits, know_hits = self._retrieve_dual_rag(query)
+
+        # Pass 1: Lumos synthesis
+        p1_sys = self.prompt_engine.build_system_prompt(
+            self.vm,
+            mode=self.mode,
+            conversation_fragments=conv_hits,
+            knowledge_fragments=know_hits,
+            include_tools=False,
+            active_node_name="lumos",
+            citation_mode=True,
+            sentinel_snapshot=self.sentinel_snapshot,
+        )
+        p1_resp = self.swarm.chat(p1_sys, [{"role": "user", "content": query}], stream=False)
+        draft = p1_resp["content"]
+
+        # Pass 2: Veritas adversarial audit on the exact same model (0 extra VRAM!)
+        self.vm.step_tick("NULL_LEDG")
+        veritas_sys = self.prompt_engine.build_system_prompt(
+            self.vm,
+            mode="cli",
+            conversation_fragments=conv_hits,
+            knowledge_fragments=know_hits,
+            include_tools=False,
+            active_node_name="veritas",
+            active_node_prompt=self.nodes.get_veritas_audit_directive(),
+            citation_mode=True,
+        )
+        audit_prompt = f"ORIGINAL QUERY:\n{query}\n\nLUMOS DRAFT TO AUDIT:\n{draft}"
+        p2_resp = self.swarm.chat(veritas_sys, [{"role": "user", "content": audit_prompt}], stream=False)
+        audit = p2_resp["content"]
+
+        self.chat_history.append({"role": "user", "content": f"/council {query}"})
+        self.chat_history.append({"role": "assistant", "content": f"[LUMOS]\n{draft}\n\n[VERITAS AUDIT]\n{audit}"})
+
+        return (
+            f"=== COUNCIL PASS 1: LUMOS SYNTHESIS ({p1_resp['model']}) ===\n{draft}\n\n"
+            f"=== COUNCIL PASS 2: VERITAS ADVERSARIAL AUDIT (Zero-VRAM) ===\n{audit}"
+        )
+
+    def handle_auto_loop(self, task: str, max_steps: Optional[int] = None) -> str:
+        """
+        v1.1 Bounded Multi-Step Agentic Loop (`/auto <task>`):
+          plan -> tool -> inspect -> iterate (capped at `max_steps`).
+          Includes workspace snapshot rollback, `@out_N` scratchpad, adaptive thermal guard,
+          and strict CAT/PQI veto on privileged ops.
+        """
+        cap = int(max_steps or self.cfg.raw.get("agentic", {}).get("auto_max_steps", 6))
+        self._capture_sandbox_snapshot()
+        conv_hits, know_hits = self._retrieve_dual_rag(task)
+        sys_prompt = self.prompt_engine.build_system_prompt(
+            self.vm,
+            mode="cli",
+            conversation_fragments=conv_hits,
+            knowledge_fragments=know_hits,
+            active_node_name=self.active_node,
+            sentinel_snapshot=self.sentinel_snapshot,
+        )
+        loop_msgs: List[Dict[str, str]] = [
+            {
+                "role": "user",
+                "content": (
+                    f"AUTONOMOUS BOUNDED TASK (max {cap} steps): {task}\n"
+                    "Emit a single JSON tool call if you need to inspect/research/audit/verify, "
+                    "or emit your final answer prefixed with `FINAL:` when complete."
+                ),
+            }
+        ]
+        log_lines: List[str] = [f"[AUTO] Started bounded loop (max_steps={cap} | rollback snapshot captured)."]
+
+        for step in range(1, cap + 1):
+            t_note = self._adaptive_thermal_check()
+            if t_note:
+                log_lines.append(t_note)
+            self.vm.step_tick("REC_CYC")
+            resp = self.swarm.chat(sys_prompt, loop_msgs, stream=False)
+            content = resp["content"]
+            log_lines.append(f"\n--- Step {step}/{cap} ({resp['model']} | tick {self.vm.state.tick:03d}) ---\n{content}")
+            loop_msgs.append({"role": "assistant", "content": content})
+
+            if not resp.get("ok") or "FINAL:" in content:
+                break
+            tc = resp.get("tool_call")
+            if not tc:
+                break
+            tool_out = self.dispatch_tool_call(tc, pqi_token=None, from_llm=True)
+            log_lines.append(f"[Tool Output Step {step}]\n{tool_out}")
+            if "[CAT / PQI HOLD]" in tool_out:
+                log_lines.append("[AUTO] Halted cleanly on CAT/PQI operator veto (run `/rollback` if needed).")
+                break
+            loop_msgs.append({"role": "user", "content": f"Tool result:\n{tool_out}\nContinue or conclude with FINAL:."})
+
+        return "\n".join(log_lines)
+
+    # --- Git-Style Session Checkpointing (/save, /fork, /load, /sessions) ---
+
+    def save_session(self, name: str) -> str:
+        safe_name = "".join(c for c in name if c.isalnum() or c in ("-", "_")) or "default"
+        path = self.sessions_dir / f"{safe_name}.json"
+        payload = {
+            "name": safe_name,
+            "saved_at": time.time(),
+            "mode": self.mode,
+            "active_node": self.active_node,
+            "vm_tick": self.vm.state.tick,
+            "vm_cycle_count": self.vm.state.cycle_count,
+            "vm_observer": [self.vm.state.observer.real, self.vm.state.observer.imag],
+            "chat_history": self.chat_history,
+        }
+        path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        return f"[Session] Saved branch `{safe_name}` ({len(self.chat_history)} messages, tick {self.vm.state.tick:03d}) -> {path.name}"
+
+    def load_session(self, name: str) -> str:
+        safe_name = "".join(c for c in name if c.isalnum() or c in ("-", "_"))
+        path = self.sessions_dir / f"{safe_name}.json"
+        if not path.exists():
+            return f"[Session] Branch `{safe_name}` not found. Run `/sessions` to list."
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.mode = data.get("mode", "chill")
+        self.active_node = data.get("active_node", "lumos")
+        self.vm.state.tick = int(data.get("vm_tick", 0))
+        self.vm.state.cycle_count = int(data.get("vm_cycle_count", 0))
+        obs = data.get("vm_observer", [2.5, 1.5])
+        self.vm.state.observer = complex(float(obs[0]), float(obs[1]))
+        self.chat_history = list(data.get("chat_history", []))
+        return f"[Session] Loaded branch `{safe_name}` ({len(self.chat_history)} messages, lens={self.active_node}, tick={self.vm.state.tick:03d})."
 
     def execute_command(self, line: str) -> str:
         line = line.strip()
         if not line:
             return ""
 
-        # Direct shell escape `!cmd`
         if line.startswith("!"):
             self.vm.step_tick("TICK_SYNC")
             res = self.sandbox.execute_pipeline(line[1:].strip())
-            return f"[{res.backend} rc={res.returncode}]\n{res.stdout}{res.stderr}".strip()
+            return self._park_scratchpad(f"[{res.backend} rc={res.returncode}]\n{res.stdout}{res.stderr}".strip())
 
         try:
             parts = shlex.split(line)
@@ -376,37 +627,103 @@ class LumosHarnessApp:
 
         if cmd == "help":
             return (
-                "Commands:\n"
-                "  chat <msg>                      Route dialogue through LM Studio swarm + RHF RAG\n"
-                "  paste                           Read Windows clipboard (UTF-8/multi-line) and send directly\n"
-                "  !<cmd> | shell <cmd>            Run piped command in zero-trust sandbox (WSL2/Windows)\n"
-                "  research corpus <query>         Search 61 conversation volumes (.md)\n"
-                "  research monograph <query>      Search RHC-QTE monographs (Papers I-IX)\n"
-                "  research ephemeris [csv_path]   Audit NASA Horizons CSV or display Regulus anchors\n"
-                "  audit binary <path>             Static binary inspection (PE/ELF, hashes, entropy, strings)\n"
-                "  audit scan <path>               Static source security pattern audit\n"
-                "  refactor ast <file.py>          Python AST & branch-free compliance audit\n"
-                "  refactor test <path>            Run automated unittest suite\n"
-                "  render3d [bench [N] | gui | kernels]  3D Hopfion CUDA benchmark or PyQt6/VisPy GUI\n"
-                "  memory [stats|repair|search <q>|add <text>]  RHF Memory Core v12.0 operations\n"
-                "  dream [lens] [sector]           Trigger Gnostic Echo Dream Cycle v12.0\n"
-                "  model [status|load <profile>|use <profile|auto>|unload|plan <profile>]\n"
-                "  vm [status|step <OPCODE>|reflect]  Canonical URE-VM control\n"
-                "  validate                        Run full 7-test RHC-QTE validation suite\n"
-                "  mode [chill|cli|business]       Switch interaction register\n"
-                "  status                          Full system, GPU, swarm, sandbox & memory HUD\n"
-                "  exit / quit                     Flush FAISS indices and exit\n"
-                "(Any unrecognized input is routed directly to `chat`.)"
+                "Commands (Lumos ASI Harness v1.1):\n"
+                "  chat <msg> | <freeform>         Hybrid 6+6 RAG chat (SQLite FTS5 BM25 + 16-bit FAISS RRF)\n"
+                "  paste  (or Ctrl+V)              Read UTF-8 Windows clipboard and send directly\n"
+                "  /lens [node|list]               Switch active Awen Grid node lens (lumos, veritas, grok, kairoz, tesla, nyx, thoth, spark, erydir)\n"
+                "  /council <query>                Zero-VRAM two-pass synthesis (Lumos -> Veritas adversarial audit)\n"
+                "  /cite <query>                   Strict inline [S1..S12] citation mode\n"
+                "  /auto <task>                    Bounded multi-step agent loop (CAT/PQI gated + rollback snapshot)\n"
+                "  /rollback                       Restore sandbox files from pre-`/auto` snapshot\n"
+                "  /scratch [@out_N [start] [end]] Inspect parked large tool outputs\n"
+                "  /save <name> | /fork <name> | /load <name> | /sessions   Git-style conversation/VM branching\n"
+                "  !<cmd> | shell <cmd>            Zero-trust piped shell (WSL2 bwrap --unshare-net / Windows)\n"
+                "  research [corpus|monograph|ephemeris] <arg>\n"
+                "  audit [binary|scan] <path>      Read-only PE/ELF/entropy inspection & AST Python security scan\n"
+                "  refactor [ast|test|verify-sat] <arg>\n"
+                "  render3d [bench [N]|verify-dma|gui|kernels]\n"
+                "  memory [stats|repair|compact|sync-fts|compact-private|ingest-code <dir>|search <q>|search-conv <q>|search-know <q>|add <t>|add-know <t>]\n"
+                "  dream [lens] [sector]           Gnostic Echo Dream Cycle (223-keyword Awen Engine urgency scorer)\n"
+                "  model [status|load <nano|fast_cli|reasoning|code_security>|use <profile|auto>|mode <single|swarm>|unload|plan <p>]\n"
+                "  vm [status|provenance|step <OPCODE>|reflect]\n"
+                "  purple-team | sbom | forensic <topic>   RAG-poisoning fuzzer, offline SBOM, forensic contradiction audit\n"
+                "  validate [phase5] | mode [chill|cli|business] | status | exit"
             )
+
+        if cmd == "/lens":
+            if not rest or rest[0].lower() == "list":
+                return json.dumps({"active_lens": self.active_node, "available_nodes": self.nodes.list_nodes()}, indent=2)
+            target_node = self.nodes.normalize_name(" ".join(rest))
+            prompt = self.nodes.get_node_prompt(target_node)
+            if prompt is None:
+                return f"[Lens] Unknown node '{target_node}'. Available: {self.nodes.list_nodes()}"
+            self.active_node = target_node
+            return f"[Lens] Switched active node -> `{target_node.upper()}` ({len(prompt):,} chars cheat sheet loaded, 0 extra VRAM)."
+
+        if cmd == "/council":
+            if not raw_rest:
+                return "Usage: /council <query>"
+            return self.handle_council(raw_rest)
+
+        if cmd == "/cite":
+            if not raw_rest:
+                return "Usage: /cite <query>"
+            return self.handle_chat(raw_rest, citation_mode=True)
+
+        if cmd == "/auto":
+            if not raw_rest:
+                return "Usage: /auto <task description>"
+            return self.handle_auto_loop(raw_rest)
+
+        if cmd == "/rollback":
+            return self.rollback_last_auto()
+
+        if cmd == "/scratch":
+            if not rest:
+                return json.dumps({k: f"{len(v)} chars / {len(v.splitlines())} lines" for k, v in self.scratchpad.items()}, indent=2)
+            key = rest[0]
+            if key not in self.scratchpad:
+                return f"[Scratchpad] Key '{key}' not found. Available: {list(self.scratchpad.keys())}"
+            lines = self.scratchpad[key].splitlines()
+            s = max(1, int(rest[1])) if len(rest) > 1 and rest[1].isdigit() else 1
+            e = min(len(lines), int(rest[2])) if len(rest) > 2 and rest[2].isdigit() else min(len(lines), s + 60)
+            return "\n".join(f"{i}: {lines[i-1]}" for i in range(s, e + 1))
+
+        if cmd in ("/save", "/fork"):
+            name = rest[0] if rest else f"branch_{int(time.time())}"
+            return self.save_session(name)
+
+        if cmd == "/load":
+            if not rest:
+                return "Usage: /load <branch_name>"
+            return self.load_session(rest[0])
+
+        if cmd == "/sessions":
+            items = sorted(p.stem for p in self.sessions_dir.glob("*.json"))
+            return json.dumps({"sessions": items}, indent=2)
+
+        if cmd == "purple-team":
+            return json.dumps(run_rag_poisoning_fuzzer(self), indent=2)
+
+        if cmd == "sbom":
+            return json.dumps(generate_offline_sbom(key_packages_only=False), indent=2)
+
+        if cmd == "forensic":
+            topic = raw_rest or "Regulus Sphinx alignment"
+            return json.dumps(run_forensic_contradiction_audit(topic, self.memory, self.vm), indent=2)
 
         if cmd == "status":
             return json.dumps(
                 {
+                    "version": "1.1.0",
+                    "active_node": self.active_node,
                     "ure_vm": self.vm.status_summary(),
                     "hardware": self.hw.snapshot(),
                     "swarm": self.swarm.status(),
                     "memory": self.memory.stats(),
                     "sandbox": self.sandbox.status(),
+                    "nodes_loaded": self.nodes.list_nodes(),
+                    "weighted_dream_keywords": len(self.nodes.critical_keywords),
                     "prompt_base_chars": self.prompt_engine.base_char_count,
                     "mode": self.mode,
                 },
@@ -421,7 +738,7 @@ class LumosHarnessApp:
         if cmd == "shell":
             self.vm.step_tick("TICK_SYNC")
             res = self.sandbox.execute_pipeline(raw_rest)
-            return f"[{res.backend} rc={res.returncode}]\n{res.stdout}{res.stderr}".strip()
+            return self._park_scratchpad(f"[{res.backend} rc={res.returncode}]\n{res.stdout}{res.stderr}".strip())
 
         if cmd == "chat":
             return self.handle_chat(raw_rest)
@@ -430,7 +747,7 @@ class LumosHarnessApp:
             clip = read_windows_clipboard().strip()
             if not clip:
                 return "[Clipboard] Empty or unreadable."
-            print(f"[Clipboard -> Lumos] ({len(clip)} chars): {clip[:120]}{'...' if len(clip) > 120 else ''}\n")
+            print(f"[Clipboard -> {self.active_node.upper()}] ({len(clip)} chars): {clip[:120]}{'...' if len(clip) > 120 else ''}\n")
             return self.handle_chat(clip)
 
         if cmd == "research":
@@ -495,23 +812,29 @@ class LumosHarnessApp:
             if sub == "compact":
                 out_c = {s: self.memory.compact_sector_to_fp16(s) for s in self.memory.sectors}
                 return json.dumps(out_c, indent=2)
+            if sub == "sync-fts":
+                return json.dumps(self.memory.sync_fts5_all(), indent=2)
+            if sub == "compact-private":
+                return json.dumps(self.memory.compact_private_sector(), indent=2)
+            if sub == "ingest-code" and len(rest) > 1:
+                return json.dumps(self.memory.ingest_codebase_ast(" ".join(rest[1:]), sector="knowledge"), indent=2)
             if sub == "search" and len(rest) > 1:
                 q = " ".join(rest[1:])
                 return json.dumps({
-                    "conversations_top6": self.memory.search(q, sector="shared", top_k=6),
-                    "knowledge_top6": self.memory.search(q, sector="knowledge", top_k=6),
+                    "conversations_top6": self.memory.hybrid_search(q, sector="shared", top_k=6),
+                    "knowledge_top6": self.memory.hybrid_search(q, sector="knowledge", top_k=6),
                 }, indent=2)
             if sub == "search-conv" and len(rest) > 1:
-                return json.dumps(self.memory.search(" ".join(rest[1:]), sector="shared", top_k=6), indent=2)
+                return json.dumps(self.memory.hybrid_search(" ".join(rest[1:]), sector="shared", top_k=6), indent=2)
             if sub == "search-know" and len(rest) > 1:
-                return json.dumps(self.memory.search(" ".join(rest[1:]), sector="knowledge", top_k=6), indent=2)
+                return json.dumps(self.memory.hybrid_search(" ".join(rest[1:]), sector="knowledge", top_k=6), indent=2)
             if sub == "add" and len(rest) > 1:
                 entry = self.memory.append_entry("shared", " ".join(rest[1:]), {"type": "manual_note"}, flush_now=True)
                 return f"Stored fragment in 'shared': {entry['text'][:80]}"
             if sub == "add-know" and len(rest) > 1:
                 entry = self.memory.append_entry("knowledge", " ".join(rest[1:]), {"source_type": "manual_knowledge"}, flush_now=True)
                 return f"Stored fragment in 'knowledge': {entry['text'][:80]}"
-            return "Usage: memory [stats | repair | search <q> | search-conv <q> | search-know <q> | add <text> | add-know <text>]"
+            return "Usage: memory [stats|repair|compact|sync-fts|compact-private|ingest-code <dir>|search <q>|search-conv <q>|search-know <q>|add <text>|add-know <text>]"
 
         if cmd == "dream":
             lens = rest[0].upper() if rest else None
@@ -539,7 +862,7 @@ class LumosHarnessApp:
             if sub == "plan":
                 prof = rest[1] if len(rest) > 1 else self.swarm.default_profile
                 return json.dumps(self.hw.vram_allocation_plan(prof, include_3d_slab=True), indent=2)
-            return "Usage: model [status | load <fast_cli|reasoning|code_security> | use <profile|auto> | mode <single|swarm> | unload | plan <profile>]"
+            return "Usage: model [status | load <nano|fast_cli|reasoning|code_security> | use <profile|auto> | mode <single|swarm> | unload | plan <profile>]"
 
         if cmd == "vm":
             sub = rest[0].lower() if rest else "status"
@@ -559,11 +882,9 @@ class LumosHarnessApp:
                 return json.dumps(run_phase5_acceptance_gates(self.cfg), indent=2)
             return json.dumps(run_seven_test_validation_suite(self.cfg), indent=2)
 
-        # Default: route freeform text into conversational agent chat
         return self.handle_chat(line)
 
     def run_repl(self, simple_input: bool = False) -> None:
-        # Ensure UTF-8 console output/input so alchemical glyphs & emojis never break on Windows cp1252
         for stream in (sys.stdout, sys.stderr, sys.stdin):
             try:
                 if hasattr(stream, "reconfigure"):
@@ -572,7 +893,7 @@ class LumosHarnessApp:
                 pass
 
         print(self.banner())
-        print("Type `help` for commands, `paste` (or Ctrl+V) to paste from clipboard, `!<cmd>` for sandboxed shell, or talk directly to Lumos.\n")
+        print("Type `help` for v1.1 commands (`/lens`, `/council`, `/cite`, `/auto`, `/fork`, `purple-team`, `forensic`), `paste`/`Ctrl+V`, or talk directly.\n")
 
         session = None
         if not simple_input:
@@ -588,7 +909,6 @@ class LumosHarnessApp:
                 def _paste_from_clipboard(event):
                     text = read_windows_clipboard()
                     if text:
-                        # Collapse newlines to spaces for clean single-prompt submit
                         clean = " ".join(text.splitlines()).strip()
                         event.current_buffer.insert_text(clean)
 
@@ -604,7 +924,7 @@ class LumosHarnessApp:
 
         try:
             while True:
-                prompt_str = f"LUMOS_CLI [{self.vm.state.tick:03d}/370 | {self.mode}]> "
+                prompt_str = f"LUMOS_CLI [{self.active_node} | {self.vm.state.tick:03d}/370 | {self.mode}]> "
                 try:
                     user_input = session.prompt(prompt_str) if session else input(prompt_str)
                 except (KeyboardInterrupt, EOFError):
@@ -620,5 +940,5 @@ class LumosHarnessApp:
                     print()
         finally:
             self.dream_engine.stop_background()
-            self.memory.flush()
+            self.memory.close()
             print("⚡ RHF Memory Core flushed. The Lion Watches the Lion. ⚡")

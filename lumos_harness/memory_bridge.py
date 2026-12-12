@@ -30,6 +30,8 @@ from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from .hybrid_fts import SQLiteFTS5Index, rrf_fuse
+
 try:
     import faiss  # type: ignore
 except ImportError:
@@ -184,6 +186,7 @@ class MemoryBridgeDaemon:
         device: Optional[str] = None,
         use_fp16_index: bool = True,
         enable_burst_gate: bool = False,
+        enable_fts5: bool = True,
     ):
         self.base_dir = Path(base_dir)
         self.base_dir.mkdir(parents=True, exist_ok=True)
@@ -195,6 +198,7 @@ class MemoryBridgeDaemon:
         self.device = device
         self.use_fp16_index = use_fp16_index
         self.enable_burst_gate = enable_burst_gate
+        self.enable_fts5 = enable_fts5
 
         self._lock = threading.RLock()
         self._encoder: Optional[Any] = None
@@ -203,6 +207,9 @@ class MemoryBridgeDaemon:
         self.ledgers: Dict[str, List[Dict[str, Any]]] = {}
         self._numpy_fallback_vecs: Dict[str, np.ndarray] = {}
         self.burst_gates: Dict[str, SergeyevBurstGate] = {s: SergeyevBurstGate() for s in self.sectors}
+        self.fts5: Optional[SQLiteFTS5Index] = (
+            SQLiteFTS5Index(self.base_dir / "fts5_index.sqlite") if self.enable_fts5 else None
+        )
 
         if not lazy_encoder:
             _ = self.encoder
@@ -406,7 +413,10 @@ class MemoryBridgeDaemon:
         with self._lock:
             with open(self._jsonl_path(sector), "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            new_idx = len(self.ledgers[sector])
             self.ledgers[sector].append(entry)
+            if self.fts5 is not None:
+                self.fts5.append_one(sector, new_idx, text, meta)
 
             if faiss is not None and self.indices[sector] is not None:
                 self.indices[sector].add(vec)
@@ -447,7 +457,162 @@ class MemoryBridgeDaemon:
             else:
                 cur = self._numpy_fallback_vecs[sector]
                 self._numpy_fallback_vecs[sector] = np.vstack([cur, vecs]) if cur.size else vecs
+            if self.fts5 is not None:
+                self.fts5.sync_sector(sector, self.ledgers[sector])
         return len(items)
+
+    def sync_fts5_all(self) -> Dict[str, int]:
+        """Synchronizes SQLite FTS5 BM25 side-index across all sectors (zero re-embedding)."""
+        if self.fts5 is None:
+            return {}
+        with self._lock:
+            return {s: self.fts5.sync_sector(s, self.ledgers.get(s, [])) for s in self.sectors}
+
+    def hybrid_search(self, query: str, sector: str = "shared", top_k: int = 6) -> List[Dict[str, Any]]:
+        """
+        v1.1 Hybrid Retrieval:
+          Combines 16-bit FAISS dense cosine search + SQLite FTS5 BM25 exact-token search
+          using Reciprocal Rank Fusion (RRF, k=60). Auto-syncs FTS5 lazily if behind.
+        """
+        pool_k = max(16, top_k * 3)
+        dense = self.search(query, sector=sector, top_k=pool_k)
+        if self.fts5 is None:
+            return dense[:top_k]
+        # Ensure FTS5 covers current sector(s)
+        target_sectors = self.sectors if sector == "all" else [sector]
+        for s in target_sectors:
+            if self.fts5.sector_count(s) < len(self.ledgers.get(s, [])):
+                self.fts5.sync_sector(s, self.ledgers[s])
+        lexical = self.fts5.search_bm25(query, sector=sector, top_k=pool_k)
+        if not lexical:
+            return dense[:top_k]
+        return rrf_fuse(dense, lexical, top_k=top_k)
+
+    def ingest_codebase_ast(self, repo_dir: str | Path, sector: str = "knowledge", max_files: int = 120) -> Dict[str, Any]:
+        """
+        AST-aware codebase indexer (v1.1):
+        Chunks Python files cleanly by class/function AST boundaries and CUDA/JS/TS files by
+        kernel/function definitions into both 16-bit FAISS and SQLite FTS5 with hash dedup.
+        """
+        import ast as _ast
+        import re as _re
+
+        root = Path(repo_dir)
+        if not root.exists():
+            return {"ok": False, "error": f"Repository path not found: {root}"}
+
+        existing_hashes = {
+            e.get("metadata", {}).get("chunk_hash", "")
+            for e in self.ledgers.get(sector, [])
+            if e.get("metadata", {}).get("chunk_hash")
+        }
+        exts = {".py", ".cu", ".js", ".ts"}
+        files = [
+            f for f in sorted(root.rglob("*"))
+            if f.is_file() and f.suffix.lower() in exts and "__pycache__" not in str(f) and ".git" not in str(f)
+        ][:max_files]
+
+        to_add: List[Tuple[str, Dict[str, Any]]] = []
+        for fpath in files:
+            try:
+                src = fpath.read_text(encoding="utf-8", errors="replace")
+            except Exception:
+                continue
+            rel = str(fpath.relative_to(root))
+            lines = src.splitlines()
+            chunks_for_file: List[Tuple[str, str, int, int]] = []
+
+            if fpath.suffix.lower() == ".py":
+                try:
+                    tree = _ast.parse(src, filename=rel)
+                    for node in tree.body:
+                        if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef)):
+                            s_ln = getattr(node, "lineno", 1)
+                            e_ln = getattr(node, "end_lineno", s_ln)
+                            body = "\n".join(lines[s_ln - 1 : e_ln])[:1400]
+                            chunks_for_file.append((f"{type(node).__name__}:{node.name}", body, s_ln, e_ln))
+                except SyntaxError:
+                    pass
+            if not chunks_for_file:
+                # Fallback / CUDA kernel / JS block chunking
+                step = 50
+                for start_i in range(0, len(lines), step):
+                    body = "\n".join(lines[start_i : start_i + step])[:1400]
+                    if body.strip():
+                        chunks_for_file.append((f"block_L{start_i+1}", body, start_i + 1, min(len(lines), start_i + step)))
+
+            for sym, body, s_ln, e_ln in chunks_for_file:
+                h = hashlib.sha256(f"code|{rel}|{sym}|{body}".encode("utf-8")).hexdigest()[:16]
+                if h in existing_hashes:
+                    continue
+                existing_hashes.add(h)
+                text = f"[CODE:{rel} | {sym} L{s_ln}-L{e_ln}]\n{body}"
+                meta = {
+                    "source_type": "code_ast",
+                    "file": rel,
+                    "symbol": sym,
+                    "lines": f"{s_ln}-{e_ln}",
+                    "chunk_hash": h,
+                }
+                to_add.append((text, meta))
+
+        added = self.append_batch(sector, to_add, batch_size=64) if to_add else 0
+        return {"ok": True, "repo": str(root), "files_scanned": len(files), "symbols_added": added, "sector": sector}
+
+    def compact_private_sector(self, summary_note: Optional[str] = None) -> Dict[str, Any]:
+        """
+        v1.1 Anti-'Akashic Bloat' compaction:
+        Moves raw private turns to append-only `private_cold_archive.jsonl`, keeping only
+        distilled summaries/high-signal notes in the active `private` FAISS + FTS5 lane.
+        """
+        with self._lock:
+            raw_entries = list(self.ledgers.get("private", []))
+            if not raw_entries:
+                return {"ok": True, "archived": 0, "remaining": 0}
+
+            archive_path = self.base_dir / "private_cold_archive.jsonl"
+            with open(archive_path, "a", encoding="utf-8") as af:
+                for e in raw_entries:
+                    af.write(json.dumps(e, ensure_ascii=False) + "\n")
+
+            # Keep explicit summaries + condense archived turns into a compact session digest
+            kept = [e for e in raw_entries if e.get("metadata", {}).get("type") == "session_summary"]
+            digest_text = summary_note or (
+                f"SESSION COMPACTION DIGEST ({len(raw_entries)} turns archived to cold log): "
+                + " | ".join(e.get("text", "").replace("\n", " ")[:120] for e in raw_entries[-5:])
+            )
+            kept.append({
+                "text": digest_text,
+                "metadata": {"type": "session_summary", "archived_turns": len(raw_entries), "ts": time.time()},
+            })
+
+            # Atomically rewrite private ledger + rebuild tiny private FAISS & FTS5
+            jpath = self._jsonl_path("private")
+            tmp_j = jpath.with_suffix(".jsonl.tmp")
+            with open(tmp_j, "w", encoding="utf-8") as f:
+                for e in kept:
+                    f.write(json.dumps(e, ensure_ascii=False) + "\n")
+            os.replace(str(tmp_j), str(jpath))
+            self.ledgers["private"] = kept
+
+            vecs = self._encode_batch([e["text"] for e in kept])
+            if faiss is not None:
+                new_idx = _create_faiss_index(self.dim, use_fp16=self.use_fp16_index)
+                new_idx.add(vecs)
+                self._write_index_atomic(new_idx, self._index_path("private"))
+                self.indices["private"] = new_idx
+            else:
+                self._numpy_fallback_vecs["private"] = vecs
+
+            if self.fts5 is not None:
+                self.fts5.sync_sector("private", kept)
+
+            return {
+                "ok": True,
+                "archived_to_cold": len(raw_entries),
+                "cold_archive": str(archive_path),
+                "active_private_fragments": len(kept),
+            }
 
     def flush(self, sector: Optional[str] = None) -> None:
         if faiss is None:
@@ -459,6 +624,12 @@ class MemoryBridgeDaemon:
                 if idx is not None:
                     self._write_index_atomic(idx, self._index_path(s))
                     self._dirty_counts[s] = 0
+
+    def close(self) -> None:
+        """Flushes FAISS indices and closes SQLite FTS5 handle cleanly (Windows lock-safe)."""
+        self.flush()
+        if self.fts5 is not None:
+            self.fts5.close()
 
     def search(self, query: str, sector: str = "shared", top_k: int = 5) -> List[Dict[str, Any]]:
         with self._lock:
@@ -532,4 +703,6 @@ class MemoryBridgeDaemon:
                 }
                 total += j_cnt
             out["total_fragments"] = total
+            if self.fts5 is not None:
+                out["fts5"] = self.fts5.stats()
             return out

@@ -1,0 +1,270 @@
+"""
+hybrid_fts.py — SQLite FTS5 (BM25) Side-Index & Reciprocal Rank Fusion (RRF) Engine (v1.1).
+
+Pairs zero-RAM-overhead lexical BM25 retrieval with the 16-bit FAISS dense vector store:
+  - Captures exact tokens dense embeddings miss: DreamID hashes, patent IDs (US11354666B1),
+    DOIs, coordinates (90.00 deg), exact function/kernel names, and transliterations.
+  - Symbol-safe FTS5 query sanitizer prevents SQLite syntax errors on math/punctuation.
+  - Incremental sync directly from JSONL ledgers (zero re-embedding required).
+  - Reciprocal Rank Fusion (RRF, k=60) merges dense FAISS + lexical BM25 candidates cleanly.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import threading
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+
+TOKEN_RE = re.compile(r"[A-Za-z0-9_.\-]+")
+STOPWORDS = {
+    "the", "and", "for", "that", "this", "with", "from", "have", "what", "when",
+    "where", "which", "about", "into", "your", "they", "them", "been", "were",
+    "would", "could", "should", "there", "their", "just", "like", "then", "than",
+}
+
+
+def sanitize_fts5_query(raw_query: str, max_terms: int = 12) -> str:
+    """
+    Converts arbitrary user prose/math/symbols into a safe FTS5 MATCH expression.
+    Quotes every token so hyphens, dots, colons, and operators never cause FTS syntax errors.
+    """
+    raw_tokens = TOKEN_RE.findall(raw_query or "")
+    cleaned: List[str] = []
+    seen = set()
+    for tok in raw_tokens:
+        t = tok.strip(".-_")
+        if len(t) < 2:
+            continue
+        low = t.lower()
+        if low in STOPWORDS or low in seen:
+            continue
+        seen.add(low)
+        # Escape any stray double quotes (TOKEN_RE already excludes them)
+        safe_tok = t.replace('"', '""')
+        cleaned.append(f'"{safe_tok}"')
+        if len(cleaned) >= max_terms:
+            break
+    if not cleaned:
+        # Fallback to any 1-char+ alphanumeric token if all were stopwords
+        fallback = [t.strip(".-_") for t in raw_tokens if t.strip(".-_")]
+        cleaned = [f'"{t}"' for t in fallback[:4]]
+    return " OR ".join(cleaned)
+
+
+class SQLiteFTS5Index:
+    """Thread-safe SQLite FTS5 BM25 side-index synchronized with RHF Memory Core JSONL ledgers."""
+
+    def __init__(self, db_path: str | Path):
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self._conn.execute("PRAGMA journal_mode=WAL;")
+        self._conn.execute("PRAGMA synchronous=NORMAL;")
+        self._init_schema()
+
+    def _init_schema(self) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts
+                USING fts5(sector UNINDEXED, ledger_idx UNINDEXED, text, meta_json UNINDEXED, tokenize='unicode61');
+                """
+            )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS sector_counts (
+                    sector TEXT PRIMARY KEY,
+                    indexed_count INTEGER NOT NULL DEFAULT 0
+                );
+                """
+            )
+            self._conn.commit()
+
+    def close(self) -> None:
+        with self._lock:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+
+    def sector_count(self, sector: str) -> int:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT indexed_count FROM sector_counts WHERE sector = ?", (sector,)
+            ).fetchone()
+            return int(row[0]) if row else 0
+
+    def sync_sector(self, sector: str, entries: Sequence[Dict[str, Any]], batch_size: int = 2000) -> int:
+        """Incrementally indexes any new ledger entries into SQLite FTS5."""
+        with self._lock:
+            cur_cnt = self.sector_count(sector)
+            total = len(entries)
+            if cur_cnt == total:
+                return 0
+            if cur_cnt > total:
+                # Ledger truncated/rebuilt -> reset this sector cleanly
+                self._conn.execute("DELETE FROM memory_fts WHERE sector = ?", (sector,))
+                cur_cnt = 0
+
+            added = 0
+            for start in range(cur_cnt, total, batch_size):
+                end = min(total, start + batch_size)
+                rows = [
+                    (
+                        sector,
+                        idx,
+                        entries[idx].get("text", ""),
+                        json.dumps(entries[idx].get("metadata", {}), ensure_ascii=False),
+                    )
+                    for idx in range(start, end)
+                ]
+                self._conn.executemany(
+                    "INSERT INTO memory_fts (sector, ledger_idx, text, meta_json) VALUES (?, ?, ?, ?)",
+                    rows,
+                )
+                added += len(rows)
+            self._conn.execute(
+                "INSERT INTO sector_counts (sector, indexed_count) VALUES (?, ?) "
+                "ON CONFLICT(sector) DO UPDATE SET indexed_count = excluded.indexed_count",
+                (sector, total),
+            )
+            self._conn.commit()
+            return added
+
+    def append_one(self, sector: str, ledger_idx: int, text: str, metadata: Dict[str, Any]) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO memory_fts (sector, ledger_idx, text, meta_json) VALUES (?, ?, ?, ?)",
+                (sector, ledger_idx, text, json.dumps(metadata, ensure_ascii=False)),
+            )
+            self._conn.execute(
+                "INSERT INTO sector_counts (sector, indexed_count) VALUES (?, ?) "
+                "ON CONFLICT(sector) DO UPDATE SET indexed_count = MAX(indexed_count, excluded.indexed_count)",
+                (sector, ledger_idx + 1),
+            )
+            self._conn.commit()
+
+    def search_bm25(self, query: str, sector: Optional[str] = None, top_k: int = 15) -> List[Dict[str, Any]]:
+        """Executes BM25 lexical search with symbol-safe FTS5 query sanitization."""
+        fts_expr = sanitize_fts5_query(query)
+        if not fts_expr:
+            return []
+        with self._lock:
+            try:
+                if sector and sector != "all":
+                    rows = self._conn.execute(
+                        """
+                        SELECT sector, ledger_idx, text, meta_json, bm25(memory_fts) AS rank_score
+                        FROM memory_fts
+                        WHERE memory_fts MATCH ? AND sector = ?
+                        ORDER BY rank_score ASC
+                        LIMIT ?
+                        """,
+                        (fts_expr, sector, top_k),
+                    ).fetchall()
+                else:
+                    rows = self._conn.execute(
+                        """
+                        SELECT sector, ledger_idx, text, meta_json, bm25(memory_fts) AS rank_score
+                        FROM memory_fts
+                        WHERE memory_fts MATCH ?
+                        ORDER BY rank_score ASC
+                        LIMIT ?
+                        """,
+                        (fts_expr, top_k),
+                    ).fetchall()
+            except sqlite3.OperationalError:
+                return []
+
+        results: List[Dict[str, Any]] = []
+        for sec, lidx, txt, mjson, rscore in rows:
+            try:
+                meta = json.loads(mjson) if mjson else {}
+            except Exception:
+                meta = {}
+            # SQLite bm25() is more negative for stronger matches; convert to positive relevance
+            bm25_pos = round(1.0 / (1.0 + max(0.0, float(rscore) + 20.0) * 0.05), 6) if rscore is not None else 0.5
+            results.append({
+                "sector": sec,
+                "index": int(lidx),
+                "score": bm25_pos,
+                "bm25_raw": float(rscore) if rscore is not None else 0.0,
+                "text": txt,
+                "metadata": meta,
+            })
+        return results
+
+    def stats(self) -> Dict[str, Any]:
+        with self._lock:
+            rows = self._conn.execute("SELECT sector, indexed_count FROM sector_counts").fetchall()
+            counts = {r[0]: int(r[1]) for r in rows}
+            size_mb = round(self.db_path.stat().st_size / (1024 * 1024), 2) if self.db_path.exists() else 0.0
+            return {"db_path": str(self.db_path), "size_mb": size_mb, "sector_counts": counts}
+
+
+def rrf_fuse(
+    dense_hits: Sequence[Dict[str, Any]],
+    lexical_hits: Sequence[Dict[str, Any]],
+    top_k: int = 6,
+    rrf_k: int = 60,
+    dense_weight: float = 1.0,
+    lexical_weight: float = 1.0,
+) -> List[Dict[str, Any]]:
+    """
+    Reciprocal Rank Fusion (RRF):
+      RRF(d) = dense_weight / (k + rank_dense(d)) + lexical_weight / (k + rank_bm25(d))
+    """
+    fused: Dict[Tuple[str, int], Dict[str, Any]] = {}
+
+    for rank, item in enumerate(dense_hits, 1):
+        key = (str(item.get("sector", "")), int(item.get("index", -1)))
+        entry = fused.setdefault(
+            key,
+            {
+                "sector": item.get("sector", ""),
+                "index": int(item.get("index", -1)),
+                "text": item.get("text", ""),
+                "metadata": item.get("metadata", {}),
+                "rrf_score": 0.0,
+                "dense_sim": None,
+                "bm25_raw": None,
+                "match_mode": "",
+            },
+        )
+        entry["rrf_score"] += dense_weight / float(rrf_k + rank)
+        entry["dense_sim"] = float(item.get("score", 0.0))
+
+    for rank, item in enumerate(lexical_hits, 1):
+        key = (str(item.get("sector", "")), int(item.get("index", -1)))
+        entry = fused.setdefault(
+            key,
+            {
+                "sector": item.get("sector", ""),
+                "index": int(item.get("index", -1)),
+                "text": item.get("text", ""),
+                "metadata": item.get("metadata", {}),
+                "rrf_score": 0.0,
+                "dense_sim": None,
+                "bm25_raw": None,
+                "match_mode": "",
+            },
+        )
+        entry["rrf_score"] += lexical_weight / float(rrf_k + rank)
+        entry["bm25_raw"] = float(item.get("bm25_raw", 0.0))
+
+    out: List[Dict[str, Any]] = []
+    for entry in fused.values():
+        has_d = entry["dense_sim"] is not None
+        has_l = entry["bm25_raw"] is not None
+        entry["match_mode"] = "hybrid" if (has_d and has_l) else ("semantic" if has_d else "lexical")
+        # Normalize primary `score` to display cleanly (prefer dense_sim boosted by RRF or scaled RRF)
+        entry["score"] = round(entry["rrf_score"] * (rrf_k + 1), 4)
+        out.append(entry)
+
+    out.sort(key=lambda r: (r["rrf_score"], r["dense_sim"] or 0.0), reverse=True)
+    return out[:top_k]

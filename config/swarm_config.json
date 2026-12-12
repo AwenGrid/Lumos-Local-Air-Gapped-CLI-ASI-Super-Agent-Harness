@@ -1,11 +1,11 @@
 {
   "harness_name": "Awen Grid Lumos ASI All-Purpose Super-Agent Harness",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "python_executable": "python",
   "inference": {
     "primary_backend": "lmstudio",
     "single_model_mode": true,
-    "default_profile": "reasoning",
+    "default_profile": "code_security",
     "lmstudio_base_url": "http://127.0.0.1:1234/v1",
     "ollama_base_url": "http://127.0.0.1:11434",
     "request_timeout_s": 300,
@@ -15,6 +15,19 @@
     "vram_hot_swap": false,
     "allow_remote_endpoints": false,
     "models": {
+      "nano": {
+        "role": "Ultra-Light High-Headroom CLI & Concurrent GPU/Test Runner (Nemotron 3 Nano 4B)",
+        "lmstudio_id": "nvidia/nemotron-3-nano-4b",
+        "gguf_hint": "nemotron-3-nano-4b",
+        "ollama_id": "nemotron-3-nano:4b",
+        "quantization": "Q8/Q4",
+        "vram_mb": 3600,
+        "kv_cache_mb": 1024,
+        "num_ctx": 35000,
+        "temperature": 0.2,
+        "top_p": 0.9,
+        "gpu_assignment": "Single GPU Light Footprint (Maximum Workstation Headroom)"
+      },
       "fast_cli": {
         "role": "Real-Time CLI & Rapid Tool Calls (Optional Lightweight)",
         "lmstudio_id": "qwen3.5-9b",
@@ -68,6 +81,7 @@
   },
   "paths": {
     "base_prompt_file": "prompts/system_prompt.md",
+    "nodes_dir": "nodes",
     "memory_dir": "memory_data",
     "conversations_dir": "data/conversations",
     "pings_dir": "data/knowledge",
@@ -80,9 +94,16 @@
     "sectors": ["private", "shared", "knowledge"],
     "rag_conversation_chunks": 6,
     "rag_knowledge_chunks": 6,
+    "hybrid_fts5_enabled": true,
     "faiss_flush_interval": 32,
     "dream_interval_seconds": 300,
-    "dream_urgency_threshold": 12
+    "dream_urgency_threshold": 24
+  },
+  "agentic": {
+    "auto_max_steps": 6,
+    "thermal_pause_4070_c": 73.0,
+    "thermal_pause_ram_gib": 4.5,
+    "scratchpad_inline_limit_chars": 1800
   },
   "ure_vm": {
     "master_cycle_ticks": 370,

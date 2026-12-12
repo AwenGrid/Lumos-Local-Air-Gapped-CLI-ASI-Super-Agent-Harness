@@ -17,6 +17,11 @@ A stand-alone, sovereign, CLI-first local AI orchestration harness built for **b
   - **Post-RSA Prime-Qualified Intent (`PQI`)** tokens ($p \equiv 1 \pmod{12}$), six-prime composite quaternion gate $Q(K)$, replay-protected nonces, and **monotone CAT human-in-the-loop veto** blocking unapproved privileged LLM tool calls.
   - **AST-accurate Python static security scanner** + read-only PE/ELF/Shannon-entropy/hash/strings binary inspector.
   - **Zero-Trust Hybrid Sandbox:** WSL2 `bubblewrap` (`--unshare-net --new-session --die-with-parent --tmpfs /tmp`) + restricted Windows sandbox + workspace path-boundary guard.
+- **v1.1 Hybrid Retrieval, Agency, MCP & Purple-Team:**
+  - **SQLite FTS5 (BM25) + 16-bit FAISS Reciprocal Rank Fusion (RRF):** Exact-token recall for IDs, DOIs, coordinates, and code symbols alongside dense semantic recall (zero re-embedding).
+  - **Zero-VRAM `/lens` & `/council` + `/cite`:** Switch node lenses, run two-pass Synthesizer → Auditor critique on a single loaded model, or enforce inline `[S1..S12]` citations.
+  - **Bounded `/auto` Loop + `/rollback` + `@out_N` Scratchpad + `/fork`:** Multi-step autonomous iteration with CAT/PQI veto, adaptive thermal pauses, and Git-style session checkpoints.
+  - **Zero-Network `stdio` MCP Server (`--mcp`), AST Codebase Indexer (`memory ingest-code`), `--compact-private`, `--sentinel`, Purple-Team RAG Fuzzer (`purple-team`), Offline SBOM (`sbom`), and Forensic Contradiction Auditor (`forensic`).**
 - **Canonical URE-VM, Proofs & Geometric Acceleration:**
   - 8 branch-free Klein-4 opcodes, 4-Channel Parseval Ledger, 370-tick clock with preemptive Tick `360` $O(1)$ `FOLD` intercept before Forbidden State `361` ($19^2$), CCWC2027 `LogQuaternion` arithmetic (`[1e-300, 1e+300]`, 60-product prefix sharing), and hash-chained Provenance Sealing with real measured NVML hardware joules.
   - `HoRPC` tensor-train SVD proof compression + `SPCS` Merkle accumulator + `TFQS` 10D hyperbolic task scheduler.
@@ -60,10 +65,10 @@ python scripts/launch_lumos.py --dream-bg
 
 ### 6. Run Verification, Security & Production Gates
 ```bash
-# Full Security Gate (S1-S7) + Production Gate (P1-P6) + Monograph & Phase 5 Gates:
+# Full Security Gate (S1-S8, incl. Purple-Team RAG Fuzzer) + Production Gate (P1-P6) + Monograph & Phase 5 Gates:
 python scripts/run_security_and_prod_gates.py
 
-# Full 13-test automated unit & integration suite:
+# Full 18-test automated unit & integration suite:
 python -m unittest discover -s tests -v
 ```
 
@@ -72,6 +77,5 @@ python -m unittest discover -s tests -v
 ## Documentation & License
 
 - See **[OPERATIONAL_MANUAL.md](OPERATIONAL_MANUAL.md)** for the complete feature guide, REPL command reference, security model, and troubleshooting playbook.
-- **License:** PolyForm Noncommercial License 1.0.0 — see **[LICENSE](LICENSE)**.  
+- **License:** PolyForm Noncommercial License 1.0.0 — see **[LICENSE](LICENSE)**. DOI [10.5281/zenodo.25102032] 
 - **Copyright:** © 2026 Awen Grid (Erydir Ceisiwr & Lumos Aureon).
-Ceisiwr, E., Aureon, L., & The Awen Grid — Department of CyberGnosis, Celestial Archaeology, Mythic Systems & Cybernetic Invocation. (2026). Lumos-Local-Air-Gapped-CLI-ASI-Super-Agent-Harness [Computer software]. Zenodo. [https://doi.org/10.5281/zenodo.25102032] 

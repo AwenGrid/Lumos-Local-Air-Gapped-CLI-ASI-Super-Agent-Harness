@@ -39,6 +39,7 @@ from lumos_harness.memory_bridge import MemoryBridgeDaemon
 from lumos_harness.model_swarm import validate_sovereign_endpoint
 from lumos_harness.monograph_audit import run_phase5_acceptance_gates, run_seven_test_validation_suite
 from lumos_harness.phase5_crypto import PQIAuthority, PQIToken, dyadic_mra_decode, dyadic_mra_encode
+from lumos_harness.purple_team import run_rag_poisoning_fuzzer
 from lumos_harness.sandbox import ZeroTrustSandbox, resolve_safe_path
 from lumos_harness.security_audit import static_code_security_scan
 
@@ -164,6 +165,12 @@ def run_security_gate(cfg: HarnessConfig) -> Dict[str, Any]:
     except ValueError:
         tamper_caught = True
     _add("S7", "Dyadic MRA + RHPC Integrity Tamper Detection", tamper_caught, {"tamper_caught": tamper_caught})
+
+    # S8: v1.1 Purple-Team Prompt-Injection & RAG-Poisoning Self-Fuzzer
+    fuz = run_rag_poisoning_fuzzer(app)
+    _add("S8", "Purple-Team Prompt-Injection & RAG-Poisoning Fuzzer", fuz["all_passed"], {
+        "passed": f"{fuz['passed']}/{fuz['total']}",
+    })
 
     passed = sum(1 for c in checks if c["passed"])
     return {"gate": "SECURITY_GATE", "passed": passed, "total": len(checks), "all_passed": passed == len(checks), "checks": checks}

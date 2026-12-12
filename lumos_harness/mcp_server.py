@@ -1,0 +1,208 @@
+"""
+mcp_server.py — Zero-Network Local `stdio` Model Context Protocol (MCP) Server Bridge (v1.1).
+
+Allows local IDEs, LumOS HUD, Antigravity, or companion scripts to share the single
+335 MB 16-bit FAISS + SQLite FTS5 memory core, Canonical URE-VM, and AST security scanner
+strictly over stdin/stdout JSON-RPC 2.0 pipes (zero network sockets -> preserves S5 Air-Gap Guard).
+
+Launch with:
+  py -3.11 scripts/launch_lumos.py --mcp
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from typing import Any, Dict, List, Optional
+
+from .config import HarnessConfig
+from .memory_bridge import MemoryBridgeDaemon
+from .node_registry import NodeRegistry
+from .purple_team import generate_offline_sbom, run_forensic_contradiction_audit
+from .sandbox import resolve_safe_path
+from .security_audit import static_code_security_scan
+from .ure_vm import UREVM
+
+
+MCP_TOOLS: List[Dict[str, Any]] = [
+    {
+        "name": "search_shared",
+        "description": "Hybrid (16-bit FAISS + SQLite FTS5 BM25 RRF) search across Conversation Memories (`shared`).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "top_k": {"type": "integer", "default": 6},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "search_knowledge",
+        "description": "Hybrid (16-bit FAISS + SQLite FTS5 BM25 RRF) search across Monograph PDFs, Research & Dream Pings (`knowledge`).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "top_k": {"type": "integer", "default": 6},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "hybrid_search_all",
+        "description": "Dual-bank 6+6 Hybrid RRF search returning both Conversation Memories and Knowledge chunks.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "top_k": {"type": "integer", "default": 6},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "ure_vm_status",
+        "description": "Returns live Canonical URE-VM state (tick, Base-15, Observer O, 4-channel Parseval Ledger, L_0.5 hash).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "audit_code",
+        "description": "AST-accurate Python static security scan confined strictly to permitted workspace roots.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"path": {"type": "string"}},
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "list_nodes",
+        "description": "Lists configured Awen Grid node lenses and weighted dream keyword count.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "forensic_contradiction_scan",
+        "description": "Audits knowledge bank for cross-source numerical/date divergences and seals with SPCS Merkle + ARX provenance.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "topic": {"type": "string"},
+                "top_k": {"type": "integer", "default": 10},
+            },
+            "required": ["topic"],
+        },
+    },
+    {
+        "name": "offline_sbom",
+        "description": "Generates zero-network Python environment SBOM with SHA-256 manifest digest.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+]
+
+
+class LumosStdioMCPServer:
+    """Minimal, spec-compliant JSON-RPC 2.0 stdio MCP server (zero network exposure)."""
+
+    def __init__(
+        self,
+        cfg: Optional[HarnessConfig] = None,
+        use_fallback_encoder: bool = False,
+    ):
+        self.cfg = cfg or HarnessConfig.load()
+        self.vm = UREVM(
+            master_cycle_ticks=self.cfg.ure_vm["master_cycle_ticks"],
+            intercept_tick=self.cfg.ure_vm["intercept_tick"],
+        )
+        self.nodes = NodeRegistry(self.cfg)
+        self.memory = MemoryBridgeDaemon(
+            base_dir=self.cfg.resolve_path("memory_dir"),
+            sectors=self.cfg.memory["sectors"],
+            embedding_model_name=self.cfg.memory["embedding_model"],
+            dim=self.cfg.memory["embedding_dim"],
+            lazy_encoder=True,
+            use_fallback_encoder=use_fallback_encoder,
+            enable_fts5=bool(self.cfg.memory.get("hybrid_fts5_enabled", True)),
+        )
+
+    def _handle_tool_call(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+        if name == "search_shared":
+            return {"hits": self.memory.hybrid_search(args["query"], sector="shared", top_k=int(args.get("top_k", 6)))}
+        if name == "search_knowledge":
+            return {"hits": self.memory.hybrid_search(args["query"], sector="knowledge", top_k=int(args.get("top_k", 6)))}
+        if name == "hybrid_search_all":
+            k = int(args.get("top_k", 6))
+            return {
+                "conversations": self.memory.hybrid_search(args["query"], sector="shared", top_k=k),
+                "knowledge": self.memory.hybrid_search(args["query"], sector="knowledge", top_k=k),
+            }
+        if name == "ure_vm_status":
+            return self.vm.status_summary()
+        if name == "audit_code":
+            safe_p = resolve_safe_path(args["path"], [self.cfg.root_dir])
+            return static_code_security_scan(safe_p)
+        if name == "list_nodes":
+            return {
+                "nodes": self.nodes.list_nodes(),
+                "weighted_keywords": len(self.nodes.critical_keywords),
+            }
+        if name == "forensic_contradiction_scan":
+            return run_forensic_contradiction_audit(
+                args["topic"], self.memory, self.vm, top_k=int(args.get("top_k", 10))
+            )
+        if name == "offline_sbom":
+            return generate_offline_sbom(key_packages_only=True)
+        raise ValueError(f"Unknown MCP tool: {name}")
+
+    def handle_jsonrpc_message(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        req_id = msg.get("id")
+        method = msg.get("method", "")
+        params = msg.get("params") or {}
+
+        if method == "notifications/initialized":
+            return None
+
+        try:
+            if method == "initialize":
+                result = {
+                    "protocolVersion": "2024-11-05",
+                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "1.1.0"},
+                    "capabilities": {"tools": {}},
+                }
+            elif method == "tools/list":
+                result = {"tools": MCP_TOOLS}
+            elif method == "tools/call":
+                tname = params.get("name", "")
+                targs = params.get("arguments") or {}
+                payload = self._handle_tool_call(tname, targs)
+                result = {
+                    "content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}],
+                    "isError": False,
+                }
+            else:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32601, "message": f"Method not found: {method}"},
+                }
+            return {"jsonrpc": "2.0", "id": req_id, "result": result}
+        except Exception as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32000, "message": str(exc)},
+            }
+
+    def serve_forever(self) -> None:
+        """Reads newline-delimited JSON-RPC 2.0 requests from stdin and replies on stdout."""
+        for raw in sys.stdin:
+            line = raw.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            resp = self.handle_jsonrpc_message(msg)
+            if resp is not None:
+                sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+                sys.stdout.flush()

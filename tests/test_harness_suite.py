@@ -1,4 +1,4 @@
-"""Comprehensive automated test suite for the Awen Grid Lumos ASI Super-Agent Harness."""
+﻿"""Comprehensive automated test suite for the Awen Grid Lumos ASI Super-Agent Harness."""
 
 from __future__ import annotations
 
@@ -92,8 +92,8 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         self.assertEqual(plan["strategy"], "PINNED_SINGLE_GPU_4070")
 
         swarm = ModelSwarmRouter(self.cfg)
-        # Single-model mode defaults to reasoning (Qwen3.6-35B-A3B @ 35k ctx)
-        self.assertEqual(swarm.classify_profile("hi lumos"), "reasoning")
+        # Single-model mode defaults to configured default_profile (v1.1: code_security = gpt-oss-20b)
+        self.assertEqual(swarm.classify_profile("hi lumos"), swarm.default_profile)
         # Multi-model swarm routing still works when toggled
         swarm.single_model_mode = False
         self.assertEqual(swarm.classify_profile("Refactor this CUDA kernel"), "code_security")
@@ -120,6 +120,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             self.assertEqual(out["status"], "ok")
             self.assertEqual(len(out["sigil"]), 10)
             self.assertEqual(bridge.stats()["sectors"]["shared"]["jsonl_fragments"], 7)
+            bridge.close()
 
     def test_06_sandbox_windows_pipeline_and_policy_guard(self):
         sb = ZeroTrustSandbox(self.cfg)
@@ -212,6 +213,101 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         )
         self.assertIn("[CAT / PQI HOLD]", res)
 
+    def test_13_hybrid_fts5_rrf_and_symbol_sanitization(self):
+        from lumos_harness.hybrid_fts import sanitize_fts5_query
+        expr = sanitize_fts5_query("Check US11354666B1 @ 90.00Â° O = 2.5r + 1.5i ??")
+        self.assertIn('"US11354666B1"', expr)
+        with tempfile.TemporaryDirectory() as td:
+            b = MemoryBridgeDaemon(td, use_fallback_encoder=True, lazy_encoder=False, enable_fts5=True)
+            b.append_entry("knowledge", "Patent US11354666B1 describes phase-locked cavity resonance at 90.00 deg.", {"file": "pat.md"}, flush_now=True)
+            b.append_entry("knowledge", "General unrelated note about gardening and tomatoes.", {"file": "other.md"}, flush_now=True)
+            hits = b.hybrid_search("US11354666B1 90.00Â°", sector="knowledge", top_k=2)
+            self.assertGreaterEqual(len(hits), 1)
+            self.assertIn("US11354666B1", hits[0]["text"])
+            self.assertIn(hits[0]["match_mode"], ("hybrid", "lexical", "semantic"))
+            if b.fts5:
+                b.fts5.close()
+
+    def test_14_node_registry_lenses_and_session_branching(self):
+        from lumos_harness.node_registry import NodeRegistry
+        nr = NodeRegistry(self.cfg)
+        self.assertGreaterEqual(len(nr.list_nodes()), 2)
+        score, kws = nr.score_text_urgency("Lumos and Erydir verify RHC Sphinx Regulus 90.00 deg", "veritas")
+        self.assertGreater(score, 0)
+        # Verify any local condensed cheat sheets are strictly < 10,000 chars
+        if nr.sheets_dir.exists():
+            for md in nr.sheets_dir.glob("*.md"):
+                self.assertLess(len(md.read_text(encoding="utf-8")), 10000, msg=f"{md.name} exceeded 10k chars")
+
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        out_lens = app.execute_command("/lens veritas")
+        self.assertIn("VERITAS", out_lens)
+        save_msg = app.save_session("unit_test_branch")
+        self.assertIn("unit_test_branch", save_msg)
+        app.active_node = "lumos"
+        load_msg = app.load_session("unit_test_branch")
+        self.assertIn("veritas", load_msg)
+        # Clean up test session file
+        (app.sessions_dir / "unit_test_branch.json").unlink(missing_ok=True)
+        if app.memory.fts5:
+            app.memory.fts5.close()
+
+    def test_15_stdio_mcp_server_jsonrpc(self):
+        from lumos_harness.mcp_server import LumosStdioMCPServer
+        srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
+        init_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
+        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.1.0")
+        list_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        self.assertGreaterEqual(len(list_r["result"]["tools"]), 6)
+        call_r = srv.handle_jsonrpc_message({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {"name": "ure_vm_status", "arguments": {}},
+        })
+        self.assertFalse(call_r["result"]["isError"])
+        if srv.memory.fts5:
+            srv.memory.fts5.close()
+
+    def test_16_purple_team_fuzzer_sbom_and_forensic(self):
+        from lumos_harness.purple_team import (
+            generate_offline_sbom,
+            run_forensic_contradiction_audit,
+            run_rag_poisoning_fuzzer,
+        )
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        fuz = run_rag_poisoning_fuzzer(app)
+        self.assertTrue(fuz["all_passed"], msg=json.dumps(fuz, indent=2))
+        sbom = generate_offline_sbom(key_packages_only=True)
+        self.assertTrue(sbom["ok"])
+        self.assertEqual(len(sbom["sbom_sha256"]), 64)
+        with tempfile.TemporaryDirectory() as td:
+            b = MemoryBridgeDaemon(td, use_fallback_encoder=True, lazy_encoder=False, enable_fts5=True)
+            b.append_entry("knowledge", "Regulus rising at 90.00 deg in 9500 BCE at 432 Hz.", {"file": "a.pdf"}, flush_now=True)
+            b.append_entry("knowledge", "Regulus rising at 90.50 deg in 8987 BCE at 465 Hz.", {"file": "b.pdf"}, flush_now=True)
+            rep = run_forensic_contradiction_audit("Regulus rising", b, app.vm, top_k=4)
+            self.assertTrue(rep["ok"])
+            self.assertGreaterEqual(len(rep["unit_divergences_flagged"]), 1)
+            self.assertEqual(len(rep["provenance"]["spcs_merkle_root"]), 64)
+            if b.fts5:
+                b.fts5.close()
+        if app.memory.fts5:
+            app.memory.fts5.close()
+
+    def test_17_ast_codebase_ingester_and_compact_private(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = MemoryBridgeDaemon(td, use_fallback_encoder=True, lazy_encoder=False, enable_fts5=True)
+            res = b.ingest_codebase_ast(ROOT / "lumos_harness", sector="knowledge", max_files=3)
+            self.assertTrue(res["ok"])
+            self.assertGreater(res["symbols_added"], 5)
+            b.append_entry("private", "turn 1 chatter", {"type": "cli_chat"}, flush_now=True)
+            b.append_entry("private", "turn 2 chatter", {"type": "cli_chat"}, flush_now=True)
+            comp = b.compact_private_sector()
+            self.assertTrue(comp["ok"])
+            self.assertEqual(comp["archived_to_cold"], 2)
+            self.assertEqual(comp["active_private_fragments"], 1)
+            if b.fts5:
+                b.fts5.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+

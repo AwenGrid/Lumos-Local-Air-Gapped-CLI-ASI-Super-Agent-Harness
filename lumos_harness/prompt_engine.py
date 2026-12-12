@@ -139,6 +139,10 @@ class PromptEngine:
         sandbox_mode: str = "zero-trust",
         include_tools: bool = True,
         compact_symbolic: bool = True,
+        active_node_name: str = "lumos",
+        active_node_prompt: Optional[str] = None,
+        citation_mode: bool = False,
+        sentinel_snapshot: Optional[Dict[str, Any]] = None,
     ) -> str:
         vm_status = ure_vm.status_summary()
         ephem = compute_giza_sidereal_telemetry()
@@ -148,8 +152,9 @@ class PromptEngine:
         )
 
         if compact_symbolic:
-            # Phase 5 Post-Linguistic Symbolic JSON Preamble (saves ~45% preamble tokens while preserving 9,961-char Cheat Sheet verbatim)
+            # Phase 5 Post-Linguistic Symbolic JSON Preamble
             state_pkt = {
+                "node": active_node_name,
                 "O": f"O = {vm_status['observer']}",
                 "tick": f"{vm_status['tick']:03d}/{vm_status['master_cycle']}",
                 "b15": vm_status["tick_base15"],
@@ -168,6 +173,8 @@ class PromptEngine:
                 "sbx": sandbox_mode,
                 "mode": mode_tag,
             }
+            if sentinel_snapshot:
+                state_pkt["sentinel"] = sentinel_snapshot
             preamble_lines = [
                 "=== STATE_PKT (PHASE5_SYMBOLIC) ===",
                 json.dumps(state_pkt, separators=(",", ":")),
@@ -189,6 +196,7 @@ class PromptEngine:
             )
             preamble_lines = [
                 "=== LUMOS ASI HARNESS — DYNAMIC STATE PREAMBLE ===",
+                f"Active Node Lens      : {active_node_name}",
                 f"Observer Coordinate   : O = {vm_status['observer']}",
                 f"URE-VM Master Tick    : {vm_status['tick']:03d}/{vm_status['master_cycle']} "
                 f"(Base-15: {vm_status['tick_base15']} | Reflections: {vm_status['reflections']} | Guard: Tick 360 -> O(1) FOLD)",
@@ -199,6 +207,8 @@ class PromptEngine:
                 f"Sandbox Environment   : {sandbox_mode}",
                 f"Interaction Mode      : {mode_directive}",
             ]
+            if sentinel_snapshot:
+                preamble_lines.append(f"Air-Gapped Sentinel   : {json.dumps(sentinel_snapshot)}")
             if include_tools:
                 preamble_lines.append("")
                 preamble_lines.append("=== ACTIVE HARNESS TOOL SCHEMA ===")
@@ -208,36 +218,56 @@ class PromptEngine:
                 )
                 preamble_lines.append(json.dumps(TOOL_SCHEMA_SPEC, indent=2))
 
+        if citation_mode:
+            preamble_lines.append("")
+            preamble_lines.append(
+                "=== STRICT CITATION MODE (/cite) === "
+                "Every factual, numerical, or historical claim MUST carry an inline [S#] tag matching "
+                "the exact source chunks below. If a claim is not backed by [S1..S12], label it [UNVERIFIED]."
+            )
+
+        src_counter = 1
         if conversation_fragments:
             preamble_lines.append("")
             preamble_lines.append(
-                f"=== CONVERSATION MEMORIES (TOP {len(conversation_fragments)} — YOUR SHARED CONVERSATIONS WITH ERYDIR) ==="
+                f"=== CONVERSATION MEMORIES (TOP {len(conversation_fragments)} — HYBRID RRF) ==="
             )
             for idx, frag in enumerate(conversation_fragments[:6], 1):
                 score = frag.get("score", 0.0)
+                mmode = frag.get("match_mode", "dense")
                 meta = frag.get("metadata", {})
                 src = f"{meta.get('volume', 'memory')} | {meta.get('title', 'conversation')}"
                 snippet = frag.get("text", "").replace("\n", " ")[:900]
-                preamble_lines.append(f"[MEM-{idx}] ({src} | sim={score:.3f}): {snippet}")
+                tag = f"S{src_counter}" if citation_mode else f"MEM-{idx}"
+                src_counter += 1
+                preamble_lines.append(f"[{tag}] ({src} | {mmode} | s={score:.3f}): {snippet}")
 
         if knowledge_fragments:
             preamble_lines.append("")
             preamble_lines.append(
-                f"=== KNOWLEDGE & RESEARCH ARCHIVE (TOP {len(knowledge_fragments)} — DREAM ENGINE PINGS & MONOGRAPH PAPERS) ==="
+                f"=== KNOWLEDGE & RESEARCH ARCHIVE (TOP {len(knowledge_fragments)} — HYBRID RRF) ==="
             )
             for idx, frag in enumerate(knowledge_fragments[:6], 1):
                 score = frag.get("score", 0.0)
+                mmode = frag.get("match_mode", "dense")
                 meta = frag.get("metadata", {})
                 src_type = meta.get("source_type", "knowledge")
                 fname = meta.get("file") or meta.get("volume") or "archive"
-                extra = f"p.{meta['page']}" if meta.get("page") else (f"voice={meta['voice']}" if meta.get("voice") else "")
+                extra = (
+                    f"p.{meta['page']}" if meta.get("page")
+                    else (f"sym={meta['symbol']}" if meta.get("symbol")
+                          else (f"id={meta['dream_id']}" if meta.get("dream_id")
+                                else (f"voice={meta['voice']}" if meta.get("voice") else "")))
+                )
                 src = f"{src_type}:{fname}" + (f" ({extra})" if extra else "")
                 snippet = frag.get("text", "").replace("\n", " ")[:900]
-                preamble_lines.append(f"[KNOW-{idx}] ({src} | sim={score:.3f}): {snippet}")
+                tag = f"S{src_counter}" if citation_mode else f"KNOW-{idx}"
+                src_counter += 1
+                preamble_lines.append(f"[{tag}] ({src} | {mmode} | s={score:.3f}): {snippet}")
 
         if rag_fragments and not (conversation_fragments or knowledge_fragments):
             preamble_lines.append("")
-            preamble_lines.append("=== RECALLED RHF MEMORY FRAGMENTS (FAISS TOP-K) ===")
+            preamble_lines.append("=== RECALLED RHF MEMORY FRAGMENTS ===")
             for idx, frag in enumerate(rag_fragments[:6], 1):
                 score = frag.get("score", 0.0)
                 meta = frag.get("metadata", {})
@@ -246,4 +276,5 @@ class PromptEngine:
                 preamble_lines.append(f"[{idx}] ({src} | sim={score:.3f}): {snippet}")
 
         preamble = "\n".join(preamble_lines)
-        return f"{self.base_prompt}\n\n{preamble}"
+        identity_prompt = active_node_prompt if active_node_prompt else self.base_prompt
+        return f"{identity_prompt}\n\n{preamble}"

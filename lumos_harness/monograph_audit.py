@@ -164,6 +164,7 @@ def run_seven_test_validation_suite(cfg: HarnessConfig | None = None) -> Dict[st
         dream = GnosticEchoDreamEngine(bridge, urgency_threshold=12)
         dres = dream.run_dream_cycle(sector="shared", lens="VERITAS", force_consolidate=True)
         stats_after = bridge.stats()
+        bridge.close()
         t6_pass = (
             stats["sectors"]["shared"]["in_sync"] is True
             and stats["sectors"]["shared"]["faiss_vectors"] == 5
