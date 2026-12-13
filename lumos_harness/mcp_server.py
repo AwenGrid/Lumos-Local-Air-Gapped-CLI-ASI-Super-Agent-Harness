@@ -18,10 +18,11 @@ from typing import Any, Dict, List, Optional
 from .config import HarnessConfig
 from .memory_bridge import MemoryBridgeDaemon
 from .node_registry import NodeRegistry
+from .pocket_sync import export_pocket_pack
 from .purple_team import generate_offline_sbom, run_forensic_contradiction_audit
 from .sandbox import resolve_safe_path
 from .security_audit import static_code_security_scan
-from .ure_vm import UREVM
+from .ure_vm import UREVM, WitnessGammaGate
 
 
 MCP_TOOLS: List[Dict[str, Any]] = [
@@ -97,6 +98,29 @@ MCP_TOOLS: List[Dict[str, Any]] = [
         "description": "Generates zero-network Python environment SBOM with SHA-256 manifest digest.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "export_pocket_pack",
+        "description": "Exports a portable VACUUMed SQLite FTS5 mobile pack + SPCS Merkle & Golay G_24 manifest inside workspace.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "profile": {"type": "string", "default": "pdfs"},
+                "out_dir": {"type": "string", "default": "mobile_exports"},
+                "delta_since": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "witness_verify_state",
+        "description": "Runs the v1.2 WITNESS 6-stage Gamma-Gate verification on current URE-VM state & optional workspace files.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "paths": {"type": "array", "items": {"type": "string"}},
+                "diff_lines": {"type": "integer", "default": 0},
+            },
+        },
+    },
 ]
 
 
@@ -151,6 +175,22 @@ class LumosStdioMCPServer:
             )
         if name == "offline_sbom":
             return generate_offline_sbom(key_packages_only=True)
+        if name == "export_pocket_pack":
+            safe_out = resolve_safe_path(args.get("out_dir", "mobile_exports"), [self.cfg.root_dir])
+            return export_pocket_pack(
+                self.memory,
+                out_dir=safe_out,
+                profile=str(args.get("profile", "pdfs")),
+                delta_since=args.get("delta_since"),
+            )
+        if name == "witness_verify_state":
+            gate = WitnessGammaGate(self.vm, allowed_roots=[self.cfg.root_dir])
+            raw_paths = args.get("paths") or []
+            return gate.verify_step(
+                step_index=len(gate.history) + 1,
+                modified_paths=raw_paths,
+                diff_lines_changed=int(args.get("diff_lines", 0)),
+            )
         raise ValueError(f"Unknown MCP tool: {name}")
 
     def handle_jsonrpc_message(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -165,7 +205,7 @@ class LumosStdioMCPServer:
             if method == "initialize":
                 result = {
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "1.1.0"},
+                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "1.2.0"},
                     "capabilities": {"tools": {}},
                 }
             elif method == "tools/list":

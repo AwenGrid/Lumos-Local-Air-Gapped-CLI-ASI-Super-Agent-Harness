@@ -682,3 +682,147 @@ class UREVM:
             "pqi_denials": len(self.pqi.denial_log),
             "ledger": self.state.ledger.as_dict(),
         }
+
+
+# --- v1.2 WITNESS 6-Stage Gamma-Gate Verifier ---
+
+class WitnessGammaGate:
+    """
+    Lightweight Python WITNESS 6-Stage Gamma-Gate Engine embedded in `ure_vm.py` for `/auto` steps:
+      Gamma_1: Path & Scope Boundary (verifies modified files reside inside declared workspace roots)
+      Gamma_2: Unit-Norm (||Psi||_2 = 1) & Null Ledger Conservation (W_net = 0.0W, residual ~ 0)
+      Gamma_3: Tick-360 Admissibility (VM tick strictly bounded < Forbidden State 361)
+      Gamma_4: AST Branch-Free & Syntax Parity (`ast.parse` on `.py`, brace parity on `.cu`)
+      Gamma_5: Delta-Magnitude & Regression Guard (bounds diff churn + optional test callback)
+      Gamma_6: SHA-256 Provenance Seal (appends 6-stage verdict + NVML joules to URE-VM chain)
+    """
+
+    def __init__(
+        self,
+        vm: UREVM,
+        allowed_roots: Sequence[Any],
+        max_diff_lines: int = 400,
+    ):
+        self.vm = vm
+        self.allowed_roots = [str(r) for r in allowed_roots]
+        self.max_diff_lines = max(20, int(max_diff_lines))
+        self.history: List[Dict[str, Any]] = []
+
+    def verify_step(
+        self,
+        step_index: int,
+        modified_paths: Sequence[Any] = (),
+        diff_lines_changed: int = 0,
+        regression_fn: Optional[Callable[[], Tuple[bool, str]]] = None,
+        measured_watts: float = 0.0,
+        elapsed_s: float = 0.0,
+    ) -> Dict[str, Any]:
+        import ast as _ast
+        from pathlib import Path as _Path
+
+        stages: Dict[str, Dict[str, Any]] = {}
+
+        # Stage Gamma_1: Path & Scope Boundary
+        g1_ok = True
+        g1_violations: List[str] = []
+        resolved_roots = [_Path(r).resolve() for r in self.allowed_roots]
+        resolved_files: List[_Path] = []
+        for mp in modified_paths:
+            try:
+                rp = _Path(mp).resolve()
+                resolved_files.append(rp)
+                in_root = any(rp == rt or rt in rp.parents for rt in resolved_roots)
+                if not in_root:
+                    g1_ok = False
+                    g1_violations.append(str(mp))
+            except Exception as exc:
+                g1_ok = False
+                g1_violations.append(f"{mp} ({exc})")
+        stages["Gamma_1_path_boundary"] = {"passed": g1_ok, "checked": len(modified_paths), "violations": g1_violations}
+
+        # Stage Gamma_2: Unit-Norm & Null Ledger Conservation
+        norm_err = abs(self.vm.state.psi.norm() - 1.0)
+        ledg_res = abs(self.vm.state.ledger.null_ledger_residual())
+        w_net = float(self.vm.state.ledger.w_net_watts)
+        g2_ok = (norm_err < 1e-6) and (ledg_res < 1e-12) and (w_net == 0.0)
+        stages["Gamma_2_norm_and_ledger"] = {
+            "passed": g2_ok,
+            "psi_norm_err": round(norm_err, 9),
+            "ledger_residual": round(ledg_res, 12),
+            "W_net_W": w_net,
+        }
+
+        # Stage Gamma_3: Tick-360 Admissibility (Forbidden State 361 Guard)
+        tk = int(self.vm.state.tick)
+        g3_ok = (0 <= tk < FORBIDDEN_STATE) and (tk != FORBIDDEN_STATE)
+        stages["Gamma_3_tick_360_guard"] = {"passed": g3_ok, "tick": tk, "forbidden_state": FORBIDDEN_STATE}
+
+        # Stage Gamma_4: AST & CUDA Syntax Parity
+        g4_ok = True
+        g4_errors: List[str] = []
+        for rp in resolved_files:
+            if not rp.exists() or not rp.is_file():
+                continue
+            ext = rp.suffix.lower()
+            if ext == ".py":
+                try:
+                    _ast.parse(rp.read_text(encoding="utf-8", errors="replace"), filename=str(rp))
+                except SyntaxError as se:
+                    g4_ok = False
+                    g4_errors.append(f"{rp.name}:L{se.lineno}:{se.msg}")
+            elif ext in (".cu", ".cuh", ".c", ".cpp"):
+                src = rp.read_text(encoding="utf-8", errors="replace")
+                if src.count("{") != src.count("}"):
+                    g4_ok = False
+                    g4_errors.append(f"{rp.name}:unbalanced_braces")
+        stages["Gamma_4_ast_syntax_parity"] = {"passed": g4_ok, "errors": g4_errors}
+
+        # Stage Gamma_5: Delta-Magnitude & Regression Guard
+        churn_ok = int(diff_lines_changed) <= self.max_diff_lines
+        reg_ok = True
+        reg_msg = "skipped"
+        if g1_ok and g4_ok and churn_ok and regression_fn is not None:
+            try:
+                reg_ok, reg_msg = regression_fn()
+            except Exception as exc:
+                reg_ok = False
+                reg_msg = f"regression_exception:{exc}"
+        g5_ok = churn_ok and reg_ok
+        stages["Gamma_5_delta_and_regression"] = {
+            "passed": g5_ok,
+            "diff_lines": int(diff_lines_changed),
+            "max_diff_lines": self.max_diff_lines,
+            "regression_status": reg_msg,
+        }
+
+        # Stage Gamma_6: SHA-256 Provenance Seal
+        all_pre_ok = g1_ok and g2_ok and g3_ok and g4_ok and g5_ok
+        tup = self.vm.stage_provenance(
+            module=f"witness.gamma_gate.step_{step_index}",
+            input_data={"step": step_index, "files": [p.name for p in resolved_files], "diff_lines": diff_lines_changed},
+            output_data={"all_pre_ok": all_pre_ok, "stages": {k: v["passed"] for k, v in stages.items()}},
+            measured_watts=measured_watts,
+            elapsed_s=elapsed_s,
+            gate_prime=61,
+            pqi_sig="WITNESS_GAMMA_V12",
+        )
+        self.vm.seal_tuple(tup)
+        stages["Gamma_6_provenance_seal"] = {
+            "passed": bool(tup.sealed),
+            "txid": tup.txid,
+            "L_0.5_hash": tup.observer_line_hash,
+            "energy_joules": tup.joules,
+        }
+
+        all_passed = all(s["passed"] for s in stages.values())
+        verdict = {
+            "step": step_index,
+            "all_passed": all_passed,
+            "trigger_rollback": not all_passed,
+            "stages_passed": sum(1 for s in stages.values() if s["passed"]),
+            "stages_total": 6,
+            "txid": tup.txid,
+            "stages": stages,
+        }
+        self.history.append(verdict)
+        return verdict

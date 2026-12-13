@@ -30,7 +30,7 @@ from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from .hybrid_fts import SQLiteFTS5Index, rrf_fuse
+from .hybrid_fts import SQLiteFTS5Index, rerank_associator_coherence, rrf_fuse
 
 try:
     import faiss  # type: ignore
@@ -468,25 +468,42 @@ class MemoryBridgeDaemon:
         with self._lock:
             return {s: self.fts5.sync_sector(s, self.ledgers.get(s, [])) for s in self.sectors}
 
-    def hybrid_search(self, query: str, sector: str = "shared", top_k: int = 6) -> List[Dict[str, Any]]:
+    def hybrid_search(
+        self,
+        query: str,
+        sector: str = "shared",
+        top_k: int = 6,
+        node_bias_terms: Optional[Sequence[str]] = None,
+        cross_bank_terms: Optional[Sequence[str]] = None,
+        enable_associator_rerank: bool = True,
+    ) -> List[Dict[str, Any]]:
         """
-        v1.1 Hybrid Retrieval:
+        v1.2 Hybrid Retrieval:
           Combines 16-bit FAISS dense cosine search + SQLite FTS5 BM25 exact-token search
-          using Reciprocal Rank Fusion (RRF, k=60). Auto-syncs FTS5 lazily if behind.
+          via Reciprocal Rank Fusion (RRF, k=60), followed by optional CPU-only 3-way
+          Associator Coherence Reranking (protecting exact lexical anchors).
         """
         pool_k = max(16, top_k * 3)
         dense = self.search(query, sector=sector, top_k=pool_k)
         if self.fts5 is None:
-            return dense[:top_k]
-        # Ensure FTS5 covers current sector(s)
-        target_sectors = self.sectors if sector == "all" else [sector]
-        for s in target_sectors:
-            if self.fts5.sector_count(s) < len(self.ledgers.get(s, [])):
-                self.fts5.sync_sector(s, self.ledgers[s])
-        lexical = self.fts5.search_bm25(query, sector=sector, top_k=pool_k)
-        if not lexical:
-            return dense[:top_k]
-        return rrf_fuse(dense, lexical, top_k=top_k)
+            fused = dense[:pool_k]
+        else:
+            target_sectors = self.sectors if sector == "all" else [sector]
+            for s in target_sectors:
+                if self.fts5.sector_count(s) < len(self.ledgers.get(s, [])):
+                    self.fts5.sync_sector(s, self.ledgers[s])
+            lexical = self.fts5.search_bm25(query, sector=sector, top_k=pool_k)
+            fused = rrf_fuse(dense, lexical, top_k=pool_k) if lexical else dense[:pool_k]
+
+        if enable_associator_rerank and fused and (node_bias_terms or cross_bank_terms):
+            return rerank_associator_coherence(
+                fused,
+                query=query,
+                node_bias_terms=node_bias_terms or (),
+                cross_bank_terms=cross_bank_terms or (),
+                top_k=top_k,
+            )
+        return fused[:top_k]
 
     def ingest_codebase_ast(self, repo_dir: str | Path, sector: str = "knowledge", max_files: int = 120) -> Dict[str, Any]:
         """
@@ -559,34 +576,82 @@ class MemoryBridgeDaemon:
         added = self.append_batch(sector, to_add, batch_size=64) if to_add else 0
         return {"ok": True, "repo": str(root), "files_scanned": len(files), "symbols_added": added, "sector": sector}
 
-    def compact_private_sector(self, summary_note: Optional[str] = None) -> Dict[str, Any]:
+    def compact_private_sector(
+        self,
+        summary_note: Optional[str] = None,
+        distiller_fn: Optional[Any] = None,
+        keep_recent_raw: int = 0,
+    ) -> Dict[str, Any]:
         """
-        v1.1 Anti-'Akashic Bloat' compaction:
-        Moves raw private turns to append-only `private_cold_archive.jsonl`, keeping only
-        distilled summaries/high-signal notes in the active `private` FAISS + FTS5 lane.
+        v1.2 Two-Stage Distill-Before-Archive Anti-'Akashic Bloat' Compaction:
+          Stage 1 (Distill): Extracts structured Decision & Discovery Cards from raw turns
+            via `distiller_fn(turns_text)` (active LM Studio model / nano) or deterministic
+            high-signal extractor when offline (`--no-llm`).
+          Stage 2 (Archive): Appends raw turns to `private_cold_archive.jsonl` and rebuilds
+            the active `private` FAISS + FTS5 lane with only distilled cards & recent turns.
         """
         with self._lock:
             raw_entries = list(self.ledgers.get("private", []))
             if not raw_entries:
-                return {"ok": True, "archived": 0, "remaining": 0}
+                return {"ok": True, "archived_to_cold": 0, "active_private_fragments": 0, "distilled_cards": 0}
+
+            keep_recent = max(0, int(keep_recent_raw))
+            to_archive = raw_entries[:-keep_recent] if (keep_recent > 0 and len(raw_entries) > keep_recent) else raw_entries
+            recent_tail = raw_entries[-keep_recent:] if (keep_recent > 0 and len(raw_entries) > keep_recent) else []
 
             archive_path = self.base_dir / "private_cold_archive.jsonl"
             with open(archive_path, "a", encoding="utf-8") as af:
-                for e in raw_entries:
+                for e in to_archive:
                     af.write(json.dumps(e, ensure_ascii=False) + "\n")
 
-            # Keep explicit summaries + condense archived turns into a compact session digest
-            kept = [e for e in raw_entries if e.get("metadata", {}).get("type") == "session_summary"]
-            digest_text = summary_note or (
-                f"SESSION COMPACTION DIGEST ({len(raw_entries)} turns archived to cold log): "
-                + " | ".join(e.get("text", "").replace("\n", " ")[:120] for e in raw_entries[-5:])
-            )
-            kept.append({
-                "text": digest_text,
-                "metadata": {"type": "session_summary", "archived_turns": len(raw_entries), "ts": time.time()},
-            })
+            kept = [e for e in to_archive if e.get("metadata", {}).get("type") in ("session_summary", "decision_card")]
 
-            # Atomically rewrite private ledger + rebuild tiny private FAISS & FTS5
+            # Stage 1: Semantic distillation into compact Decision & Discovery Cards
+            distill_mode = "deterministic"
+            cards: List[str] = []
+            if summary_note:
+                cards = [summary_note]
+                distill_mode = "explicit_note"
+            elif distiller_fn is not None:
+                raw_blob = "\n---\n".join(e.get("text", "")[:500] for e in to_archive[-30:])
+                try:
+                    llm_out = str(distiller_fn(raw_blob) or "").strip()
+                    if llm_out:
+                        cards = [c.strip() for c in llm_out.split("\n\n") if c.strip()][:6]
+                        distill_mode = "llm_semantic_distill"
+                except Exception:
+                    cards = []
+
+            if not cards:
+                # Deterministic high-signal Decision & Discovery extraction (zero LLM fallback)
+                sig_lines: List[str] = []
+                for e in to_archive:
+                    txt = e.get("text", "").replace("\n", " ").strip()
+                    meta = e.get("metadata", {})
+                    if any(k in txt.lower() for k in ("decided", "fixed", "verified", "pass", "gate", "doi", "council", "threshold", "bug", "error")):
+                        tag = meta.get("sigil") or meta.get("node") or meta.get("type") or "session"
+                        sig_lines.append(f"[{tag}] {txt[:180]}")
+                if not sig_lines:
+                    sig_lines = [e.get("text", "").replace("\n", " ")[:140] for e in to_archive[-5:]]
+                cards = [
+                    f"DECISION & DISCOVERY CARD ({len(to_archive)} turns archived @ {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}): "
+                    + " | ".join(sig_lines[-6:])
+                ]
+
+            for card_idx, card_text in enumerate(cards):
+                kept.append({
+                    "text": card_text,
+                    "metadata": {
+                        "type": "decision_card",
+                        "distill_mode": distill_mode,
+                        "card_index": card_idx,
+                        "archived_turns": len(to_archive),
+                        "ts": time.time(),
+                    },
+                })
+            kept.extend(recent_tail)
+
+            # Stage 2: Atomically rewrite private ledger + rebuild private FAISS & FTS5
             jpath = self._jsonl_path("private")
             tmp_j = jpath.with_suffix(".jsonl.tmp")
             with open(tmp_j, "w", encoding="utf-8") as f:
@@ -609,7 +674,9 @@ class MemoryBridgeDaemon:
 
             return {
                 "ok": True,
-                "archived_to_cold": len(raw_entries),
+                "distill_mode": distill_mode,
+                "distilled_cards": len(cards),
+                "archived_to_cold": len(to_archive),
                 "cold_archive": str(archive_path),
                 "active_private_fragments": len(kept),
             }

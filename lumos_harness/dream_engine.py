@@ -15,8 +15,10 @@ import json
 import random
 import threading
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from .hybrid_fts import rerank_associator_coherence
 from .memory_bridge import MemoryBridgeDaemon
 from .node_registry import NodeRegistry
 from .phase5_crypto import dyadic_mra_encode
@@ -59,13 +61,32 @@ class GnosticEchoDreamEngine:
 
         # Steer search slightly with node's authentic symbolic_bias terms if available
         steer_query = seed_text
+        bias: List[str] = []
         if self.node_registry is not None:
             bias = self.node_registry.get_symbolic_bias(chosen_lens)
             if bias:
                 sample_bias = " ".join(random.sample(bias, min(3, len(bias))))
                 steer_query = f"{seed_text[:280]} {sample_bias}"
 
-        neighbors = self.bridge.search(steer_query, sector=sector, top_k=5)
+        raw_neighbors = self.bridge.search(steer_query, sector=sector, top_k=10)
+        # v1.2: Apply 3-way Associator Coherence Reranker to suppress single-keyword dream drift
+        other_sector = "knowledge" if sector == "shared" else "shared"
+        cross_terms: List[str] = []
+        if self.bridge.ledgers.get(other_sector):
+            cross_hits = self.bridge.search(seed_text[:200], sector=other_sector, top_k=2)
+            for ch in cross_hits:
+                cross_terms.extend(ch.get("text", "").split()[:20])
+        neighbors = (
+            rerank_associator_coherence(
+                raw_neighbors,
+                query=steer_query,
+                node_bias_terms=bias,
+                cross_bank_terms=cross_terms,
+                top_k=5,
+            )
+            if raw_neighbors
+            else []
+        )
         chain_frags = [n["text"] for n in neighbors]
         mean_sim = sum(n["score"] for n in neighbors) / max(1, len(neighbors))
 
@@ -162,5 +183,55 @@ class GnosticEchoDreamEngine:
 
     def stop_background(self) -> None:
         self._stop_event.set()
+
+
+class SentinelDirectoryWatcher:
+    """
+    v1.2 Air-Gapped Local `--sentinel-dir` Watcher:
+    Polls a local directory by file `mtime` (zero external network calls, zero thread overhead)
+    for freshly dropped NOAA / USGS / NASA Horizons `*.json` telemetry snapshots.
+    """
+
+    def __init__(self, watch_dir: str | Path):
+        self.watch_dir = Path(watch_dir)
+        self.latest_file: Optional[Path] = None
+        self.latest_mtime: float = 0.0
+        self.latest_snapshot: Optional[Dict[str, Any]] = None
+
+    def poll(self) -> Optional[Dict[str, Any]]:
+        """Returns the newest valid JSON snapshot from `watch_dir`, reloading only on mtime change."""
+        if not self.watch_dir.exists() or not self.watch_dir.is_dir():
+            return self.latest_snapshot
+        candidates = sorted(
+            (p for p in self.watch_dir.glob("*.json") if p.is_file()),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        if not candidates:
+            return self.latest_snapshot
+        newest = candidates[0]
+        mtime = newest.stat().st_mtime
+        if self.latest_file == newest and mtime <= self.latest_mtime and self.latest_snapshot is not None:
+            return self.latest_snapshot
+        try:
+            data = json.loads(newest.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(data, dict):
+                data = dict(data)
+                data.setdefault("_sentinel_source_file", newest.name)
+                data.setdefault("_sentinel_mtime", mtime)
+                self.latest_file = newest
+                self.latest_mtime = mtime
+                self.latest_snapshot = data
+        except Exception:
+            pass
+        return self.latest_snapshot
+
+    def status(self) -> Dict[str, Any]:
+        return {
+            "watch_dir": str(self.watch_dir),
+            "exists": self.watch_dir.exists(),
+            "latest_file": self.latest_file.name if self.latest_file else None,
+            "loaded": self.latest_snapshot is not None,
+        }
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2.0)

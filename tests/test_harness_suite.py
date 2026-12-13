@@ -1,4 +1,4 @@
-﻿"""Comprehensive automated test suite for the Awen Grid Lumos ASI Super-Agent Harness."""
+"""Comprehensive automated test suite for the Awen Grid Lumos ASI Super-Agent Harness."""
 
 from __future__ import annotations
 
@@ -215,13 +215,13 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
 
     def test_13_hybrid_fts5_rrf_and_symbol_sanitization(self):
         from lumos_harness.hybrid_fts import sanitize_fts5_query
-        expr = sanitize_fts5_query("Check US11354666B1 @ 90.00Â° O = 2.5r + 1.5i ??")
+        expr = sanitize_fts5_query("Check US11354666B1 @ 90.00° O = 2.5r + 1.5i ??")
         self.assertIn('"US11354666B1"', expr)
         with tempfile.TemporaryDirectory() as td:
             b = MemoryBridgeDaemon(td, use_fallback_encoder=True, lazy_encoder=False, enable_fts5=True)
             b.append_entry("knowledge", "Patent US11354666B1 describes phase-locked cavity resonance at 90.00 deg.", {"file": "pat.md"}, flush_now=True)
             b.append_entry("knowledge", "General unrelated note about gardening and tomatoes.", {"file": "other.md"}, flush_now=True)
-            hits = b.hybrid_search("US11354666B1 90.00Â°", sector="knowledge", top_k=2)
+            hits = b.hybrid_search("US11354666B1 90.00°", sector="knowledge", top_k=2)
             self.assertGreaterEqual(len(hits), 1)
             self.assertIn("US11354666B1", hits[0]["text"])
             self.assertIn(hits[0]["match_mode"], ("hybrid", "lexical", "semantic"))
@@ -256,7 +256,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         from lumos_harness.mcp_server import LumosStdioMCPServer
         srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
         init_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.1.0")
+        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.2.0")
         list_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertGreaterEqual(len(list_r["result"]["tools"]), 6)
         call_r = srv.handle_jsonrpc_message({
@@ -307,7 +307,150 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             if b.fts5:
                 b.fts5.close()
 
+    def test_18_associator_coherence_reranker_and_anchor_protection(self):
+        from lumos_harness.hybrid_fts import rerank_associator_coherence
+
+        cands = [
+            {"sector": "knowledge", "index": 0, "rrf_score": 0.030, "match_mode": "semantic", "text": "Unrelated grocery list apples bananas."},
+            {"sector": "knowledge", "index": 1, "rrf_score": 0.029, "match_mode": "hybrid", "text": "Regulus quaternionic hopfion harmonic alignment confirmed in Paper VII."},
+            {"sector": "knowledge", "index": 2, "rrf_score": 0.031, "match_mode": "lexical", "text": "Patent US11354666B1 exact filing archive entry."},
+        ]
+        ranked = rerank_associator_coherence(
+            cands,
+            query="Regulus hopfion US11354666B1",
+            node_bias_terms=["quaternionic", "harmonic", "alignment"],
+            cross_bank_terms=["regulus", "paper", "hopfion"],
+            top_k=3,
+        )
+        # Triadic aligned chunk boosted above unrelated noise, and exact patent anchor protected
+        by_idx = {r["index"]: r for r in ranked}
+        self.assertGreater(by_idx[1]["associator_score"], by_idx[0]["associator_score"])
+        self.assertTrue(by_idx[2]["exact_anchor_protected"])
+        self.assertGreaterEqual(by_idx[2]["associator_delta"], 0.0)
+
+    def test_19_witness_six_stage_gamma_gate_and_rollback(self):
+        from lumos_harness.ure_vm import WitnessGammaGate
+
+        vm = UREVM()
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            good_py = td_p / "clean.py"
+            good_py.write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+            bad_py = td_p / "broken.py"
+            bad_py.write_text("def broken(:\n    pass\n", encoding="utf-8")
+
+            gate = WitnessGammaGate(vm, allowed_roots=[td_p], max_diff_lines=50)
+            v_ok = gate.verify_step(1, modified_paths=[good_py], diff_lines_changed=10)
+            self.assertTrue(v_ok["all_passed"])
+            self.assertEqual(v_ok["stages_passed"], 6)
+            self.assertFalse(v_ok["trigger_rollback"])
+
+            v_bad = gate.verify_step(2, modified_paths=[bad_py], diff_lines_changed=5)
+            self.assertFalse(v_bad["all_passed"])
+            self.assertTrue(v_bad["trigger_rollback"])
+            self.assertFalse(v_bad["stages"]["Gamma_4_ast_syntax_parity"]["passed"])
+
+            v_churn = gate.verify_step(3, modified_paths=[good_py], diff_lines_changed=999)
+            self.assertTrue(v_churn["trigger_rollback"])
+            self.assertFalse(v_churn["stages"]["Gamma_5_delta_and_regression"]["passed"])
+
+    def test_20_distill_before_archive_and_sentinel_dir_watcher(self):
+        from lumos_harness.dream_engine import SentinelDirectoryWatcher
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            b = MemoryBridgeDaemon(td_p / "mem", use_fallback_encoder=True, lazy_encoder=False, enable_fts5=True)
+            b.append_entry("private", "Decided: locked Gate M8 threshold at kappa_oct=10000.", {"type": "cli_chat"}, flush_now=True)
+            b.append_entry("private", "Verified: fixed Android SQLite FTS5 bundling.", {"type": "cli_chat"}, flush_now=True)
+            comp = b.compact_private_sector(distiller_fn=lambda blob: "CARD 1: Gate M8 kappa_oct=10000 locked.\n\nCARD 2: Android FTS5 fixed.")
+            self.assertTrue(comp["ok"])
+            self.assertEqual(comp["distill_mode"], "llm_semantic_distill")
+            self.assertEqual(comp["distilled_cards"], 2)
+            self.assertEqual(comp["active_private_fragments"], 2)
+            b.close()
+
+            sdir = td_p / "sentinel_drop"
+            sdir.mkdir()
+            (sdir / "snap1.json").write_text(json.dumps({"kp_index": 3.2, "source": "NOAA"}), encoding="utf-8")
+            watcher = SentinelDirectoryWatcher(sdir)
+            s1 = watcher.poll()
+            self.assertIsNotNone(s1)
+            self.assertEqual(s1["kp_index"], 3.2)
+            self.assertEqual(s1["_sentinel_source_file"], "snap1.json")
+
+    def test_21_pocket_sync_delta_export_manifest_and_lan_uplink(self):
+        import time as _t
+        from lumos_harness.phase5_proofs import SPCSMerkleAccumulator
+        from lumos_harness.pocket_sync import PocketLanSyncServer, export_pocket_pack, validate_pocket_manifest
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            b = MemoryBridgeDaemon(td_p / "mem", use_fallback_encoder=True, lazy_encoder=False, enable_fts5=True)
+            try:
+                b.append_entry("knowledge", "Old monograph chunk Regulus", {"source_type": "monograph_pdf", "ts": 1000.0}, flush_now=True)
+                now_ts = _t.time()
+                b.append_entry("knowledge", "Fresh 2026 chunk Hopfion S3xS7", {"source_type": "monograph_pdf", "ts": now_ts}, flush_now=True)
+
+                exp_full = export_pocket_pack(b, td_p / "packs", profile="knowledge")
+                self.assertTrue(exp_full["ok"])
+                self.assertEqual(exp_full["rows"], 2)
+                ok_m, msg_m = validate_pocket_manifest(exp_full["manifest_path"])
+                self.assertTrue(ok_m, msg_m)
+
+                exp_delta = export_pocket_pack(b, td_p / "packs", profile="knowledge", delta_since="2020-01-01")
+                self.assertTrue(exp_delta["ok"])
+                self.assertEqual(exp_delta["rows"], 1)
+
+                srv = PocketLanSyncServer(b, td_p / "packs", bind_host="127.0.0.1", port=0, psk_token="test_psk_123")
+                notes = [{"note_id": "n1", "lens": "lumos", "text": "Field observation from Pixel 8a"}]
+                leaves = [json.dumps(n, sort_keys=True, separators=(",", ":")).encode("utf-8") for n in notes]
+                root = SPCSMerkleAccumulator(leaves).root
+                ok_up, res_up = srv.ingest_uplink_notes({"notes": notes, "spcs_merkle_root": root})
+                self.assertTrue(ok_up, str(res_up))
+                self.assertEqual(res_up["ingested"], 1)
+            finally:
+                b.close()
+
+    def test_22_s3_s7_coupled_gate_m8_so7_and_security_gate_s9(self):
+        from lumos_harness.engine_3d import run_s3_s7_coupled_benchmark
+        from lumos_harness.purple_team import run_security_gate_s9_fuzzer
+
+        with tempfile.TemporaryDirectory() as td:
+            rpath = Path(td) / "m8_receipt.json"
+            m8 = run_s3_s7_coupled_benchmark(cfg=self.cfg, grid_size=24, steps=45, shock_steps=15, regime="unitary", export_receipt_path=rpath)
+            self.assertTrue(m8["ok"], msg=json.dumps(m8, indent=2))
+            self.assertTrue(m8["so7_gyrotropy"]["ok"])
+            self.assertLess(m8["so7_gyrotropy"]["max_skew_symmetry_err"], 1e-12)
+            self.assertTrue(m8["locked_k_oct_10000"]["golay_recovered"])
+            self.assertGreater(m8["B_S3_gain"], 0.0)
+            self.assertTrue(rpath.exists())
+            self.assertEqual(len(m8["spcs_merkle_root"]), 64)
+
+        s9 = run_security_gate_s9_fuzzer(self.cfg)
+        self.assertTrue(s9["all_passed"], msg=json.dumps(s9, indent=2))
+
+    def test_23_mcp_v12_tools_export_pocket_and_witness(self):
+        from lumos_harness.mcp_server import LumosStdioMCPServer
+
+        srv = LumosStdioMCPServer(cfg=self.cfg, use_fallback_encoder=True)
+        try:
+            tlist = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 10, "method": "tools/list"})
+            names = [t["name"] for t in tlist["result"]["tools"]]
+            self.assertIn("export_pocket_pack", names)
+            self.assertIn("witness_verify_state", names)
+
+            w_resp = srv.handle_jsonrpc_message({
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "tools/call",
+                "params": {"name": "witness_verify_state", "arguments": {"paths": [], "diff_lines": 0}},
+            })
+            payload = json.loads(w_resp["result"]["content"][0]["text"])
+            self.assertTrue(payload["all_passed"])
+            self.assertEqual(payload["stages_passed"], 6)
+        finally:
+            srv.memory.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
-

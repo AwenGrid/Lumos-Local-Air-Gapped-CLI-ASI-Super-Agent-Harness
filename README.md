@@ -22,6 +22,11 @@ A stand-alone, sovereign, CLI-first local AI orchestration harness built for **b
   - **Zero-VRAM `/lens` & `/council` + `/cite`:** Switch node lenses, run two-pass Synthesizer → Auditor critique on a single loaded model, or enforce inline `[S1..S12]` citations.
   - **Bounded `/auto` Loop + `/rollback` + `@out_N` Scratchpad + `/fork`:** Multi-step autonomous iteration with CAT/PQI veto, adaptive thermal pauses, and Git-style session checkpoints.
   - **Zero-Network `stdio` MCP Server (`--mcp`), AST Codebase Indexer (`memory ingest-code`), `--compact-private`, `--sentinel`, Purple-Team RAG Fuzzer (`purple-team`), Offline SBOM (`sbom`), and Forensic Contradiction Auditor (`forensic`).**
+- **v1.2 Variational $S^3 \times S^7$ Physics, WITNESS Agency & Native Pocket Sync:**
+  - **Coupled $S^3 \times S^7$ Associator Engine & Gate M8 (`engine_3d.py`, `monograph_audit.py`):** Exact Cayley–Dickson octonion algebra, active associator locking ($\kappa_{\text{oct}} = 10{,}000$), FP64 skew-symmetric $SO(7)$ Faraday gyrotropy, `--regime unitary|dissipative`, `QTESafetyGuard` VRAM arbitration, and Gate M8 (`Q = 0` shock + Golay $G_{24}$ recovery + SPCS-signed receipt).
+  - **WITNESS 6-Stage `WitnessGammaGate` (`ure_vm.py`, `/auto`):** Path scope, unit-norm/ledger conservation, Tick-360 guard, AST/CUDA syntax parity, diff-churn/regression guard with auto-`/rollback`, and SHA-256 + NVML joule provenance seal per autonomous step.
+  - **3-Way Associator Coherence Reranker & Distill-Before-Archive:** Reranks RRF & Dream Hops across query/lens/cross-bank coherence (protecting exact lexical anchors) and distills Decision Cards before cold-archiving private turns (`--compact-private`).
+  - **Configurable Multi-Node `/council --nodes a,b,c [--save]` & `--sentinel-dir` Watcher** + **Native `memory export-pocket` (`--delta-since`) & Opt-in RFC 1918 `--pocket-sync`** + **MCP tools (`export_pocket_pack`, `witness_verify_state`)** + **Security Gate S9 (`purple-team s9`)**.
 - **Canonical URE-VM, Proofs & Geometric Acceleration:**
   - 8 branch-free Klein-4 opcodes, 4-Channel Parseval Ledger, 370-tick clock with preemptive Tick `360` $O(1)$ `FOLD` intercept before Forbidden State `361` ($19^2$), CCWC2027 `LogQuaternion` arithmetic (`[1e-300, 1e+300]`, 60-product prefix sharing), and hash-chained Provenance Sealing with real measured NVML hardware joules.
   - `HoRPC` tensor-train SVD proof compression + `SPCS` Merkle accumulator + `TFQS` 10D hyperbolic task scheduler.
@@ -65,10 +70,10 @@ python scripts/launch_lumos.py --dream-bg
 
 ### 6. Run Verification, Security & Production Gates
 ```bash
-# Full Security Gate (S1-S8, incl. Purple-Team RAG Fuzzer) + Production Gate (P1-P6) + Monograph & Phase 5 Gates:
+# Full Security Gate (S1-S9, incl. Purple-Team RAG & Pocket-Sync/S3xS7 S9 Fuzzer) + Production Gate (P1-P6) + Monograph (8/8) & Phase 5 (6/6) Gates:
 python scripts/run_security_and_prod_gates.py
 
-# Full 18-test automated unit & integration suite:
+# Full 24-test automated unit & integration suite:
 python -m unittest discover -s tests -v
 ```
 

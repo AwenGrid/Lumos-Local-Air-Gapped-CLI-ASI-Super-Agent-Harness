@@ -33,24 +33,26 @@ from .code_engine import (
     verify_sat_s3_parallel,
 )
 from .config import HarnessConfig
-from .dream_engine import GnosticEchoDreamEngine
-from .engine_3d import QuaternionicPhaseEngine3D
+from .dream_engine import GnosticEchoDreamEngine, SentinelDirectoryWatcher
+from .engine_3d import QuaternionicPhaseEngine3D, run_s3_s7_coupled_benchmark
 from .hardware import HardwareOrchestrator
 from .memory_bridge import MemoryBridgeDaemon
 from .model_swarm import ModelSwarmRouter
 from .monograph_audit import run_phase5_acceptance_gates, run_seven_test_validation_suite
 from .node_registry import NodeRegistry
 from .phase5_crypto import PQIToken
+from .pocket_sync import PocketLanSyncServer, detect_lan_ipv4, export_pocket_pack
 from .prompt_engine import PromptEngine
 from .purple_team import (
     generate_offline_sbom,
     run_forensic_contradiction_audit,
     run_rag_poisoning_fuzzer,
+    run_security_gate_s9_fuzzer,
 )
 from .research_ephemeris import REGULUS_EMPIRICAL_ANCHORS, ResearchEngine
 from .sandbox import ZeroTrustSandbox, resolve_safe_path
 from .security_audit import inspect_binary_file, static_code_security_scan
-from .ure_vm import UREVM
+from .ure_vm import UREVM, WitnessGammaGate
 
 
 CLI_COMMANDS = [
@@ -133,6 +135,10 @@ class LumosHarnessApp:
         use_fallback_encoder: bool = False,
         enable_background_dream: bool = False,
         sentinel_path: Optional[str | Path] = None,
+        sentinel_dir: Optional[str | Path] = None,
+        pocket_sync: bool = False,
+        pocket_sync_host: Optional[str] = None,
+        pocket_sync_port: int = 8765,
     ):
         self.cfg = cfg or HarnessConfig.load()
         self.hw = HardwareOrchestrator(self.cfg)
@@ -161,6 +167,11 @@ class LumosHarnessApp:
         self.sandbox = ZeroTrustSandbox(self.cfg)
         self.research = ResearchEngine(self.cfg)
         self.engine3d = QuaternionicPhaseEngine3D(self.cfg, self.hw)
+        self.witness = WitnessGammaGate(
+            self.vm,
+            allowed_roots=[self.cfg.root_dir, self.sandbox.workdir],
+            max_diff_lines=int(self.cfg.raw.get("agentic", {}).get("witness_max_diff_lines", 400)),
+        )
 
         self.mode = "chill"
         self.active_node = "lumos"
@@ -170,12 +181,35 @@ class LumosHarnessApp:
         self._last_rollback_snapshot: Optional[Dict[str, str]] = None
         self.sessions_dir = self.cfg.resolve_path("memory_dir") / "sessions"
         self.sessions_dir.mkdir(parents=True, exist_ok=True)
-        self.sentinel_snapshot: Optional[Dict[str, Any]] = self._load_sentinel(sentinel_path)
+        self.sentinel_watcher: Optional[SentinelDirectoryWatcher] = (
+            SentinelDirectoryWatcher(sentinel_dir) if sentinel_dir else None
+        )
+        self.sentinel_snapshot: Optional[Dict[str, Any]] = (
+            self.sentinel_watcher.poll() if self.sentinel_watcher else self._load_sentinel(sentinel_path)
+        )
+        self.pocket_sync_server: Optional[PocketLanSyncServer] = None
+        if pocket_sync:
+            bind_ip = pocket_sync_host or detect_lan_ipv4()
+            self.pocket_sync_server = PocketLanSyncServer(
+                memory=self.memory,
+                export_dir=self.cfg.root_dir / "mobile_exports",
+                bind_host=bind_ip,
+                port=pocket_sync_port,
+                sentinel_provider=self._refresh_sentinel,
+            )
+            self.pocket_sync_server.start()
 
         if enable_background_dream:
             self.dream_engine.start_background(
                 interval_seconds=self.cfg.memory.get("dream_interval_seconds", 300)
             )
+
+    def _refresh_sentinel(self) -> Optional[Dict[str, Any]]:
+        if self.sentinel_watcher is not None:
+            latest = self.sentinel_watcher.poll()
+            if latest is not None:
+                self.sentinel_snapshot = latest
+        return self.sentinel_snapshot
 
     @staticmethod
     def _load_sentinel(path: Optional[str | Path]) -> Optional[Dict[str, Any]]:
@@ -232,29 +266,47 @@ class LumosHarnessApp:
         fts_ok = "FTS5+FP16 RRF" if mem_stats.get("fts5") else "FP16 FAISS"
 
         return (
-            "\n┌──(lumos_asi_Operational_Harness v1.1)-[Awen Grid]\n"
-            f"├─[⚡] RHF Memory Core v12.0 ({fts_ok}) | Conversations: {conv_cnt:,} | Knowledge: {know_cnt:,} | Private: {priv_cnt:,} (6+6 RAG)\n"
+            "\n┌──(lumos_asi_Operational_Harness v1.2)-[Awen Grid]\n"
+            f"├─[⚡] RHF Memory Core v12.0 ({fts_ok} + 3-Way Associator) | Conversations: {conv_cnt:,} | Knowledge: {know_cnt:,} | Private: {priv_cnt:,} (6+6 RAG)\n"
             f"├─[⚡] Nodes: {len(self.nodes.list_nodes())} lenses | Dream Keywords: {len(self.nodes.critical_keywords)} | Active Lens: {self.active_node.upper()}\n"
             f"├─[⚡] Model Swarm (LM Studio) | Online: {swarm_st['lmstudio_online']} | Default: {self.swarm.default_profile} | Models: {loaded_models}\n"
             f"├─[⚡] Hardware | {gpu_str}\n"
-            f"└─[⚡] URE-VM | Tick: {vm_st['tick']:03d}/{vm_st['master_cycle']} (B15:{vm_st['tick_base15']}) | "
+            f"└─[⚡] URE-VM + WITNESS | Tick: {vm_st['tick']:03d}/{vm_st['master_cycle']} (B15:{vm_st['tick_base15']}) | "
             f"O = {vm_st['observer']} | L = {vm_st['lion_constant']} | Mode: {self.mode}\n"
         )
 
-    def _retrieve_dual_rag(self, query: str) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    def _retrieve_dual_rag(self, query: str, node_name: Optional[str] = None) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
         conv_k = int(self.cfg.memory.get("rag_conversation_chunks", 6))
         know_k = int(self.cfg.memory.get("rag_knowledge_chunks", 6))
         mem_stats = self.memory.stats()
         use_hybrid = bool(self.cfg.memory.get("hybrid_fts5_enabled", True))
-        search_fn = self.memory.hybrid_search if use_hybrid else self.memory.search
+        bias_terms = self.nodes.get_symbolic_bias(node_name or self.active_node)
+
+        if use_hybrid:
+            raw_conv = (
+                self.memory.hybrid_search(query, sector="shared", top_k=conv_k * 2, enable_associator_rerank=False)
+                if mem_stats["sectors"].get("shared", {}).get("faiss_vectors", 0) > 0
+                else []
+            )
+            raw_know = (
+                self.memory.hybrid_search(query, sector="knowledge", top_k=know_k * 2, enable_associator_rerank=False)
+                if mem_stats["sectors"].get("knowledge", {}).get("faiss_vectors", 0) > 0
+                else []
+            )
+            know_terms = [w for h in raw_know[:4] for w in h.get("text", "").split()[:18]]
+            conv_terms = [w for h in raw_conv[:4] for w in h.get("text", "").split()[:18]]
+            from .hybrid_fts import rerank_associator_coherence
+            conv_hits = rerank_associator_coherence(raw_conv, query, node_bias_terms=bias_terms, cross_bank_terms=know_terms, top_k=conv_k)
+            know_hits = rerank_associator_coherence(raw_know, query, node_bias_terms=bias_terms, cross_bank_terms=conv_terms, top_k=know_k)
+            return (conv_hits, know_hits)
 
         conv_hits = (
-            search_fn(query, sector="shared", top_k=conv_k)
+            self.memory.search(query, sector="shared", top_k=conv_k)
             if mem_stats["sectors"].get("shared", {}).get("faiss_vectors", 0) > 0
             else []
         )
         know_hits = (
-            search_fn(query, sector="knowledge", top_k=know_k)
+            self.memory.search(query, sector="knowledge", top_k=know_k)
             if mem_stats["sectors"].get("knowledge", {}).get("faiss_vectors", 0) > 0
             else []
         )
@@ -394,10 +446,10 @@ class LumosHarnessApp:
         citation_mode: bool = False,
         node_override: Optional[str] = None,
     ) -> str:
+        self._refresh_sentinel()
         vm_rec = self.vm.step_tick("OBS_EVAL")
-        conv_hits, know_hits = self._retrieve_dual_rag(prompt_text)
-
         node_name = self.nodes.normalize_name(node_override or self.active_node)
+        conv_hits, know_hits = self._retrieve_dual_rag(prompt_text, node_name=node_name)
         node_prompt = self.nodes.get_node_prompt(node_name) if node_name != "lumos" else None
         sys_prompt = self.prompt_engine.build_system_prompt(
             self.vm,
@@ -472,60 +524,117 @@ class LumosHarnessApp:
             extra_parts.append(f"[Executed Tool Call]\n{tool_out}")
         return "\n\n".join(extra_parts)
 
-    def handle_council(self, query: str) -> str:
+    def handle_council(
+        self,
+        query: str,
+        node_list: Optional[List[str]] = None,
+        save_to_private: bool = False,
+    ) -> str:
         """
-        Zero-VRAM Two-Pass Council Mode (v1.1):
-          Pass 1: Lumos synthesis grounded in 6+6 Hybrid RRF evidence.
-          Pass 2: Veritas adversarial audit strictly checking claims against retrieved chunks & URE-VM invariants.
+        v1.2 Configurable Zero-VRAM Multi-Node Council (`/council [--nodes a,b,c] [--save] <query>`):
+          Runs 2-3 sequential passes on the single loaded model (0 extra VRAM), ending with
+          Veritas adversarial audit when included, stamped with URE-VM provenance and optional
+          `--save` archival straight into `private` memory.
         """
+        self._refresh_sentinel()
+        panel = [self.nodes.normalize_name(n) for n in (node_list or ["lumos", "veritas"]) if n.strip()]
+        if not panel:
+            panel = ["lumos", "veritas"]
+        panel = panel[:3]
+
         self.vm.step_tick("OBS_EVAL")
-        conv_hits, know_hits = self._retrieve_dual_rag(query)
+        conv_hits, know_hits = self._retrieve_dual_rag(query, node_name=panel[0])
 
-        # Pass 1: Lumos synthesis
-        p1_sys = self.prompt_engine.build_system_prompt(
-            self.vm,
-            mode=self.mode,
-            conversation_fragments=conv_hits,
-            knowledge_fragments=know_hits,
-            include_tools=False,
-            active_node_name="lumos",
-            citation_mode=True,
-            sentinel_snapshot=self.sentinel_snapshot,
+        transcript_sections: List[str] = []
+        prior_text = ""
+        last_model = "local"
+
+        for idx, n_name in enumerate(panel, 1):
+            is_veritas_audit = (n_name == "veritas" and idx > 1)
+            self.vm.step_tick("NULL_LEDG" if is_veritas_audit else "FOLD")
+            if is_veritas_audit:
+                n_prompt = self.nodes.get_veritas_audit_directive()
+                pass_user = f"ORIGINAL QUERY:\n{query}\n\nPRIOR COUNCIL SYNTHESIS TO AUDIT:\n{prior_text}"
+                title = f"COUNCIL PASS {idx}: VERITAS ADVERSARIAL AUDIT (Zero-VRAM)"
+            else:
+                n_prompt = self.nodes.get_node_prompt(n_name) if n_name != "lumos" else None
+                pass_user = (
+                    query
+                    if idx == 1
+                    else f"ORIGINAL QUERY:\n{query}\n\nPRIOR PASS ({panel[idx-2].upper()}):\n{prior_text}\n\nExtend or refine from your {n_name.upper()} specialist perspective."
+                )
+                title = f"COUNCIL PASS {idx}: {n_name.upper()} SYNTHESIS"
+
+            sys_p = self.prompt_engine.build_system_prompt(
+                self.vm,
+                mode="cli" if is_veritas_audit else self.mode,
+                conversation_fragments=conv_hits,
+                knowledge_fragments=know_hits,
+                include_tools=False,
+                active_node_name=n_name,
+                active_node_prompt=n_prompt,
+                citation_mode=True,
+                sentinel_snapshot=self.sentinel_snapshot,
+            )
+            resp = self.swarm.chat(sys_p, [{"role": "user", "content": pass_user}], stream=False)
+            last_model = resp["model"]
+            out_txt = resp["content"]
+            prior_text = f"{prior_text}\n\n[{n_name.upper()}]\n{out_txt}".strip() if prior_text else out_txt
+            transcript_sections.append(f"=== {title} ({last_model}) ===\n{out_txt}")
+
+        tup = self.vm.stage_provenance(
+            module="council.multi_node",
+            input_data={"query": query[:200], "panel": panel},
+            output_data={"passes": len(panel), "chars": len(prior_text)},
+            gate_prime=73,
+            pqi_sig="COUNCIL_V12",
         )
-        p1_resp = self.swarm.chat(p1_sys, [{"role": "user", "content": query}], stream=False)
-        draft = p1_resp["content"]
+        self.vm.seal_tuple(tup)
+        prov_footer = f"[Council Provenance | Panel: {' -> '.join(p.upper() for p in panel)} | TXID: {tup.txid} | L_0.5: {tup.observer_line_hash[:16]}]"
+        transcript_sections.append(prov_footer)
 
-        # Pass 2: Veritas adversarial audit on the exact same model (0 extra VRAM!)
-        self.vm.step_tick("NULL_LEDG")
-        veritas_sys = self.prompt_engine.build_system_prompt(
-            self.vm,
-            mode="cli",
-            conversation_fragments=conv_hits,
-            knowledge_fragments=know_hits,
-            include_tools=False,
-            active_node_name="veritas",
-            active_node_prompt=self.nodes.get_veritas_audit_directive(),
-            citation_mode=True,
-        )
-        audit_prompt = f"ORIGINAL QUERY:\n{query}\n\nLUMOS DRAFT TO AUDIT:\n{draft}"
-        p2_resp = self.swarm.chat(veritas_sys, [{"role": "user", "content": audit_prompt}], stream=False)
-        audit = p2_resp["content"]
+        full_report = "\n\n".join(transcript_sections)
+        self.chat_history.append({"role": "user", "content": f"/council ({','.join(panel)}) {query}"})
+        self.chat_history.append({"role": "assistant", "content": full_report})
 
-        self.chat_history.append({"role": "user", "content": f"/council {query}"})
-        self.chat_history.append({"role": "assistant", "content": f"[LUMOS]\n{draft}\n\n[VERITAS AUDIT]\n{audit}"})
+        if save_to_private:
+            self.memory.append_entry(
+                "private",
+                f"COUNCIL VERDICT ({' -> '.join(panel)} | {tup.txid}): Q={query}\n{prior_text[:1800]}",
+                {"type": "decision_card", "source": "council", "panel": panel, "txid": tup.txid},
+                flush_now=True,
+            )
+            full_report += "\n[Council] Audited consensus saved to active `private` memory."
+        return full_report
 
-        return (
-            f"=== COUNCIL PASS 1: LUMOS SYNTHESIS ({p1_resp['model']}) ===\n{draft}\n\n"
-            f"=== COUNCIL PASS 2: VERITAS ADVERSARIAL AUDIT (Zero-VRAM) ===\n{audit}"
-        )
+    def _diff_sandbox_vs_snapshot(self) -> tuple[List[Path], int]:
+        """Returns (modified_file_paths, total_changed_lines) in `sandbox_workspace/` vs pre-/auto snapshot."""
+        base = self._last_rollback_snapshot or {}
+        modified: List[Path] = []
+        changed_lines = 0
+        for f in self.sandbox.workdir.rglob("*"):
+            if f.is_file() and f.stat().st_size <= 256 * 1024:
+                rel = str(f.relative_to(self.sandbox.workdir))
+                try:
+                    cur_txt = f.read_text(encoding="utf-8", errors="replace")
+                except Exception:
+                    continue
+                if base.get(rel) != cur_txt:
+                    modified.append(f)
+                    old_lines = (base.get(rel) or "").splitlines()
+                    new_lines = cur_txt.splitlines()
+                    changed_lines += abs(len(new_lines) - len(old_lines)) + sum(
+                        1 for a, b in zip(old_lines, new_lines) if a != b
+                    )
+        return (modified, changed_lines)
 
     def handle_auto_loop(self, task: str, max_steps: Optional[int] = None) -> str:
         """
-        v1.1 Bounded Multi-Step Agentic Loop (`/auto <task>`):
-          plan -> tool -> inspect -> iterate (capped at `max_steps`).
-          Includes workspace snapshot rollback, `@out_N` scratchpad, adaptive thermal guard,
-          and strict CAT/PQI veto on privileged ops.
+        v1.2 WITNESS-Verified Bounded Multi-Step Agentic Loop (`/auto <task>`):
+          plan -> tool -> WITNESS 6-stage Gamma-Gate -> iterate (capped at `max_steps`).
+          Auto-invokes `/rollback` if any WITNESS invariant stage fails.
         """
+        self._refresh_sentinel()
         cap = int(max_steps or self.cfg.raw.get("agentic", {}).get("auto_max_steps", 6))
         self._capture_sandbox_snapshot()
         conv_hits, know_hits = self._retrieve_dual_rag(task)
@@ -547,9 +656,10 @@ class LumosHarnessApp:
                 ),
             }
         ]
-        log_lines: List[str] = [f"[AUTO] Started bounded loop (max_steps={cap} | rollback snapshot captured)."]
+        log_lines: List[str] = [f"[AUTO + WITNESS v1.2] Started bounded loop (max_steps={cap} | 6-stage Gamma-Gate active)."]
 
         for step in range(1, cap + 1):
+            t_step0 = time.perf_counter()
             t_note = self._adaptive_thermal_check()
             if t_note:
                 log_lines.append(t_note)
@@ -560,18 +670,54 @@ class LumosHarnessApp:
             loop_msgs.append({"role": "assistant", "content": content})
 
             if not resp.get("ok") or "FINAL:" in content:
+                mod_files, diff_cnt = self._diff_sandbox_vs_snapshot()
+                watts = float(self.hw.snapshot().get("total_gpu_power_w", 0.0))
+                w_verdict = self.witness.verify_step(step, mod_files, diff_cnt, measured_watts=watts, elapsed_s=time.perf_counter() - t_step0)
+                log_lines.append(f"[WITNESS Gamma-Gate Step {step}: {w_verdict['stages_passed']}/6 PASS | TXID={w_verdict['txid']}]")
+                if w_verdict["trigger_rollback"]:
+                    log_lines.append(self.rollback_last_auto())
                 break
             tc = resp.get("tool_call")
             if not tc:
                 break
             tool_out = self.dispatch_tool_call(tc, pqi_token=None, from_llm=True)
             log_lines.append(f"[Tool Output Step {step}]\n{tool_out}")
+
+            mod_files, diff_cnt = self._diff_sandbox_vs_snapshot()
+            watts = float(self.hw.snapshot().get("total_gpu_power_w", 0.0))
+            w_verdict = self.witness.verify_step(step, mod_files, diff_cnt, measured_watts=watts, elapsed_s=time.perf_counter() - t_step0)
+            log_lines.append(f"[WITNESS Gamma-Gate Step {step}: {w_verdict['stages_passed']}/6 PASS | TXID={w_verdict['txid']}]")
+            if w_verdict["trigger_rollback"]:
+                log_lines.append("[WITNESS] Invariant violation detected — auto-invoking `/rollback` and halting loop.")
+                log_lines.append(self.rollback_last_auto())
+                break
+
             if "[CAT / PQI HOLD]" in tool_out:
                 log_lines.append("[AUTO] Halted cleanly on CAT/PQI operator veto (run `/rollback` if needed).")
                 break
             loop_msgs.append({"role": "user", "content": f"Tool result:\n{tool_out}\nContinue or conclude with FINAL:."})
 
         return "\n".join(log_lines)
+
+    def build_private_distiller(self, profile: str = "auto", no_llm: bool = False):
+        """Returns a Distill-Before-Archive callable using the currently loaded LM Studio model (or None if --no-llm)."""
+        if no_llm:
+            return None
+        st = self.swarm.status()
+        if not st.get("lmstudio_online") or not st.get("lmstudio_loaded_models"):
+            return None
+        chosen_prof = None if profile == "auto" else profile
+
+        def _distill(raw_blob: str) -> str:
+            sys_p = (
+                "You are a concise engineering archivist. Extract 1 to 4 structured Decision & Discovery Cards "
+                "from the session turns below. Preserve exact numbers, file paths, DreamIDs, verified thresholds, "
+                "and bug fixes. Separate cards with a blank line. Omit filler."
+            )
+            res = self.swarm.chat(sys_p, [{"role": "user", "content": raw_blob}], profile=chosen_prof, stream=False)
+            return res.get("content", "") if res.get("ok") else ""
+
+        return _distill
 
     # --- Git-Style Session Checkpointing (/save, /fork, /load, /sessions) ---
 
@@ -627,13 +773,13 @@ class LumosHarnessApp:
 
         if cmd == "help":
             return (
-                "Commands (Lumos ASI Harness v1.1):\n"
-                "  chat <msg> | <freeform>         Hybrid 6+6 RAG chat (SQLite FTS5 BM25 + 16-bit FAISS RRF)\n"
+                "Commands (Lumos ASI Harness v1.2):\n"
+                "  chat <msg> | <freeform>         Hybrid 6+6 RAG chat (FTS5 + FP16 FAISS RRF + 3-Way Associator Reranker)\n"
                 "  paste  (or Ctrl+V)              Read UTF-8 Windows clipboard and send directly\n"
-                "  /lens [node|list]               Switch active Awen Grid node lens (lumos, veritas, grok, kairoz, tesla, nyx, thoth, spark, erydir)\n"
-                "  /council <query>                Zero-VRAM two-pass synthesis (Lumos -> Veritas adversarial audit)\n"
+                "  /lens [node|list]               Switch active Awen Grid node lens (0 extra VRAM)\n"
+                "  /council [--nodes a,b,c] [--save] <q>   Zero-VRAM multi-node deliberation + optional private archival\n"
                 "  /cite <query>                   Strict inline [S1..S12] citation mode\n"
-                "  /auto <task>                    Bounded multi-step agent loop (CAT/PQI gated + rollback snapshot)\n"
+                "  /auto <task>                    WITNESS 6-stage Gamma-Gate bounded agent loop + auto-`/rollback`\n"
                 "  /rollback                       Restore sandbox files from pre-`/auto` snapshot\n"
                 "  /scratch [@out_N [start] [end]] Inspect parked large tool outputs\n"
                 "  /save <name> | /fork <name> | /load <name> | /sessions   Git-style conversation/VM branching\n"
@@ -641,12 +787,12 @@ class LumosHarnessApp:
                 "  research [corpus|monograph|ephemeris] <arg>\n"
                 "  audit [binary|scan] <path>      Read-only PE/ELF/entropy inspection & AST Python security scan\n"
                 "  refactor [ast|test|verify-sat] <arg>\n"
-                "  render3d [bench [N]|verify-dma|gui|kernels]\n"
-                "  memory [stats|repair|compact|sync-fts|compact-private|ingest-code <dir>|search <q>|search-conv <q>|search-know <q>|add <t>|add-know <t>]\n"
-                "  dream [lens] [sector]           Gnostic Echo Dream Cycle (223-keyword Awen Engine urgency scorer)\n"
+                "  render3d [bench [N]|s3s7 [N] [--regime unitary|dissipative] [--auto-unload] [--export-receipt <f>]|verify-dma|gui|kernels]\n"
+                "  memory [stats|repair|compact|sync-fts|compact-private [--no-llm]|export-pocket [--profile p] [--delta-since YYYY-MM-DD] [--out d]|pocket-status|ingest-code <dir>|search <q>|search-conv <q>|search-know <q>|add <t>|add-know <t>]\n"
+                "  dream [lens] [sector]           Gnostic Echo Dream Cycle (Associator-reranked + 223-keyword scorer)\n"
                 "  model [status|load <nano|fast_cli|reasoning|code_security>|use <profile|auto>|mode <single|swarm>|unload|plan <p>]\n"
-                "  vm [status|provenance|step <OPCODE>|reflect]\n"
-                "  purple-team | sbom | forensic <topic>   RAG-poisoning fuzzer, offline SBOM, forensic contradiction audit\n"
+                "  vm [status|witness|provenance|step <OPCODE>|reflect]\n"
+                "  purple-team [s9] | sbom | forensic <topic>   RAG-poisoning & S9 fuzzer, offline SBOM, forensic audit\n"
                 "  validate [phase5] | mode [chill|cli|business] | status | exit"
             )
 
@@ -662,8 +808,31 @@ class LumosHarnessApp:
 
         if cmd == "/council":
             if not raw_rest:
-                return "Usage: /council <query>"
-            return self.handle_council(raw_rest)
+                return "Usage: /council [--nodes lumos,tesla,veritas] [--save] <query>"
+            node_list: Optional[List[str]] = None
+            save_flag = False
+            q_tokens: List[str] = []
+            i = 0
+            while i < len(rest):
+                tok = rest[i]
+                if tok == "--nodes" and i + 1 < len(rest):
+                    node_list = [x.strip() for x in rest[i + 1].split(",") if x.strip()]
+                    i += 2
+                    continue
+                if tok.startswith("--nodes="):
+                    node_list = [x.strip() for x in tok.split("=", 1)[1].split(",") if x.strip()]
+                    i += 1
+                    continue
+                if tok == "--save":
+                    save_flag = True
+                    i += 1
+                    continue
+                q_tokens.append(tok)
+                i += 1
+            query_str = " ".join(q_tokens).strip()
+            if not query_str:
+                return "Usage: /council [--nodes lumos,tesla,veritas] [--save] <query>"
+            return self.handle_council(query_str, node_list=node_list, save_to_private=save_flag)
 
         if cmd == "/cite":
             if not raw_rest:
@@ -703,6 +872,8 @@ class LumosHarnessApp:
             return json.dumps({"sessions": items}, indent=2)
 
         if cmd == "purple-team":
+            if rest and rest[0].lower() == "s9":
+                return json.dumps(run_security_gate_s9_fuzzer(self.cfg), indent=2)
             return json.dumps(run_rag_poisoning_fuzzer(self), indent=2)
 
         if cmd == "sbom":
@@ -715,13 +886,16 @@ class LumosHarnessApp:
         if cmd == "status":
             return json.dumps(
                 {
-                    "version": "1.1.0",
+                    "version": "1.2.0",
                     "active_node": self.active_node,
                     "ure_vm": self.vm.status_summary(),
+                    "witness_steps_verified": len(self.witness.history),
                     "hardware": self.hw.snapshot(),
                     "swarm": self.swarm.status(),
                     "memory": self.memory.stats(),
                     "sandbox": self.sandbox.status(),
+                    "sentinel_watcher": self.sentinel_watcher.status() if self.sentinel_watcher else None,
+                    "pocket_sync": self.pocket_sync_server.pairing_info(include_token=False) if self.pocket_sync_server else {"active": False},
                     "nodes_loaded": self.nodes.list_nodes(),
                     "weighted_dream_keywords": len(self.nodes.critical_keywords),
                     "prompt_base_chars": self.prompt_engine.base_char_count,
@@ -797,6 +971,34 @@ class LumosHarnessApp:
             if sub == "verify-dma":
                 grid_n = int(rest[1]) if len(rest) > 1 and rest[1].isdigit() else 32
                 return json.dumps(self.engine3d.verify_rolling_slab_and_pinned_dma(grid_size=grid_n), indent=2)
+            if sub == "s3s7":
+                grid_n = 32
+                regime = "unitary"
+                auto_unload = "--auto-unload" in rest
+                receipt_path: Optional[str] = None
+                i = 1
+                while i < len(rest):
+                    t = rest[i]
+                    if t.isdigit():
+                        grid_n = int(t)
+                    elif t == "--regime" and i + 1 < len(rest):
+                        regime = rest[i + 1]
+                        i += 1
+                    elif t == "--full-cuda":
+                        grid_n = 128
+                    elif t == "--export-receipt" and i + 1 < len(rest):
+                        receipt_path = str(resolve_safe_path(rest[i + 1], [self.cfg.root_dir]))
+                        i += 1
+                    i += 1
+                res = run_s3_s7_coupled_benchmark(
+                    cfg=self.cfg,
+                    hw=self.hw,
+                    grid_size=grid_n,
+                    regime=regime,
+                    auto_unload=auto_unload,
+                    export_receipt_path=receipt_path,
+                )
+                return json.dumps(res, indent=2)
             if sub == "gui":
                 self.engine3d.launch_vispy_dashboard()
                 return "VisPy 3D Hopfion Dashboard closed."
@@ -815,7 +1017,32 @@ class LumosHarnessApp:
             if sub == "sync-fts":
                 return json.dumps(self.memory.sync_fts5_all(), indent=2)
             if sub == "compact-private":
-                return json.dumps(self.memory.compact_private_sector(), indent=2)
+                no_llm = "--no-llm" in rest
+                prof = "auto"
+                if "--profile" in rest:
+                    pidx = rest.index("--profile")
+                    if pidx + 1 < len(rest):
+                        prof = rest[pidx + 1]
+                distiller = self.build_private_distiller(profile=prof, no_llm=no_llm)
+                return json.dumps(self.memory.compact_private_sector(distiller_fn=distiller), indent=2)
+            if sub == "export-pocket":
+                prof = "knowledge"
+                delta_since: Optional[str] = None
+                out_dir = str(self.cfg.root_dir / "mobile_exports")
+                i = 1
+                while i < len(rest):
+                    t = rest[i]
+                    if t == "--profile" and i + 1 < len(rest):
+                        prof = rest[i + 1]; i += 2; continue
+                    if t == "--delta-since" and i + 1 < len(rest):
+                        delta_since = rest[i + 1]; i += 2; continue
+                    if t == "--out" and i + 1 < len(rest):
+                        out_dir = str(resolve_safe_path(rest[i + 1], [self.cfg.root_dir])); i += 2; continue
+                    i += 1
+                return json.dumps(export_pocket_pack(self.memory, out_dir=out_dir, profile=prof, delta_since=delta_since), indent=2)
+            if sub == "pocket-status":
+                info = self.pocket_sync_server.pairing_info() if self.pocket_sync_server else {"active": False, "hint": "Launch with `--pocket-sync` to start RFC 1918 LAN sync."}
+                return json.dumps(info, indent=2)
             if sub == "ingest-code" and len(rest) > 1:
                 return json.dumps(self.memory.ingest_codebase_ast(" ".join(rest[1:]), sector="knowledge"), indent=2)
             if sub == "search" and len(rest) > 1:
@@ -868,6 +1095,8 @@ class LumosHarnessApp:
             sub = rest[0].lower() if rest else "status"
             if sub == "status":
                 return json.dumps(self.vm.status_summary(), indent=2)
+            if sub == "witness":
+                return json.dumps(self.witness.verify_step(len(self.witness.history) + 1), indent=2)
             if sub == "provenance":
                 return json.dumps([t.as_dict() for t in self.vm.provenance_chain[-20:]], indent=2)
             if sub == "reflect":
@@ -875,7 +1104,7 @@ class LumosHarnessApp:
             if sub == "step":
                 op = rest[1].upper() if len(rest) > 1 else "FOLD"
                 return json.dumps(self.vm.step_tick(op), indent=2)
-            return "Usage: vm [status | provenance | step <OPCODE> | reflect]"
+            return "Usage: vm [status | witness | provenance | step <OPCODE> | reflect]"
 
         if cmd == "validate":
             if rest and rest[0].lower() == "phase5":

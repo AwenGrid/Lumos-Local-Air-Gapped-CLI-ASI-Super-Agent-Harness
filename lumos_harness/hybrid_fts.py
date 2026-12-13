@@ -268,3 +268,96 @@ def rrf_fuse(
 
     out.sort(key=lambda r: (r["rrf_score"], r["dense_sim"] or 0.0), reverse=True)
     return out[:top_k]
+
+
+EXACT_ANCHOR_RE = re.compile(
+    r"\b(?:US\d{6,}[A-Z]\d?|10\.\d{4,}/[^\s]+|[0-9a-f]{10,}|90\.00\d*)\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_terms(text: str) -> set[str]:
+    terms = set()
+    for tok in TOKEN_RE.findall((text or "").lower()):
+        t = tok.strip(".-_")
+        if len(t) >= 3 and t not in STOPWORDS:
+            terms.add(t)
+    return terms
+
+
+def rerank_associator_coherence(
+    candidates: Sequence[Dict[str, Any]],
+    query: str,
+    node_bias_terms: Sequence[str] = (),
+    cross_bank_terms: Sequence[str] = (),
+    top_k: int = 6,
+    max_boost: float = 0.20,
+    max_penalty: float = 0.12,
+) -> List[Dict[str, Any]]:
+    """
+    v1.2 Three-Way Associator Coherence Reranker (CPU-only, < 5 ms):
+    Scores candidates across the coherence triad:
+      Leg 1: Query intent token overlap
+      Leg 2: Active node lens `symbolic_bias` terms
+      Leg 3: Cross-bank (`shared` <-> `knowledge`) bridging terminology
+
+    Bounds adjustment strictly to [-max_penalty, +max_boost] and exempts exact
+    lexical anchors (patent IDs, DOIs, DreamID hex sigils, 90.00 coordinates)
+    from drift attenuation so single-bank exact identifiers are never buried.
+    """
+    if not candidates:
+        return []
+
+    q_terms = _extract_terms(query)
+    bias_set = {t.lower().strip() for t in node_bias_terms if len(t.strip()) >= 3}
+    cross_set = {t.lower().strip() for t in cross_bank_terms if len(t.strip()) >= 3}
+    query_anchors = {m.group(0).lower() for m in EXACT_ANCHOR_RE.finditer(query or "")}
+
+    reranked: List[Dict[str, Any]] = []
+    for item in candidates:
+        c = dict(item)
+        txt = c.get("text", "")
+        txt_low = txt.lower()
+        t_terms = _extract_terms(txt)
+
+        # Leg 1: Query coverage
+        leg_q = len(q_terms & t_terms) / max(1, len(q_terms)) if q_terms else 0.0
+        # Leg 2: Node lens bias alignment
+        leg_bias = (
+            min(1.0, sum(1 for b in bias_set if b in txt_low) / max(1.0, min(4.0, float(len(bias_set)))))
+            if bias_set
+            else 0.0
+        )
+        # Leg 3: Cross-bank coherence
+        leg_cross = (
+            min(1.0, len(cross_set & t_terms) / max(1.0, min(5.0, float(len(cross_set)))))
+            if cross_set
+            else 0.0
+        )
+
+        legs_active = sum(1 for v in (leg_q, leg_bias, leg_cross) if v >= 0.15)
+        triad_coherence = (0.45 * leg_q) + (0.30 * leg_bias) + (0.25 * leg_cross)
+
+        has_exact_anchor = bool(query_anchors and any(a in txt_low for a in query_anchors))
+        is_strong_lexical = c.get("match_mode") in ("hybrid", "lexical") and has_exact_anchor
+
+        if legs_active >= 2:
+            # Triadic alignment boost
+            delta = min(max_boost, max_boost * triad_coherence)
+        elif legs_active == 0 and not is_strong_lexical:
+            # Isolated drift attenuation (exempting exact lexical anchors)
+            delta = -max_penalty
+        else:
+            delta = 0.0 if is_strong_lexical else (0.04 * triad_coherence)
+
+        base_rrf = float(c.get("rrf_score", c.get("score", 0.0)))
+        adj_score = base_rrf * (1.0 + delta)
+        c["associator_coherence"] = round(triad_coherence, 4)
+        c["associator_delta"] = round(delta, 4)
+        c["associator_legs"] = legs_active
+        c["exact_anchor_protected"] = has_exact_anchor
+        c["associator_score"] = round(adj_score, 6)
+        reranked.append(c)
+
+    reranked.sort(key=lambda r: (r["associator_score"], r.get("dense_sim") or 0.0), reverse=True)
+    return reranked[:top_k]

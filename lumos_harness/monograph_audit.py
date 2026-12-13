@@ -16,7 +16,7 @@ from typing import Any, Dict, List
 
 from .config import HarnessConfig
 from .dream_engine import GnosticEchoDreamEngine
-from .engine_3d import QuaternionicPhaseEngine3D
+from .engine_3d import QuaternionicPhaseEngine3D, run_s3_s7_coupled_benchmark
 from .memory_bridge import MemoryBridgeDaemon
 from .prompt_engine import PromptEngine
 from .research_ephemeris import process_nasa_horizons_ephemeris
@@ -211,9 +211,13 @@ def run_seven_test_validation_suite(cfg: HarnessConfig | None = None) -> Dict[st
         "volume_presence": found_scripts,
     })
 
+    # TEST 8 (v1.2 Gate M8): Coupled S^3 x S^7 Associator Lock, SO(7) Gyrotropy & Q=0 Golay G_24 Recovery
+    m8 = run_s3_s7_coupled_benchmark(cfg=cfg, grid_size=32, steps=60, shock_steps=20, regime="unitary")
+    _record(8, "Gate M8: Coupled S^3 x S^7 Associator Lock, SO(7) Gyrotropy & Q=0 Golay G_24 Recovery", m8["ok"], m8)
+
     passed_count = sum(1 for r in results if r["passed"])
     return {
-        "suite": "RHC-QTE Nine-Volume + Side Paper 7-Test Harness Validation",
+        "suite": "RHC-QTE Nine-Volume + Side Paper 8-Test Harness Validation (v1.2 w/ Gate M8)",
         "passed": passed_count,
         "total": len(results),
         "all_passed": passed_count == len(results),

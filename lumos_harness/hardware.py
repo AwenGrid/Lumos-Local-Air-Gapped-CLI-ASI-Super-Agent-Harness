@@ -203,3 +203,48 @@ class HardwareOrchestrator:
             "sysram_dma_offload_mb": offload_mb,
             "strategy": strategy,
         }
+
+    def arbitrate_vram_for_cuda(
+        self,
+        required_vram_mb: int = 2048,
+        auto_unload: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        v1.2 QTESafetyGuard VRAM Arbitration for on-demand S^3 x S^7 CUDA runs.
+        Checks live free VRAM across GPUs. Never silently kills an active LLM session
+        unless `auto_unload=True` is explicitly requested by the operator.
+        """
+        safe_ok, warnings = self.check_safety_gates(required_vram_mb=required_vram_mb)
+        snap = self.snapshot()
+        free_mb = int(snap.get("free_vram_mb", 0))
+        unloaded_models: List[str] = []
+        action = "READY"
+
+        if free_mb < required_vram_mb and snap.get("gpus"):
+            if auto_unload:
+                try:
+                    ps = subprocess.run(["lms", "ps"], capture_output=True, text=True, timeout=8)
+                    if ps.returncode == 0:
+                        unloaded_models = [ln.strip() for ln in ps.stdout.splitlines() if ln.strip()][:6]
+                    subprocess.run(["lms", "unload", "--all"], capture_output=True, text=True, timeout=20)
+                    action = "UNLOADED_LMSTUDIO_FOR_CUDA"
+                    snap = self.snapshot()
+                    free_mb = int(snap.get("free_vram_mb", 0))
+                except Exception as exc:
+                    action = f"UNLOAD_FAILED:{exc}"
+            else:
+                action = "VRAM_LOW_ADVISORY"
+                warnings.append(
+                    f"VRAM arbitration: {free_mb} MB free < {required_vram_mb} MB requested. "
+                    "Pass `--auto-unload` or run `lms unload --all` for full dual-GPU S^3 x S^7 headroom."
+                )
+
+        return {
+            "ok": safe_ok,
+            "action": action,
+            "required_vram_mb": required_vram_mb,
+            "free_vram_mb": free_mb,
+            "gpu_count": len(snap.get("gpus", [])),
+            "unloaded_models": unloaded_models,
+            "warnings": warnings,
+        }

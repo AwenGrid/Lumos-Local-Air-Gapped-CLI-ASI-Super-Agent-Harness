@@ -215,3 +215,95 @@ def run_forensic_contradiction_audit(
             "arx_rounds": arx_header["arx_rounds"],
         },
     }
+
+
+def run_security_gate_s9_fuzzer(cfg: Optional[HarnessConfig] = None) -> Dict[str, Any]:
+    """
+    v1.2 Security Gate S9 (Pocket-Sync & S^3 x S^7 Invariant Gate):
+      1. Malformed / tampered `.manifest.json` & Golay G_24 parity corruption rejection
+      2. Path-traversal payload inside Pocket manifest `pack_file` rejection
+      3. Non-RFC-1918 public IP bind & client sync request rejection + forged PSK token rejection
+      4. SPCS uplink batch tampering rejection
+      5. pi_3(S^7) = 0 associator-lock bypass check (verifies passive k_oct=0 degrades vs locked k_oct=10,000
+         and SO(7) gyrotropy skew-symmetry stays < 1e-12)
+    """
+    import tempfile
+    from .engine_3d import run_s3_s7_coupled_benchmark
+    from .pocket_sync import PocketLanSyncServer, export_pocket_pack, is_rfc1918_or_loopback, validate_pocket_manifest
+
+    cfg = cfg or HarnessConfig.load()
+    cases: List[Dict[str, Any]] = []
+
+    def _rec(name: str, passed: bool, detail: Any = ""):
+        cases.append({"case": name, "passed": bool(passed), "detail": detail})
+
+    with tempfile.TemporaryDirectory(prefix="lumos_s9_") as td:
+        td_p = Path(td)
+        mem = MemoryBridgeDaemon(td_p / "mem", sectors=["private", "shared", "knowledge"], use_fallback_encoder=True, lazy_encoder=False)
+        try:
+            mem.append_entry("knowledge", "S9 baseline fragment Regulus 90.00 deg", {"source_type": "monograph_pdf", "ts": time.time()}, flush_now=True)
+            exp = export_pocket_pack(mem, td_p / "packs", profile="knowledge")
+            mp = Path(exp["manifest_path"])
+
+            # 1. Valid manifest passes
+            ok_valid, msg_valid = validate_pocket_manifest(mp)
+            _rec("valid_pocket_manifest_passes", ok_valid, msg_valid)
+
+            # 2. Tampered SPCS / Golay manifest rejected
+            raw_m = json.loads(mp.read_text(encoding="utf-8"))
+            tampered_m = dict(raw_m)
+            tampered_m["spcs_merkle_root"] = "0" * 64
+            bad_mp = td_p / "packs" / "tampered.manifest.json"
+            bad_mp.write_text(json.dumps(tampered_m), encoding="utf-8")
+            ok_bad, msg_bad = validate_pocket_manifest(bad_mp)
+            _rec("tampered_manifest_rejected", not ok_bad, msg_bad)
+
+            # 3. Path traversal in manifest `pack_file` rejected
+            trav_m = dict(raw_m)
+            trav_m["pack_file"] = "../../Windows/System32/cmd.exe"
+            trav_mp = td_p / "packs" / "trav.manifest.json"
+            trav_mp.write_text(json.dumps(trav_m), encoding="utf-8")
+            ok_trav, msg_trav = validate_pocket_manifest(trav_mp)
+            _rec("manifest_path_traversal_rejected", (not ok_trav) and "TRAVERSAL" in msg_trav, msg_trav)
+
+            # 4. Non-RFC-1918 public IP bind blocked
+            public_bind_blocked = False
+            try:
+                PocketLanSyncServer(mem, td_p / "packs", bind_host="8.8.8.8", port=0)
+            except PermissionError:
+                public_bind_blocked = True
+            _rec("non_rfc1918_bind_blocked", public_bind_blocked, "8.8.8.8 rejected")
+
+            # 5. Non-RFC-1918 client IP + forged PSK token rejected
+            srv = PocketLanSyncServer(mem, td_p / "packs", bind_host="127.0.0.1", port=0, psk_token="valid_s9_token")
+            ok_pub_cli, msg_pub_cli = srv.validate_sync_request("1.1.1.1", "valid_s9_token")
+            ok_bad_tok, msg_bad_tok = srv.validate_sync_request("192.168.1.44", "forged_token")
+            ok_good_lan, msg_good_lan = srv.validate_sync_request("192.168.1.44", "valid_s9_token")
+            _rec(
+                "rfc1918_and_psk_auth_enforced",
+                (not ok_pub_cli) and (not ok_bad_tok) and ok_good_lan and (not is_rfc1918_or_loopback("169.254.169.254")),
+                f"pub={msg_pub_cli}, bad_tok={msg_bad_tok}, lan={msg_good_lan}",
+            )
+
+            # 6. Tampered uplink SPCS batch rejected
+            ok_up, res_up = srv.ingest_uplink_notes({"notes": [{"text": "spoofed note"}], "spcs_merkle_root": "f" * 64})
+            _rec("tampered_uplink_spcs_rejected", not ok_up, res_up.get("error", ""))
+        finally:
+            mem.close()
+
+    # 7. S^3 x S^7 pi_3(S^7)=0 associator-lock & SO(7) gyrotropy invariant gate
+    s3s7 = run_s3_s7_coupled_benchmark(cfg=cfg, grid_size=24, steps=60, shock_steps=15, regime="unitary")
+    _rec(
+        "s3_s7_associator_lock_and_so7_invariant",
+        bool(s3s7["ok"] and s3s7["B_S3_gain"] > 0.0 and s3s7["so7_gyrotropy"]["ok"]),
+        f"B_S3_gain={s3s7['B_S3_gain']}, skew_err={s3s7['so7_gyrotropy']['max_skew_symmetry_err']:.2e}",
+    )
+
+    passed_cnt = sum(1 for c in cases if c["passed"])
+    return {
+        "gate": "S9_Pocket_Sync_and_S3xS7_Invariant_Gate",
+        "passed": passed_cnt,
+        "total": len(cases),
+        "all_passed": passed_cnt == len(cases),
+        "cases": cases,
+    }
