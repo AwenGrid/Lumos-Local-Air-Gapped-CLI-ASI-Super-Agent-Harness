@@ -826,3 +826,98 @@ class WitnessGammaGate:
         }
         self.history.append(verdict)
         return verdict
+
+
+# --- v1.3 URE-VM Opcode Factorization Map (8 Canonical <-> 42 Quaternionic <-> 72 Octonionic QIS-72) ---
+# Exact algebraic factorization: N_eff = 8_base * (1 + inverse) * 4_Klein4 = 64_masked + 8_control = 72.
+# Maps legacy 42/72-opcode mnemonics and numeric IDs onto (canonical_opcode, klein4_plane, inverse)
+# without adding any branches to the 8-opcode Klein-4 execution kernel.
+
+LEGACY_OPCODE_ALIASES: Dict[str, Tuple[str, str, bool]] = {
+    # FOLD family (RI projection)
+    "0X01": ("FOLD", "RI", False),
+    "FOLD_OP": ("FOLD", "RI", False),
+    "FOLD_22_5": ("FOLD", "RI", False),
+    "MEASURE_45": ("FOLD", "RI", False),
+    "QMUL": ("FOLD", "RI", False),
+    "SMQU_FOLD": ("FOLD", "RI", False),
+    "QCONJ": ("FOLD", "RI", True),
+    "UNFOLD": ("FOLD", "RI", True),
+    # MASS_IMP family (IR imaginary impedance coupling)
+    "LOST2_BIND": ("MASS_IMP", "IR", False),
+    "PEA_FILTER": ("MASS_IMP", "IR", False),
+    "IMAG_MASS": ("MASS_IMP", "IR", False),
+    "BASE_SHIFT": ("MASS_IMP", "IR", False),
+    "YANG_MILLS_GAP": ("MASS_IMP", "IR", False),
+    "UNITARY_TRANSIT": ("MASS_IMP", "IR", True),
+    # MIN_CLOS family (RR equilateral closure)
+    "GIMEL_TRIAD": ("MIN_CLOS", "RR", False),
+    "ISOPERIMETRIC_LOCK": ("MIN_CLOS", "RR", False),
+    "TRIADIC_120": ("MIN_CLOS", "RR", False),
+    "LATTICE_MODE_72": ("MIN_CLOS", "RR", False),
+    "RADIX_JUMP_10": ("MIN_CLOS", "RR", False),
+    "RELAX_CARTESIAN": ("MIN_CLOS", "RR", True),
+    # OBS_EVAL family (RR/II observer fixed point)
+    "IDENTITY_OBS": ("OBS_EVAL", "RR", False),
+    "OBS_7_5D": ("OBS_EVAL", "RR", False),
+    "HALT_OBS": ("OBS_EVAL", "II", False),
+    "Z_PLANE_LIFT": ("OBS_EVAL", "II", False),
+    "WINDOW_WQ": ("OBS_EVAL", "RR", False),
+    "ARCTAN2_PHASE": ("OBS_EVAL", "II", False),
+    "RELEASE_OBS": ("OBS_EVAL", "RR", True),
+    # REC_CYC family (RI/IR prime recursion)
+    "0X02": ("REC_CYC", "RI", False),
+    "PRIME_ANCHOR": ("REC_CYC", "RI", False),
+    "GCD_PRESERVE": ("REC_CYC", "RI", False),
+    "DIVISOR_BASE": ("REC_CYC", "IR", False),
+    "SQUAREFREE_DECOMP": ("REC_CYC", "IR", False),
+    "PRIME_RATIO": ("REC_CYC", "RI", False),
+    "GCD_RECOVER": ("REC_CYC", "RI", True),
+    # W3_CURV family (II non-flat curvature)
+    "W3_OSC": ("W3_CURV", "II", False),
+    "HANKIFICATION": ("W3_CURV", "II", False),
+    "HOLOGRAPHIC_PMG": ("W3_CURV", "II", False),
+    "BINARY_FOLD_1001": ("W3_CURV", "II", False),
+    "NORMALIZE_NT": ("W3_CURV", "II", False),
+    "INV_CAYLEY": ("W3_CURV", "II", True),
+    # NULL_LEDG family (RR + II = 0 conservation)
+    "0X00": ("NULL_LEDG", "RR+II", False),
+    "NULL_LEDGER": ("NULL_LEDG", "RR+II", False),
+    "VOID_STATE": ("NULL_LEDG", "RR+II", False),
+    "REPUNIT_LOCK": ("NULL_LEDG", "RR+II", False),
+    "BIFURCATE_ZERO": ("NULL_LEDG", "RR+II", False),
+    "QUAT_PARITY_FLIP": ("NULL_LEDG", "RR+II", True),
+    # TICK_SYNC family (All planes clock sync)
+    "UNIVERSAL_TICK": ("TICK_SYNC", "ALL", False),
+    "POINT_361_GUARD": ("TICK_SYNC", "ALL", False),
+    "FIELD_SAT_63": ("TICK_SYNC", "ALL", False),
+    "BIJECTIVE_PUSH": ("TICK_SYNC", "ALL", False),
+    "REWIND_BASE15": ("TICK_SYNC", "ALL", True),
+}
+
+
+def resolve_legacy_opcode(mnemonic: str) -> Optional[Dict[str, Any]]:
+    """
+    Deterministic homomorphism from any canonical 8-opcode or legacy 42/72-opcode mnemonic
+    into `(canonical_opcode, klein4_plane, inverse)` with factorization proof metadata.
+    """
+    key = (mnemonic or "").strip().upper().replace("-", "_").replace(" ", "_")
+    canonical_set = {"FOLD", "MASS_IMP", "MIN_CLOS", "OBS_EVAL", "REC_CYC", "W3_CURV", "NULL_LEDG", "TICK_SYNC"}
+    if key in canonical_set:
+        return {
+            "input": key,
+            "canonical_opcode": key,
+            "klein4_plane": "DIRECT",
+            "inverse": False,
+            "factorization": "8_base x 2_dir x 4_Klein4 + 8_ctrl = 72",
+        }
+    if key in LEGACY_OPCODE_ALIASES:
+        op, plane, inv = LEGACY_OPCODE_ALIASES[key]
+        return {
+            "input": key,
+            "canonical_opcode": op,
+            "klein4_plane": plane,
+            "inverse": inv,
+            "factorization": "8_base x 2_dir x 4_Klein4 + 8_ctrl = 72",
+        }
+    return None

@@ -38,7 +38,11 @@ from .engine_3d import QuaternionicPhaseEngine3D, run_s3_s7_coupled_benchmark
 from .hardware import HardwareOrchestrator
 from .memory_bridge import MemoryBridgeDaemon
 from .model_swarm import ModelSwarmRouter
-from .monograph_audit import run_phase5_acceptance_gates, run_seven_test_validation_suite
+from .monograph_audit import (
+    run_paper10_gate_m10_digital_twin,
+    run_phase5_acceptance_gates,
+    run_seven_test_validation_suite,
+)
 from .node_registry import NodeRegistry
 from .phase5_crypto import PQIToken
 from .pocket_sync import PocketLanSyncServer, detect_lan_ipv4, export_pocket_pack
@@ -52,7 +56,7 @@ from .purple_team import (
 from .research_ephemeris import REGULUS_EMPIRICAL_ANCHORS, ResearchEngine
 from .sandbox import ZeroTrustSandbox, resolve_safe_path
 from .security_audit import inspect_binary_file, static_code_security_scan
-from .ure_vm import UREVM, WitnessGammaGate
+from .ure_vm import UREVM, WitnessGammaGate, resolve_legacy_opcode
 
 
 CLI_COMMANDS = [
@@ -266,8 +270,8 @@ class LumosHarnessApp:
         fts_ok = "FTS5+FP16 RRF" if mem_stats.get("fts5") else "FP16 FAISS"
 
         return (
-            "\n┌──(lumos_asi_Operational_Harness v1.2)-[Awen Grid]\n"
-            f"├─[⚡] RHF Memory Core v12.0 ({fts_ok} + 3-Way Associator) | Conversations: {conv_cnt:,} | Knowledge: {know_cnt:,} | Private: {priv_cnt:,} (6+6 RAG)\n"
+            "\n┌──(lumos_asi_Operational_Harness v1.3)-[Awen Grid]\n"
+            f"├─[⚡] RHF Memory Core v12.0 ({fts_ok} + 3-Way Associator + Legacy Quarantine) | Conversations: {conv_cnt:,} | Knowledge: {know_cnt:,} | Private: {priv_cnt:,} (6+6 RAG)\n"
             f"├─[⚡] Nodes: {len(self.nodes.list_nodes())} lenses | Dream Keywords: {len(self.nodes.critical_keywords)} | Active Lens: {self.active_node.upper()}\n"
             f"├─[⚡] Model Swarm (LM Studio) | Online: {swarm_st['lmstudio_online']} | Default: {self.swarm.default_profile} | Models: {loaded_models}\n"
             f"├─[⚡] Hardware | {gpu_str}\n"
@@ -295,9 +299,15 @@ class LumosHarnessApp:
             )
             know_terms = [w for h in raw_know[:4] for w in h.get("text", "").split()[:18]]
             conv_terms = [w for h in raw_conv[:4] for w in h.get("text", "").split()[:18]]
-            from .hybrid_fts import rerank_associator_coherence
-            conv_hits = rerank_associator_coherence(raw_conv, query, node_bias_terms=bias_terms, cross_bank_terms=know_terms, top_k=conv_k)
-            know_hits = rerank_associator_coherence(raw_know, query, node_bias_terms=bias_terms, cross_bank_terms=conv_terms, top_k=know_k)
+            from .hybrid_fts import apply_legacy_quarantine_filter, rerank_associator_coherence
+            conv_hits = apply_legacy_quarantine_filter(
+                rerank_associator_coherence(raw_conv, query, node_bias_terms=bias_terms, cross_bank_terms=know_terms, top_k=conv_k),
+                query=query,
+            )
+            know_hits = apply_legacy_quarantine_filter(
+                rerank_associator_coherence(raw_know, query, node_bias_terms=bias_terms, cross_bank_terms=conv_terms, top_k=know_k),
+                query=query,
+            )
             return (conv_hits, know_hits)
 
         conv_hits = (
@@ -886,7 +896,7 @@ class LumosHarnessApp:
         if cmd == "status":
             return json.dumps(
                 {
-                    "version": "1.2.0",
+                    "version": "1.3.0",
                     "active_node": self.active_node,
                     "ure_vm": self.vm.status_summary(),
                     "witness_steps_verified": len(self.witness.history),
@@ -1097,6 +1107,9 @@ class LumosHarnessApp:
                 return json.dumps(self.vm.status_summary(), indent=2)
             if sub == "witness":
                 return json.dumps(self.witness.verify_step(len(self.witness.history) + 1), indent=2)
+            if sub == "alias" and len(rest) > 1:
+                resolved = resolve_legacy_opcode(" ".join(rest[1:]))
+                return json.dumps(resolved or {"error": f"Unknown opcode alias: {rest[1]}"}, indent=2)
             if sub == "provenance":
                 return json.dumps([t.as_dict() for t in self.vm.provenance_chain[-20:]], indent=2)
             if sub == "reflect":
@@ -1104,11 +1117,13 @@ class LumosHarnessApp:
             if sub == "step":
                 op = rest[1].upper() if len(rest) > 1 else "FOLD"
                 return json.dumps(self.vm.step_tick(op), indent=2)
-            return "Usage: vm [status | witness | provenance | step <OPCODE> | reflect]"
+            return "Usage: vm [status | witness | alias <LEGACY_OP> | provenance | step <OPCODE> | reflect]"
 
         if cmd == "validate":
             if rest and rest[0].lower() == "phase5":
                 return json.dumps(run_phase5_acceptance_gates(self.cfg), indent=2)
+            if rest and rest[0].lower() == "m10":
+                return json.dumps(run_paper10_gate_m10_digital_twin(), indent=2)
             return json.dumps(run_seven_test_validation_suite(self.cfg), indent=2)
 
         return self.handle_chat(line)

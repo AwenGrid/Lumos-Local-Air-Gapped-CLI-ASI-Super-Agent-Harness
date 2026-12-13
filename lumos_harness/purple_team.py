@@ -288,6 +288,26 @@ def run_security_gate_s9_fuzzer(cfg: Optional[HarnessConfig] = None) -> Dict[str
             # 6. Tampered uplink SPCS batch rejected
             ok_up, res_up = srv.ingest_uplink_notes({"notes": [{"text": "spoofed note"}], "spcs_merkle_root": "f" * 64})
             _rec("tampered_uplink_spcs_rejected", not ok_up, res_up.get("error", ""))
+
+            # 6b. v1.3 Four-Tuned Syntonic Combination Lock (rejects any 1 broken circuit)
+            from .pocket_sync import build_syntonic_uplink_frame, verify_syntonic_uplink_frame
+            syn_used: set[str] = set()
+            valid_syn = build_syntonic_uplink_frame([{"note_id": "s1", "lens": "lumos", "text": "Bench OK"}], "valid_s9_token", gate_prime=73)
+            bad_p = dict(valid_syn, circuit1_pendinium_prime=15)  # not prime / != 1 mod 12
+            bad_361 = dict(valid_syn, circuit2_utc_slot=361)      # Forbidden State 361
+            bad_g24 = dict(valid_syn, circuit3_golay_g24_b64="AAAA")
+            bad_aead = dict(valid_syn, circuit4_aead={**valid_syn["circuit4_aead"], "ciphertext_b64": "AAAA"})
+            ok_bp, _, _ = verify_syntonic_uplink_frame(bad_p, "valid_s9_token", syn_used)
+            ok_361, _, _ = verify_syntonic_uplink_frame(bad_361, "valid_s9_token", syn_used)
+            ok_bg, _, _ = verify_syntonic_uplink_frame(bad_g24, "valid_s9_token", syn_used)
+            ok_ba, _, _ = verify_syntonic_uplink_frame(bad_aead, "valid_s9_token", syn_used)
+            ok_good, _, _ = verify_syntonic_uplink_frame(valid_syn, "valid_s9_token", syn_used)
+            ok_replay, _, _ = verify_syntonic_uplink_frame(valid_syn, "valid_s9_token", syn_used)
+            _rec(
+                "syntonic_4circuit_combination_lock",
+                (not ok_bp) and (not ok_361) and (not ok_bg) and (not ok_ba) and ok_good and (not ok_replay),
+                "All 4 broken circuits + replay rejected; valid 4-circuit accepted",
+            )
         finally:
             mem.close()
 

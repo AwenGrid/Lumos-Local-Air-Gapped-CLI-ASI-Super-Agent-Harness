@@ -1,0 +1,39 @@
+# Python caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Local private memory, vector indices, SQLite FTS5, sessions, and CLI history (NEVER commit!)
+memory_data/*.jsonl
+memory_data/*.index
+memory_data/*.tmp
+memory_data/*.sqlite*
+memory_data/sessions/
+memory_data/.repl_history
+nodes/
+
+# User data & sandbox working directory
+data/conversations/*.md
+data/knowledge/*.md
+data/knowledge/*.pdf
+data/monographs/*
+!data/**/.gitkeep
+sandbox_workspace/*
+!sandbox_workspace/.gitkeep
+
+# Secrets & environment files
+.env
+*.key
+*.pem
+*.pqi
+*.gguf
+*.bin
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

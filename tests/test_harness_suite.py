@@ -256,7 +256,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         from lumos_harness.mcp_server import LumosStdioMCPServer
         srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
         init_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.2.0")
+        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.3.0")
         list_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertGreaterEqual(len(list_r["result"]["tools"]), 6)
         call_r = srv.handle_jsonrpc_message({
@@ -450,6 +450,87 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             self.assertEqual(payload["stages_passed"], 6)
         finally:
             srv.memory.close()
+
+    def test_24_v13_opcode_factorization_aliases(self):
+        from lumos_harness.ure_vm import LEGACY_OPCODE_ALIASES, resolve_legacy_opcode
+
+        self.assertGreaterEqual(len(LEGACY_OPCODE_ALIASES), 40)
+        for alias, exp_op in [("0x01", "FOLD"), ("QCONJ", "FOLD"), ("PEA_FILTER", "MASS_IMP"), ("GIMEL_TRIAD", "MIN_CLOS"), ("0x00", "NULL_LEDG"), ("POINT_361_GUARD", "TICK_SYNC")]:
+            res = resolve_legacy_opcode(alias)
+            self.assertIsNotNone(res, f"Missing alias {alias}")
+            self.assertEqual(res["canonical_opcode"], exp_op)
+        self.assertTrue(resolve_legacy_opcode("QCONJ")["inverse"])
+        self.assertFalse(resolve_legacy_opcode("FOLD_OP")["inverse"])
+
+    def test_25_v13_legacy_quarantine_and_c1_probe_mode(self):
+        from lumos_harness.hybrid_fts import apply_legacy_quarantine_filter, build_c1_probe_manifest, expand_cited_probe_chunks
+
+        raw_chunks = [
+            {"sector": "knowledge", "index": 0, "score": 0.90, "text": "Old Dream Ping citing L=0.535233 and 1147:1 UBBM compression."},
+            {"sector": "knowledge", "index": 1, "score": 0.85, "text": "Verified Digital Collider L=0.99627 across Paper X doi:10.5281/zenodo.25074357."},
+        ]
+        # Normal query: tags legacy hit AND down-weights it below verified active chunk
+        filtered = apply_legacy_quarantine_filter(raw_chunks, query="What is the Lion Constant?")
+        self.assertEqual(filtered[0]["index"], 1)
+        self.assertTrue(filtered[1]["legacy_quarantined"])
+        self.assertIn("[LEGACY-RETIRED:", filtered[1]["text"])
+        # Non-destructive: original input list was never mutated
+        self.assertFalse(raw_chunks[0]["text"].startswith("[LEGACY-RETIRED:"))
+
+        # Historical query: preserves tag WITHOUT penalizing rank
+        hist = apply_legacy_quarantine_filter(raw_chunks, query="Why was 0.5352 retired?")
+        self.assertEqual(hist[0]["index"], 0)
+        self.assertIn("[LEGACY-RETIRED:", hist[0]["text"])
+
+        # Loose-coupled c_1 probe manifest stays < 700 tokens for 12 chunks + expands cited [S_i]
+        twelve = [{"sector": "knowledge", "index": i, "text": f"Chunk {i} doi:10.5281/zenodo.25074357 " + ("signal " * 40)} for i in range(12)]
+        probe = build_c1_probe_manifest(twelve)
+        self.assertEqual(probe["probe_count"], 12)
+        self.assertLess(probe["estimated_tokens"], 700)
+        expanded = expand_cited_probe_chunks("See [S2] and [S11] for Paper X.", twelve)
+        self.assertEqual([e["citation_id"] for e in expanded], ["S2", "S11"])
+
+    def test_26_v13_two_sensor_coherer_dream_debounce(self):
+        from lumos_harness.dream_engine import GnosticEchoDreamEngine
+
+        with tempfile.TemporaryDirectory() as td:
+            b = MemoryBridgeDaemon(td, sectors=["private", "shared", "knowledge"], use_fallback_encoder=True, lazy_encoder=False)
+            try:
+                # 12 identical-file fragments containing retired 0.535233 -> Sensor a + a_1 must quarantine as decohered_ping!
+                for i in range(12):
+                    b.append_entry("shared", f"Single file echo {i}: retired L=0.535233 and K_ELG 9.880e-22", {"file": "vol1.md"}, flush_now=False)
+                b.flush("shared")
+                de = GnosticEchoDreamEngine(b, urgency_threshold=0)
+                res = de.run_dream_cycle(sector="shared", lens="VERITAS", force_consolidate=False)
+                self.assertTrue(res["decohered_ping"])
+                self.assertFalse(res["consolidated"])
+                self.assertEqual(res["status"], "decohered_ping")
+            finally:
+                b.close()
+
+    def test_27_v13_four_tuned_syntonic_lock_and_paper10_gate_m10(self):
+        from lumos_harness.dream_engine import validate_bench_telemetry
+        from lumos_harness.monograph_audit import run_paper10_gate_m10_digital_twin
+        from lumos_harness.pocket_sync import build_syntonic_uplink_frame, verify_syntonic_uplink_frame
+
+        used: set[str] = set()
+        frame = build_syntonic_uplink_frame([{"note_id": "b1", "lens": "tesla", "text": "632.8nm bench lock"}], "psk_v13_secret", gate_prime=73)
+        ok, status, notes = verify_syntonic_uplink_frame(frame, "psk_v13_secret", used)
+        self.assertTrue(ok, status)
+        self.assertEqual(len(notes), 1)
+        # Replay rejected immediately
+        ok_rep, status_rep, _ = verify_syntonic_uplink_frame(frame, "psk_v13_secret", used)
+        self.assertFalse(ok_rep)
+        self.assertIn("NONCE", status_rep)
+
+        m10 = run_paper10_gate_m10_digital_twin()
+        self.assertTrue(m10["ok"], msg=json.dumps(m10, indent=2))
+        self.assertLess(m10["gate_0b_sorkin_u1_err"], 1e-14)
+        self.assertGreaterEqual(m10["p10_1c_slm_defect_rejection_x"], 100.0)
+        self.assertEqual(len(m10["spcs_merkle_root"]), 64)
+
+        bt_bad = validate_bench_telemetry({"lambda_nm": 632.8})
+        self.assertFalse(bt_bad["ok"])
 
 
 if __name__ == "__main__":

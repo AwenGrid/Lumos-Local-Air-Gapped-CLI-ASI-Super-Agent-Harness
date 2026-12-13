@@ -361,3 +361,143 @@ def rerank_associator_coherence(
 
     reranked.sort(key=lambda r: (r["associator_score"], r.get("dense_sim") or 0.0), reverse=True)
     return reranked[:top_k]
+
+
+# --- v1.3 Legacy-Deprecation Quarantine Filter & Loose-Coupled c_1 Probe Mode ---
+
+LEGACY_RETIRED_PATTERNS: Tuple[Tuple[str, re.Pattern[str], str], ...] = (
+    (
+        "retired_lion_05352",
+        re.compile(r"\b0\.5352\d*\b|\b0\.536\b(?=\s*(?:spiral|lion|rate|const))", re.IGNORECASE),
+        "L=0.535233/0.536 superseded by scale-invariant L=0.99627 (Digital Collider §6.5)",
+    ),
+    (
+        "retired_k_elg",
+        re.compile(r"\bK_?ELG\b|9\.880?\s*[×x\*]?\s*10\^?-?22|9\.880?e-22", re.IGNORECASE),
+        "K_ELG (9.880e-22) retired as QHS v2.0 input label (Digital Collider falsifiability audit)",
+    ),
+    (
+        "retired_ubbm_1147",
+        re.compile(r"\b1147\s*:\s*1\b|shannon[\s\-]+bypass|\bUBBM\b.{0,40}\b(?:85|90|95)\s*%", re.IGNORECASE),
+        "1147:1 / Shannon-bypass UBBM retired; real Phase 5 Delta codec achieves -30% to -37% on correlated telemetry",
+    ),
+    (
+        "retired_f_048_peak",
+        re.compile(r"\bF\s*=\s*0\.4800\d*\b|spontaneous\s+resonance\s+peak\s+at\s+F\s*=\s*0\.48", re.IGNORECASE),
+        "F=0.48 spontaneous peak not reproduced on blind sweep; Paper VIII unitary lock uses eta=1.00 (eta=0.96 is drag)",
+    ),
+)
+
+HISTORICAL_QUERY_RE = re.compile(
+    r"\b(?:retired|legacy|deprecated|falsified|historical|0\.5352|k_?elg|1147:1|ubbm|0\.48)\b",
+    re.IGNORECASE,
+)
+
+
+def detect_legacy_retired_hits(text: str) -> List[Tuple[str, str]]:
+    """Returns list of (code, reason) for any retired legacy constant found in `text`."""
+    found: List[Tuple[str, str]] = []
+    for code, pat, reason in LEGACY_RETIRED_PATTERNS:
+        if pat.search(text or ""):
+            found.append((code, reason))
+    return found
+
+
+def apply_legacy_quarantine_filter(
+    chunks: Sequence[Dict[str, Any]],
+    query: str = "",
+    downweight: float = 0.15,
+) -> List[Dict[str, Any]]:
+    """
+    v1.3 Non-Destructive Post-Retrieval Legacy Quarantine Filter:
+      - Never deletes or mutates stored JSONL/SQLite rows.
+      - Prepends `[LEGACY-RETIRED: ...]` tag onto the injected copy of any chunk referencing
+        retired constants (0.535233, K_ELG, 1147:1 UBBM, F=0.48 spontaneous peak).
+      - Applies a modest `-downweight` score offset unless the user's query explicitly asks
+        about retired/historical constants (in which case the warning tag stays visible without penalty).
+    """
+    explicit_historical = bool(HISTORICAL_QUERY_RE.search(query or ""))
+    out: List[Dict[str, Any]] = []
+    for item in chunks:
+        c = dict(item)
+        txt = c.get("text", "")
+        hits = detect_legacy_retired_hits(txt)
+        if hits:
+            reasons = "; ".join(r for _, r in hits[:2])
+            tag = f"[LEGACY-RETIRED: {reasons}] "
+            if not txt.startswith("[LEGACY-RETIRED:"):
+                c["text"] = tag + txt
+            c["legacy_quarantined"] = True
+            c["legacy_codes"] = [code for code, _ in hits]
+            if not explicit_historical:
+                base_s = float(c.get("associator_score", c.get("rrf_score", c.get("score", 0.0))))
+                c["quarantine_adjusted_score"] = round(base_s * max(0.1, 1.0 - downweight), 6)
+            else:
+                c["quarantine_adjusted_score"] = float(c.get("associator_score", c.get("rrf_score", c.get("score", 0.0))))
+        else:
+            c["legacy_quarantined"] = False
+            c["legacy_codes"] = []
+            c["quarantine_adjusted_score"] = float(c.get("associator_score", c.get("rrf_score", c.get("score", 0.0))))
+        out.append(c)
+
+    if not explicit_historical:
+        out.sort(key=lambda r: r["quarantine_adjusted_score"], reverse=True)
+    return out
+
+
+def build_c1_probe_manifest(
+    chunks: Sequence[Dict[str, Any]],
+    max_total_chars: int = 2700,
+    lead_chars: int = 140,
+) -> Dict[str, Any]:
+    """
+    v1.3 Loose-Coupled c_1 Probe Mode (Tesla Colorado Springs Notes, Dec 2, 1899, p. 308):
+    Compresses up to 12 retrieved `[S1..S12]` chunks into a lightweight Probe Manifest
+    (< ~700 tokens / <= 2,400 chars) preserving `[S_i]` IDs, exact lexical anchors
+    (DOIs, patent IDs, DreamIDs, coordinates), legacy tags, and a 1-2 sentence lead.
+    """
+    lines: List[str] = []
+    total_chars = 0
+    for idx, ch in enumerate(chunks[:12], 1):
+        txt = (ch.get("text") or "").replace("\n", " ").strip()
+        anchors = sorted({m.group(0) for m in EXACT_ANCHOR_RE.finditer(txt)})[:3]
+        anchor_str = f" anchors={','.join(anchors)}" if anchors else ""
+        sec = ch.get("sector", "mem")
+        lead = txt[:lead_chars]
+        line = f"[S{idx}] ({sec}{anchor_str}): {lead}"
+        if total_chars + len(line) > max_total_chars and lines:
+            break
+        lines.append(line)
+        total_chars += len(line) + 1
+
+    manifest_text = "\n".join(lines)
+    est_tokens = max(1, len(manifest_text) // 4)
+    return {
+        "probe_count": len(lines),
+        "chars": len(manifest_text),
+        "estimated_tokens": est_tokens,
+        "manifest_text": manifest_text,
+    }
+
+
+def expand_cited_probe_chunks(
+    reply_text: str,
+    chunks: Sequence[Dict[str, Any]],
+    max_expand: int = 3,
+    chunk_chars: int = 900,
+) -> List[Dict[str, Any]]:
+    """Stage 2 (On-Demand Deep Tap): Expands only the `[S_i]` chunks cited in a draft reply."""
+    cited_nums: List[int] = []
+    for m in re.finditer(r"\[S(\d{1,2})\]", reply_text or ""):
+        n = int(m.group(1))
+        if 1 <= n <= len(chunks) and n not in cited_nums:
+            cited_nums.append(n)
+        if len(cited_nums) >= max_expand:
+            break
+    expanded: List[Dict[str, Any]] = []
+    for n in cited_nums:
+        ch = dict(chunks[n - 1])
+        ch["citation_id"] = f"S{n}"
+        ch["expanded_text"] = (ch.get("text") or "")[:chunk_chars]
+        expanded.append(ch)
+    return expanded

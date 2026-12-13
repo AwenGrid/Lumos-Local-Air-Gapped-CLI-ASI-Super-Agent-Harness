@@ -231,9 +231,9 @@ def run_production_gate(cfg: HarnessConfig) -> Dict[str, Any]:
         "warnings": warns,
     })
 
-    # P4: All 8 RHC-QTE Monograph Validation checks (incl. v1.2 Gate M8)
+    # P4: All 9 RHC-QTE Monograph Validation checks (incl. v1.2 Gate M8 & v1.3 Gate M10)
     mono = run_seven_test_validation_suite(cfg)
-    _add("P4", "Nine-Volume RHC-QTE + Side Paper 8-Test Validation (incl. Gate M8)", mono["all_passed"], {
+    _add("P4", "Ten-Volume RHC-QTE + Side Paper 9-Test Validation (incl. Gates M8 & M10)", mono["all_passed"], {
         "passed": f"{mono['passed']}/{mono['total']}",
     })
 

@@ -30,7 +30,7 @@ from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from .hybrid_fts import SQLiteFTS5Index, rerank_associator_coherence, rrf_fuse
+from .hybrid_fts import SQLiteFTS5Index, apply_legacy_quarantine_filter, rerank_associator_coherence, rrf_fuse
 
 try:
     import faiss  # type: ignore
@@ -476,12 +476,13 @@ class MemoryBridgeDaemon:
         node_bias_terms: Optional[Sequence[str]] = None,
         cross_bank_terms: Optional[Sequence[str]] = None,
         enable_associator_rerank: bool = True,
+        enable_legacy_quarantine: bool = True,
     ) -> List[Dict[str, Any]]:
         """
-        v1.2 Hybrid Retrieval:
+        v1.3 Hybrid Retrieval:
           Combines 16-bit FAISS dense cosine search + SQLite FTS5 BM25 exact-token search
-          via Reciprocal Rank Fusion (RRF, k=60), followed by optional CPU-only 3-way
-          Associator Coherence Reranking (protecting exact lexical anchors).
+          via Reciprocal Rank Fusion (RRF, k=60), optional 3-way Associator Coherence Reranking,
+          and non-destructive Legacy-Deprecation Quarantine Tagging.
         """
         pool_k = max(16, top_k * 3)
         dense = self.search(query, sector=sector, top_k=pool_k)
@@ -496,14 +497,19 @@ class MemoryBridgeDaemon:
             fused = rrf_fuse(dense, lexical, top_k=pool_k) if lexical else dense[:pool_k]
 
         if enable_associator_rerank and fused and (node_bias_terms or cross_bank_terms):
-            return rerank_associator_coherence(
+            ranked = rerank_associator_coherence(
                 fused,
                 query=query,
                 node_bias_terms=node_bias_terms or (),
                 cross_bank_terms=cross_bank_terms or (),
-                top_k=top_k,
+                top_k=max(top_k, 12),
             )
-        return fused[:top_k]
+        else:
+            ranked = fused[: max(top_k, 12)]
+
+        if enable_legacy_quarantine and ranked:
+            ranked = apply_legacy_quarantine_filter(ranked, query=query)
+        return ranked[:top_k]
 
     def ingest_codebase_ast(self, repo_dir: str | Path, sector: str = "knowledge", max_files: int = 120) -> Dict[str, Any]:
         """

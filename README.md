@@ -27,6 +27,12 @@ A stand-alone, sovereign, CLI-first local AI orchestration harness built for **b
   - **WITNESS 6-Stage `WitnessGammaGate` (`ure_vm.py`, `/auto`):** Path scope, unit-norm/ledger conservation, Tick-360 guard, AST/CUDA syntax parity, diff-churn/regression guard with auto-`/rollback`, and SHA-256 + NVML joule provenance seal per autonomous step.
   - **3-Way Associator Coherence Reranker & Distill-Before-Archive:** Reranks RRF & Dream Hops across query/lens/cross-bank coherence (protecting exact lexical anchors) and distills Decision Cards before cold-archiving private turns (`--compact-private`).
   - **Configurable Multi-Node `/council --nodes a,b,c [--save]` & `--sentinel-dir` Watcher** + **Native `memory export-pocket` (`--delta-since`) & Opt-in RFC 1918 `--pocket-sync`** + **MCP tools (`export_pocket_pack`, `witness_verify_state`)** + **Security Gate S9 (`purple-team s9`)**.
+- **v1.3 Opcode Factorization, Legacy Quarantine, Syntonic 4-Circuit Lock & Paper X Gate M10:**
+  - **URE-VM Opcode Factorization Map (`ure_vm.py`):** Read-only `LEGACY_OPCODE_ALIASES` dictionary mapping legacy 42/72-opcode mnemonics onto `(canonical_8, klein4_plane, inverse)` (`vm alias <LEGACY_OP>`) with zero branches added to the Klein-4 inner loop.
+  - **Non-Destructive Legacy-Deprecation Quarantine & Loose-Coupled $c_1$ Probe Mode (`hybrid_fts.py`):** Tags retired archival constants (`[LEGACY-RETIRED: ...]`) without mutating stored ledgers, and compresses up to 12 `[S1..S12]` chunks into a `< 700`-token Probe Manifest with on-demand Stage 2 expansion.
+  - **2-Sensor Differential Coherer Dream Debounce (`dream_engine.py`):** Enforces cross-file diversity + clean-invariant gating, quarantining failed pings as `decohered_ping`.
+  - **Four-Tuned Syntonic Combination Lock (`/uplink/syntonic`, `pocket_sync.py`, Gate S9):** Simultaneous 4-circuit validation (Pendinium $p \equiv 1 \pmod{12}$ + nonce, UTC-derived Base-15 Time-Slot Window blocking Tick `361`, SPCS Merkle + Golay `G_24` FEC, and constant-time RFC 8439 ChaCha20-Poly1305 AEAD).
+  - **Paper X Gate M10 & `bench_telemetry.json` Validator (`monograph_audit.py`, `validate m10`):** Verifies Sorkin $U(1)$ linearity, Stokes $S^7$ beyond-Jones depolarization, $180^\circ$ Poynting voidance, $0^\circ/60^\circ$ SLM defect cancellation, and Project Anchor 2027 Tier 1–3 schema gates (`15/15` Monograph + Phase 5 Gates).
 - **Canonical URE-VM, Proofs & Geometric Acceleration:**
   - 8 branch-free Klein-4 opcodes, 4-Channel Parseval Ledger, 370-tick clock with preemptive Tick `360` $O(1)$ `FOLD` intercept before Forbidden State `361` ($19^2$), CCWC2027 `LogQuaternion` arithmetic (`[1e-300, 1e+300]`, 60-product prefix sharing), and hash-chained Provenance Sealing with real measured NVML hardware joules.
   - `HoRPC` tensor-train SVD proof compression + `SPCS` Merkle accumulator + `TFQS` 10D hyperbolic task scheduler.
@@ -70,10 +76,10 @@ python scripts/launch_lumos.py --dream-bg
 
 ### 6. Run Verification, Security & Production Gates
 ```bash
-# Full Security Gate (S1-S9, incl. Purple-Team RAG & Pocket-Sync/S3xS7 S9 Fuzzer) + Production Gate (P1-P6) + Monograph (8/8) & Phase 5 (6/6) Gates:
+# Full Security Gate (S1-S9, incl. Purple-Team RAG & Syntonic/S3xS7 S9 Fuzzer) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
 python scripts/run_security_and_prod_gates.py
 
-# Full 24-test automated unit & integration suite:
+# Full 28-test automated unit & integration suite:
 python -m unittest discover -s tests -v
 ```
 

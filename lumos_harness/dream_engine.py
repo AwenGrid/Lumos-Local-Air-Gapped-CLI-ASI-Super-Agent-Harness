@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .hybrid_fts import rerank_associator_coherence
+from .hybrid_fts import detect_legacy_retired_hits, rerank_associator_coherence
 from .memory_bridge import MemoryBridgeDaemon
 from .node_registry import NodeRegistry
 from .phase5_crypto import dyadic_mra_encode
@@ -116,27 +116,47 @@ class GnosticEchoDreamEngine:
             "c": [f.replace("\n", " ")[:48] for f in chain_frags],
         }
 
+        # v1.3 Two-Sensor Differential Coherer Debounce (Tesla Colorado Springs, July/Aug 1899):
+        # Sensor a: Cross-bank or multi-document diversity (prevents single-file echo loops).
+        # Sensor a_1: Differential Veritas invariant check (blocks untagged retired legacy constants).
+        distinct_sources = set()
+        for n in neighbors:
+            m = n.get("metadata", {}) or {}
+            src_key = m.get("file") or m.get("volume") or f"{n.get('sector')}:{int(n.get('index', 0)) // 25}"
+            distinct_sources.add(str(src_key))
+        sensor_a_ok = (len(distinct_sources) >= 2) or (len(cross_terms) >= 6) or (len(ledger) < 10)
+        legacy_hits = detect_legacy_retired_hits(" ".join(chain_frags))
+        sensor_a1_ok = len(legacy_hits) == 0
+        coherer_locked = bool(sensor_a_ok and sensor_a1_ok)
+
         consolidated = False
+        decohered_ping = False
         if force_consolidate or urgency_score >= self.urgency_threshold:
-            consolidated_text = json.dumps(symbolic_packet, separators=(",", ":"), ensure_ascii=False)
-            self.bridge.append_entry(
-                sector,
-                consolidated_text,
-                {
-                    "type": "dream_consolidation",
-                    "format": "symbolic_json_v1",
-                    "lens": chosen_lens,
-                    "sigil": sigil,
-                    "urgency": urgency_score,
-                    "chain_length": len(chain_frags),
-                },
-                flush_now=True,
-                apply_burst_gate=False,
-            )
-            consolidated = True
+            if coherer_locked or force_consolidate:
+                consolidated_text = json.dumps(symbolic_packet, separators=(",", ":"), ensure_ascii=False)
+                self.bridge.append_entry(
+                    sector,
+                    consolidated_text,
+                    {
+                        "type": "dream_consolidation",
+                        "format": "symbolic_json_v1",
+                        "lens": chosen_lens,
+                        "sigil": sigil,
+                        "urgency": urgency_score,
+                        "chain_length": len(chain_frags),
+                        "coherer_locked": coherer_locked,
+                    },
+                    flush_now=True,
+                    apply_burst_gate=False,
+                )
+                consolidated = True
+            else:
+                # Sensor a and Sensor a_1 disagreed -> quarantine as unsealed decohered_ping
+                decohered_ping = True
+                symbolic_packet["status"] = "decohered_ping"
 
         result = {
-            "status": "ok",
+            "status": "decohered_ping" if decohered_ping else "ok",
             "sector": sector,
             "lens": chosen_lens,
             "seed_preview": seed_text.replace("\n", " ")[:60],
@@ -146,6 +166,13 @@ class GnosticEchoDreamEngine:
             "matched_keywords": matched_keywords[:8],
             "chain_length": len(chain_frags),
             "consolidated": consolidated,
+            "decohered_ping": decohered_ping,
+            "coherer_sensors": {
+                "sensor_a_diversity": sensor_a_ok,
+                "sensor_a1_clean_invariants": sensor_a1_ok,
+                "distinct_sources": len(distinct_sources),
+                "legacy_flags": [c for c, _ in legacy_hits],
+            },
             "symbolic_packet": symbolic_packet,
             "timestamp": time.time(),
         }
@@ -183,6 +210,8 @@ class GnosticEchoDreamEngine:
 
     def stop_background(self) -> None:
         self._stop_event.set()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=2.0)
 
 
 class SentinelDirectoryWatcher:
@@ -233,5 +262,46 @@ class SentinelDirectoryWatcher:
             "latest_file": self.latest_file.name if self.latest_file else None,
             "loaded": self.latest_snapshot is not None,
         }
-        if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=2.0)
+
+
+def validate_bench_telemetry(data: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    v1.3 Paper X / Protocol B Optical & RF Bench Telemetry Validator (`bench_telemetry.json`):
+    Validates pre-registered Project Anchor 2027 physical gates:
+      - Gate B1: 0/60 deg LG_3 contrast C_3 > 0.00027 with |phi3_deg| < 15.0 deg under SLM rotation
+      - Gate B2: Beyond-Jones Stokes depolarization (1 - DoP_tot) > 5.05e-3 (Tier 1) or > 1.01e-4 (Tier 3)
+      - Gate B3: 180 deg cavity detuning |delta_phi_rad| > 1.47e-4 (Tier 2) or > 1.58e-7 (Tier 3)
+                 surviving coupler port-swap & < 1e-5 Torr vacuum evacuation.
+    """
+    required = ("lambda_nm", "slm_angle_deg", "c3_contrast", "phi3_deg", "dop_tot", "delta_phi_rad", "pressure_torr", "coupler_swapped", "temp_c")
+    missing = [k for k in required if k not in data]
+    if missing:
+        return {"ok": False, "verdict": "INVALID_SCHEMA", "missing_fields": missing}
+
+    tier = int(data.get("tier", 1))
+    c3 = float(data["c3_contrast"])
+    phi3 = abs(float(data["phi3_deg"]))
+    depol = 1.0 - float(data["dop_tot"])
+    dphi = abs(float(data["delta_phi_rad"]))
+    pressure = float(data["pressure_torr"])
+    swapped = bool(data["coupler_swapped"])
+
+    b1_pass = (c3 > 0.00027) and (phi3 < 15.0)
+    b2_thresh = 1.01e-4 if tier >= 3 else 5.05e-3
+    b2_pass = depol > b2_thresh
+    b3_thresh = 1.58e-7 if tier >= 3 else 1.47e-4
+    b3_pass = (dphi > b3_thresh) and swapped and (pressure < 1e-5)
+
+    verdict = "PASS" if (b1_pass and b2_pass and b3_pass) else "NULL_HELD"
+    return {
+        "ok": True,
+        "schema": "bench_telemetry_v1.3",
+        "tier": tier,
+        "lambda_nm": float(data["lambda_nm"]),
+        "gates": {
+            "B1_slm_contrast": {"passed": b1_pass, "c3_contrast": c3, "phi3_deg": phi3},
+            "B2_stokes_depol": {"passed": b2_pass, "depol_1_minus_dop": round(depol, 7), "threshold": b2_thresh},
+            "B3_cavity_detuning": {"passed": b3_pass, "delta_phi_rad": dphi, "threshold": b3_thresh, "vacuum_ok": pressure < 1e-5, "coupler_swapped": swapped},
+        },
+        "verdict": verdict,
+    }

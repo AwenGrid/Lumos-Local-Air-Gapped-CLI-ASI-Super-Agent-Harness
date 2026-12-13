@@ -33,8 +33,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .memory_bridge import MemoryBridgeDaemon
-from .phase5_crypto import golay24_decode_bytes, golay24_encode_bytes
+from .phase5_crypto import (
+    PENDINIUM_GATE_PRIMES,
+    ChaCha20ARXChannel,
+    golay24_decode_bytes,
+    golay24_encode_bytes,
+)
 from .phase5_proofs import SPCSMerkleAccumulator
+from .ure_vm import FORBIDDEN_STATE, to_base15_tick
 
 
 def is_rfc1918_or_loopback(ip_str: str) -> bool:
@@ -263,6 +269,138 @@ def validate_pocket_manifest(manifest_path: str | Path) -> Tuple[bool, str]:
     return (True, f"VERIFIED (SPCS={calc_root[:16]}...)")
 
 
+# --- v1.3 Four-Tuned Syntonic Combination Lock (Tesla U.S. Patents 645,576 & 649,621) ---
+
+def current_base15_time_slot(now_utc: Optional[float] = None, slot_seconds: int = 30) -> Tuple[int, str]:
+    """
+    Shared UTC-derived Base-15 Time-Slot Window (0..359, never 361):
+      Eliminates manual message-tick drift between offline phones and desktop workstations
+      while enforcing strict bounded replay windows (+/-2 slots = +/-60s).
+    """
+    t = time.time() if now_utc is None else float(now_utc)
+    slot = int(t // max(1, slot_seconds)) % 360
+    return (slot, to_base15_tick(slot))
+
+
+def _derive_syntonic_key(psk_token: str) -> bytes:
+    return hashlib.sha256(f"LUMOS_SYNTONIC_V13:{psk_token.strip()}".encode("utf-8")).digest()
+
+
+def build_syntonic_uplink_frame(
+    notes: List[Dict[str, Any]],
+    psk_token: str,
+    gate_prime: int = 73,
+    time_slot: Optional[int] = None,
+    nonce: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Constructs a 4-Circuit Syntonic Combination Lock frame:
+      Circuit 1: Pendinium prime p ≡ 1 (mod 12) + fresh single-use nonce
+      Circuit 2: Shared UTC Base-15 time-slot window (0..359, rejects 361)
+      Circuit 3: SPCS SHA-256 Merkle root + Extended Binary Golay G_24 FEC header
+      Circuit 4: Constant-time RFC 8439 ChaCha20-Poly1305 / ARX-20 AEAD envelope bound via AAD
+    """
+    slot = current_base15_time_slot()[0] if time_slot is None else int(time_slot)
+    slot_b15 = to_base15_tick(slot)
+    nonce_hex = nonce or secrets.token_hex(12)
+
+    clean_notes = [
+        {"lens": str(n.get("lens", "pocket")), "note_id": str(n.get("note_id", "")), "text": str(n.get("text", ""))}
+        for n in notes
+    ]
+    leaves = [json.dumps(n, sort_keys=True, separators=(",", ":")).encode("utf-8") for n in clean_notes]
+    spcs_root = SPCSMerkleAccumulator(leaves).root
+    golay_root_b64 = base64.b64encode(golay24_encode_bytes(bytes.fromhex(spcs_root))).decode("ascii")
+
+    key32 = _derive_syntonic_key(psk_token)
+    aad = f"SYNTONIC_V13|p={gate_prime}|slot={slot}|nonce={nonce_hex}|root={spcs_root}".encode("utf-8")
+    plaintext = json.dumps({"notes": clean_notes}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    aead_env = ChaCha20ARXChannel(key32).seal(plaintext, aad=aad, with_mra_golay=False)
+
+    return {
+        "protocol": "syntonic_4circuit_v1.3",
+        "circuit1_pendinium_prime": int(gate_prime),
+        "circuit1_nonce": nonce_hex,
+        "circuit2_utc_slot": slot,
+        "circuit2_base15_slot": slot_b15,
+        "circuit3_spcs_root": spcs_root,
+        "circuit3_golay_g24_b64": golay_root_b64,
+        "circuit4_aead": aead_env,
+    }
+
+
+def verify_syntonic_uplink_frame(
+    frame: Dict[str, Any],
+    psk_token: str,
+    used_nonces: set[str],
+    now_utc: Optional[float] = None,
+    max_slot_skew: int = 2,
+) -> Tuple[bool, str, Optional[List[Dict[str, Any]]]]:
+    """
+    Simultaneously verifies all 4 syntonic circuits. Failure on ANY single circuit rejects the frame.
+    """
+    # Circuit 1: Pendinium prime p ≡ 1 (mod 12) & fresh nonce
+    try:
+        p = int(frame.get("circuit1_pendinium_prime", 0))
+    except (TypeError, ValueError):
+        return (False, "CIRCUIT1_INVALID_PRIME", None)
+    nonce = str(frame.get("circuit1_nonce", "")).strip()
+    if p not in PENDINIUM_GATE_PRIMES or (p % 12) != 1:
+        return (False, f"CIRCUIT1_BAD_PENDINIUM_PRIME:{p}", None)
+    if len(nonce) < 12 or nonce in used_nonces:
+        return (False, "CIRCUIT1_REPLAYED_OR_BAD_NONCE", None)
+
+    # Circuit 2: Shared UTC Base-15 Time-Slot Window (rejects Forbidden State 361)
+    try:
+        slot = int(frame.get("circuit2_utc_slot", -1))
+    except (TypeError, ValueError):
+        return (False, "CIRCUIT2_INVALID_SLOT", None)
+    if slot == FORBIDDEN_STATE or slot < 0 or slot >= 360:
+        return (False, f"CIRCUIT2_FORBIDDEN_OR_OUT_OF_RANGE_SLOT:{slot}", None)
+    cur_slot, _ = current_base15_time_slot(now_utc)
+    delta = min((slot - cur_slot) % 360, (cur_slot - slot) % 360)
+    if delta > max_slot_skew:
+        return (False, f"CIRCUIT2_SLOT_SKEW_EXCEEDED:delta={delta}", None)
+
+    # Circuit 3: SPCS Merkle Root + Golay G_24 FEC header integrity
+    spcs_root = str(frame.get("circuit3_spcs_root", "")).strip()
+    golay_b64 = str(frame.get("circuit3_golay_g24_b64", "")).strip()
+    if len(spcs_root) != 64:
+        return (False, "CIRCUIT3_BAD_SPCS_ROOT", None)
+    try:
+        dec_root, _fixed, ok_g = golay24_decode_bytes(base64.b64decode(golay_b64.encode("ascii")))
+        if not ok_g or not hmac.compare_digest(dec_root.hex(), spcs_root):
+            return (False, "CIRCUIT3_GOLAY_G24_MISMATCH", None)
+    except Exception:
+        return (False, "CIRCUIT3_GOLAY_DECODE_ERROR", None)
+
+    # Circuit 4: Constant-time RFC 8439 ChaCha20-Poly1305 / ARX-20 AEAD verification
+    aead_env = frame.get("circuit4_aead")
+    if not isinstance(aead_env, dict):
+        return (False, "CIRCUIT4_MISSING_AEAD", None)
+    key32 = _derive_syntonic_key(psk_token)
+    expected_aad = f"SYNTONIC_V13|p={p}|slot={slot}|nonce={nonce}|root={spcs_root}".encode("utf-8")
+    try:
+        pt = ChaCha20ARXChannel(key32).open(aead_env, expected_aad=expected_aad)
+        obj = json.loads(pt.decode("utf-8"))
+        notes = obj.get("notes")
+        if not isinstance(notes, list) or not notes:
+            return (False, "CIRCUIT4_EMPTY_NOTES", None)
+    except Exception as exc:
+        return (False, f"CIRCUIT4_AEAD_REJECTED:{exc}", None)
+
+    # Re-verify SPCS Merkle root over decrypted notes
+    leaves = [json.dumps(n, sort_keys=True, separators=(",", ":")).encode("utf-8") for n in notes]
+    calc_root = SPCSMerkleAccumulator(leaves).root
+    if not hmac.compare_digest(calc_root, spcs_root):
+        return (False, "CIRCUIT3_DECRYPTED_SPCS_MISMATCH", None)
+
+    used_nonces.add(nonce)
+    if len(used_nonces) > 5000:
+        used_nonces.clear()
+    return (True, "SYNTONIC_4CIRCUIT_VERIFIED", notes)
+
+
 class PocketLanSyncServer:
     """
     Opt-in RFC 1918 Private-LAN Two-Way Sync Endpoint (`--pocket-sync`, disabled by default).
@@ -291,6 +429,7 @@ class PocketLanSyncServer:
         self._thread: Optional[threading.Thread] = None
         self.uplink_accepted: int = 0
         self.rejected_requests: int = 0
+        self._syntonic_nonces: set[str] = set()
 
     def validate_sync_request(self, client_ip: str, token_header: str) -> Tuple[bool, str]:
         """Enforces strict RFC 1918 source IP + constant-time PSK authentication."""
@@ -334,6 +473,14 @@ class PocketLanSyncServer:
         self.memory.flush("private")
         self.uplink_accepted += ingested
         return (True, {"ingested": ingested, "spcs_root": calc_root})
+
+    def ingest_syntonic_frame(self, frame: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
+        """v1.3 Four-Tuned Syntonic Combination Lock uplink handler."""
+        ok, status, notes = verify_syntonic_uplink_frame(frame, self.psk_token, self._syntonic_nonces)
+        if not ok or notes is None:
+            self.rejected_requests += 1
+            return (False, {"error": status})
+        return self.ingest_uplink_notes({"notes": notes, "spcs_merkle_root": frame["circuit3_spcs_root"]})
 
     def start(self) -> Dict[str, Any]:
         if self._httpd is not None:
@@ -381,7 +528,7 @@ class PocketLanSyncServer:
             def do_POST(self) -> None:
                 if not self._auth():
                     return
-                if self.path != "/uplink/notes":
+                if self.path not in ("/uplink/notes", "/uplink/syntonic"):
                     self._send_json(404, {"ok": False, "error": "Unknown route"})
                     return
                 clen = min(2 * 1024 * 1024, int(self.headers.get("Content-Length", "0") or 0))
@@ -391,7 +538,10 @@ class PocketLanSyncServer:
                 except Exception:
                     self._send_json(400, {"ok": False, "error": "Invalid JSON"})
                     return
-                ok, res = server_ref.ingest_uplink_notes(payload)
+                if self.path == "/uplink/syntonic":
+                    ok, res = server_ref.ingest_syntonic_frame(payload)
+                else:
+                    ok, res = server_ref.ingest_uplink_notes(payload)
                 self._send_json(200 if ok else 400, {"ok": ok, **res})
 
         self._httpd = ThreadingHTTPServer((self.bind_host, self.port), _Handler)
