@@ -37,6 +37,11 @@ A stand-alone, sovereign, CLI-first local AI orchestration harness built for **b
   - **Multi-File Sandbox Tools (`file.list`, `file.read`, `file.write`, `file.patch`):** Locked strictly to `sandbox_workspace/` via Gate S4 + symlink-escape guards, auto-parking reads `> 200` lines in `@out_N`, enforcing pre-commit `Gamma_4` syntax validation (`.py`/`.json`), and requiring single-use Pendinium `PQI` tokens (`/auto --approve-writes [--max-steps N]`) or failing closed with `[CAT / PQI HOLD]`.
   - **Curated Dual-Vault Obsidian Engine (`vaults/knowledge_vault/` & `vaults/private_vault/`):** Converts local PDFs to YAML-frontmatter Markdown with auto-injected `[[wikilinks]]` (`vault sync-pdfs`), mirrors `/council --save`, cohered `dream` pings, and Decision Cards into `private_vault/`, and exposes read-only `vault.search`, `vault.read` (w/ backlinks), `vault.links` (1–2 hop BFS), and `memory.search` (`probe_only`) + `memory.expand` in both `/auto` and `stdio` MCP (`v1.4.0`).
   - **Security Gate S10 (`purple-team s10`):** Fuzzes traversal, symlink escapes, binary drops, broken `.py` syntax rejection, and unapproved `CAT/PQI` file mutations (`10/10` Security Gates, `32/32` unit tests).
+- **v1.5 Post-Transformer RHF & Gnostic Engine Integration (`cognitive_relay.py`, `hybrid_fts.py`, `dream_engine.py`, `node_registry.py`):**
+  - **CMHML v10.0 Manifold Scoring & 2-Hop Threading (`/deep`):** Adds zero-VRAM SQLite `fragment_dynamics` reinforcement/decay + in-batch Ricci-like conceptual density (`CURVATURE_ALPHA=0.15`, `PHASE_BETA=0.08`, `RECURSION_GAMMA=0.05`) strictly upstream of v1.3 Legacy Quarantine.
+  - **Anti-Necromantic Selector Gate + 4-Glyph Tracing (`🜂🜄🜁🜃`) + Zero-LLM Dual-Pole Check:** Detects repeated failing tool states or `A-B-A-B` Hall-of-Mirrors oscillation in `/auto` and forces deterministic strategy `PIVOT` or `HALT_ROLLBACK`.
+  - **Decoupled `cognitive_relay/` Queue (`relay [status|process]`) & Tunable Dream Chains (`dream --steps N`):** File-backed Echo relay (`processed_pings/` + `quarantine/` for corrupt JSON), keeping `shared`/`knowledge` immutable to background dreams and auto-mirroring synced Lumos Pocket field notes into `vaults/private_vault/pocket/`.
+  - **`RHF_NODES` Role-Gated Write Lanes (`admin` vs `user`, `role [node]`) & Security Gate S11 (`purple-team s11`):** Enforces write isolation across `private` memory, `private_vault/`, and `stdio` MCP (`v1.5.0`) — scaling verification to **`11/11` Security Gates (S1–S11)** and **`36/36` unit tests**.
 - **Canonical URE-VM, Proofs & Geometric Acceleration:**
   - 8 branch-free Klein-4 opcodes, 4-Channel Parseval Ledger, 370-tick clock with preemptive Tick `360` $O(1)$ `FOLD` intercept before Forbidden State `361` ($19^2$), CCWC2027 `LogQuaternion` arithmetic (`[1e-300, 1e+300]`, 60-product prefix sharing), and hash-chained Provenance Sealing with real measured NVML hardware joules.
   - `HoRPC` tensor-train SVD proof compression + `SPCS` Merkle accumulator + `TFQS` 10D hyperbolic task scheduler.
@@ -80,10 +85,10 @@ python scripts/launch_lumos.py --dream-bg
 
 ### 6. Run Verification, Security & Production Gates
 ```bash
-# Full Security Gate (S1-S10, incl. Purple-Team RAG S8, Syntonic/S3xS7 S9 & Sandbox/Vault S10) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
+# Full Security Gate (S1-S11, incl. S8 RAG, S9 Syntonic/S3xS7, S10 Sandbox/Vault & S11 CMHML/Relay/Role) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
 python scripts/run_security_and_prod_gates.py
 
-# Full 32-test automated unit & integration suite:
+# Full 36-test automated unit & integration suite:
 python -m unittest discover -s tests -v
 ```
 

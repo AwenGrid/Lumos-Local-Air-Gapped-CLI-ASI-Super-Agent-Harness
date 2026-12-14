@@ -323,8 +323,21 @@ class ObsidianVaultEngine:
         note_id: Optional[str] = None,
         extra_links: Sequence[str] = (),
         subfolder: str = "",
+        caller_role: str = "admin",
+        glyph: str = "",
+        charge: float = 1.0,
     ) -> Dict[str, Any]:
-        """Harness-controlled curated Markdown writer (YAML frontmatter + auto-injected `[[wikilinks]]`)."""
+        """
+        Harness-controlled curated Markdown writer (YAML frontmatter + auto-injected `[[wikilinks]]`).
+        v1.5 Role-Gated Write Lane: non-`admin` callers attempting to write `private` are blocked.
+        """
+        norm_role = (caller_role or "user").strip().lower()
+        norm_vault = (vault or "knowledge").strip().lower()
+        if norm_role != "admin" and norm_vault in ("private", "private_vault"):
+            raise PermissionError(
+                f"ROLE_WRITE_LANE_DENIED: role='{norm_role}' cannot write to private_vault (admin only)."
+            )
+
         vdir = self._vault_dir(vault).resolve()
         sub = _slugify_filename(subfolder, max_len=40) if subfolder else ""
         out_dir = (vdir / sub) if sub else vdir
@@ -345,6 +358,9 @@ class ObsidianVaultEngine:
             f"title: \"{title.replace(chr(34), chr(39))}\"\n"
             f"bank: {bank}\n"
             f"lens: {lens}\n"
+            f"role: {norm_role}\n"
+            + (f"glyph: \"{glyph}\"\n" if glyph else "")
+            + f"charge: {round(float(charge), 3)}\n"
             f"tags: [{', '.join(all_tags)}]\n"
             f"ts: {ts}\n"
             "---\n\n"

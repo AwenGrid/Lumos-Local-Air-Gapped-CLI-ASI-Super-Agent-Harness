@@ -15,6 +15,7 @@ import json
 import sys
 from typing import Any, Dict, List, Optional
 
+from .cognitive_relay import CognitiveRelayQueue
 from .config import HarnessConfig
 from .hybrid_fts import build_c1_probe_manifest
 from .memory_bridge import MemoryBridgeDaemon
@@ -199,6 +200,39 @@ MCP_TOOLS: List[Dict[str, Any]] = [
             "required": ["vault", "note_path"],
         },
     },
+    {
+        "name": "memory_deep_thread",
+        "description": "v1.5 2-hop CMHML v10.0 recursive threading retrieval across shared/knowledge memory (with Legacy Quarantine).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "bank": {"type": "string", "default": "all"},
+                "hops": {"type": "integer", "default": 2},
+                "top_k": {"type": "integer", "default": 8},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "relay_status",
+        "description": "Inspects the decoupled v1.5 cognitive_relay/ Echo queue, processed_pings/, and quarantine/ counts.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "vault_write_note",
+        "description": "Role-gated Obsidian vault writer (unprivileged MCP callers are restricted to `knowledge` vault; `private` requires admin role).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "vault": {"type": "string", "default": "knowledge"},
+                "title": {"type": "string"},
+                "body": {"type": "string"},
+                "caller_node": {"type": "string", "default": "guest_mcp"},
+            },
+            "required": ["title", "body"],
+        },
+    },
 ]
 
 
@@ -227,6 +261,7 @@ class LumosStdioMCPServer:
         )
         self.sandbox_files = SandboxFileTools(self.cfg.resolve_path("sandbox_workdir"))
         self.vaults = ObsidianVaultEngine(self.cfg.root_dir / "vaults")
+        self.relay_queue = CognitiveRelayQueue(self.cfg.resolve_path("memory_dir") / "relay")
 
     def _handle_tool_call(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         if name == "search_shared":
@@ -306,6 +341,30 @@ class LumosStdioMCPServer:
                 note_path=str(args["note_path"]),
                 depth=int(args.get("depth", 1)),
             )
+        if name == "memory_deep_thread":
+            return self.memory.recursive_thread_search(
+                query=str(args["query"]),
+                sector=str(args.get("bank", "all")),
+                top_k=min(12, max(1, int(args.get("top_k", 8)))),
+                hops=min(3, max(1, int(args.get("hops", 2)))),
+            )
+        if name == "relay_status":
+            return self.relay_queue.status()
+        if name == "vault_write_note":
+            caller = str(args.get("caller_node", "guest_mcp"))
+            req_vault = str(args.get("vault", "knowledge"))
+            eff_vault, role, clamped = self.nodes.enforce_write_lane(caller, f"{req_vault}_vault" if "vault" not in req_vault else req_vault)
+            if clamped or (role != "admin" and req_vault.lower().startswith("private")):
+                raise PermissionError(f"ROLE_WRITE_LANE_DENIED: caller='{caller}' (role='{role}') cannot write to private_vault.")
+            return self.vaults.write_curated_note(
+                vault="knowledge" if role != "admin" else req_vault,
+                title=str(args["title"]),
+                body=str(args["body"]),
+                bank="knowledge" if role != "admin" else req_vault,
+                tags=["mcp"],
+                lens=caller,
+                caller_role=role,
+            )
         raise ValueError(f"Unknown MCP tool: {name}")
 
     def handle_jsonrpc_message(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -320,7 +379,7 @@ class LumosStdioMCPServer:
             if method == "initialize":
                 result = {
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "1.4.0"},
+                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "1.5.0"},
                     "capabilities": {"tools": {}},
                 }
             elif method == "tools/list":

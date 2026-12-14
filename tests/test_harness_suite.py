@@ -256,7 +256,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         from lumos_harness.mcp_server import LumosStdioMCPServer
         srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
         init_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.4.0")
+        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.5.0")
         list_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertGreaterEqual(len(list_r["result"]["tools"]), 6)
         call_r = srv.handle_jsonrpc_message({
@@ -617,6 +617,98 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             s10 = run_security_gate_s10_fuzzer(app)
             self.assertTrue(s10["all_passed"], msg=json.dumps(s10, indent=2))
             self.assertEqual(s10["passed"], 6)
+        finally:
+            if app.memory.fts5:
+                app.memory.fts5.close()
+
+    def test_32_v15_cmhml_v10_dynamics_reinforcement_and_2hop_threading(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = MemoryBridgeDaemon(td, sectors=["private", "shared", "knowledge"], use_fallback_encoder=True, lazy_encoder=False)
+            try:
+                b.append_entry("knowledge", "Hopfion S3xS7 associator curvature barrier Paper VII L=0.99627", {"file": "p7.md"}, flush_now=False)
+                b.append_entry("knowledge", "Paper X optical bench Sorkin linearity couples Hopfion S3xS7 phase", {"file": "p10.md"}, flush_now=False)
+                b.append_entry("knowledge", "Unrelated grocery note apples pears", {"file": "misc.md"}, flush_now=False)
+                b.flush("knowledge")
+                hits1 = b.hybrid_search("Hopfion S3xS7 curvature", sector="knowledge", top_k=3)
+                self.assertGreaterEqual(len(hits1), 1)
+                self.assertIn("cmhml_score", hits1[0])
+                # Verify access_count reinforced in SQLite fragment_dynamics
+                dyn = b.fts5.get_dynamics_batch([("knowledge", hits1[0]["index"])])
+                self.assertGreaterEqual(dyn[("knowledge", hits1[0]["index"])]["access_count"], 1)
+                # 2-hop recursive thread search
+                tr = b.recursive_thread_search("Hopfion curvature", sector="knowledge", top_k=3, hops=2)
+                self.assertTrue(tr["ok"])
+                self.assertGreaterEqual(tr["hops_executed"], 2)
+            finally:
+                b.close()
+
+    def test_33_v15_cognitive_relay_queue_and_pocket_obsidian_mirror(self):
+        from lumos_harness.cognitive_relay import CognitiveRelayQueue
+        from lumos_harness.obsidian_vault import ObsidianVaultEngine
+        from lumos_harness.pocket_sync import PocketLanSyncServer, build_syntonic_uplink_frame
+
+        with tempfile.TemporaryDirectory() as td:
+            rq = CognitiveRelayQueue(Path(td) / "relay")
+            enq = rq.enqueue_ping("veritas", 29, "Cohered echo", ["frag A", "frag B"])
+            self.assertTrue(enq["ok"])
+            # Transient failure retains packet for retry
+            r1 = rq.process_queue(handler=lambda _p: False)
+            self.assertEqual(r1["retried"], 1)
+            self.assertEqual(rq.status()["pending_count"], 1)
+            # Subsequent success moves atomically to processed_pings/
+            r2 = rq.process_queue(handler=lambda _p: True)
+            self.assertEqual(r2["processed"], 1)
+            self.assertEqual(rq.status()["processed_count"], 1)
+
+            # Verify Pocket Sync auto-mirrors synced phone notes into PC Obsidian private_vault/pocket/
+            mb = MemoryBridgeDaemon(Path(td) / "mem", sectors=["private", "shared", "knowledge"], use_fallback_encoder=True, lazy_encoder=False)
+            ve = ObsidianVaultEngine(Path(td) / "vaults")
+            try:
+                srv = PocketLanSyncServer(mb, export_dir=Path(td) / "exp", psk_token="psk_mirror_test", obsidian_vault=ve)
+                frame = build_syntonic_uplink_frame([{"note_id": "mob7", "lens": "lumos", "text": "Regulus field observation from Pixel 8a"}], "psk_mirror_test")
+                ok, _ = srv.ingest_syntonic_frame(frame)
+                self.assertTrue(ok)
+                self.assertGreaterEqual(ve.status()["private_vault"]["notes"], 1)
+            finally:
+                mb.close()
+
+    def test_34_v15_selector_anti_loop_4glyph_and_mcp_role_gate(self):
+        from lumos_harness.cognitive_relay import SelectorAntiLoopGate
+        from lumos_harness.mcp_server import LumosStdioMCPServer
+
+        sel = SelectorAntiLoopGate(max_repeats=2)
+        dp = sel.dual_pole_precommit_check("file", "patch", "game.py", "Fix bug", "lumos", diff_lines=12)
+        self.assertTrue(dp["ok"])
+        self.assertEqual(dp["glyph"], "🜃")
+        self.assertEqual(dp["operator"], "Grounding")
+        # Oscillation A-B-A-B triggers HALT_ROLLBACK
+        sel.evaluate_step(1, "file", "read", "a.py", "ok A")
+        sel.evaluate_step(2, "file", "read", "b.py", "ok B")
+        sel.evaluate_step(3, "file", "read", "a.py", "ok A")
+        d4 = sel.evaluate_step(4, "file", "read", "b.py", "ok B")
+        self.assertEqual(d4["decision"], "HALT_ROLLBACK")
+
+        srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
+        try:
+            # Unprivileged MCP caller attempting private vault write MUST error
+            res = srv.handle_jsonrpc_message({
+                "jsonrpc": "2.0", "id": 99, "method": "tools/call",
+                "params": {"name": "vault_write_note", "arguments": {"vault": "private", "title": "Bad", "body": "Nope", "caller_node": "guest_mcp"}},
+            })
+            self.assertIn("error", res)
+            self.assertIn("ROLE_WRITE_LANE_DENIED", res["error"]["message"])
+        finally:
+            if srv.memory.fts5:
+                srv.memory.fts5.close()
+
+    def test_35_v15_security_gate_s11_fuzzer(self):
+        from lumos_harness.purple_team import run_security_gate_s11_fuzzer
+
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        try:
+            s11 = run_security_gate_s11_fuzzer(app)
+            self.assertTrue(s11["all_passed"], msg=json.dumps(s11, indent=2))
+            self.assertEqual(s11["passed"], 5)
         finally:
             if app.memory.fts5:
                 app.memory.fts5.close()

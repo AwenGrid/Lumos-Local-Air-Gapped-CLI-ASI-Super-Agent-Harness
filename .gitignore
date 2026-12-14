@@ -12,6 +12,7 @@ memory_data/*.index
 memory_data/*.tmp
 memory_data/*.sqlite*
 memory_data/sessions/
+memory_data/relay/
 memory_data/.repl_history
 nodes/
 

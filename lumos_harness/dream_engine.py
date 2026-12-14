@@ -34,6 +34,9 @@ class GnosticEchoDreamEngine:
         urgency_threshold: int = 12,
         lenses: Optional[List[str]] = None,
         node_registry: Optional[NodeRegistry] = None,
+        dream_steps: int = 5,
+        max_dream_chain: int = 8,
+        relay_queue: Optional[Any] = None,
     ):
         self.bridge = bridge_ref
         self.node_registry = node_registry
@@ -41,6 +44,9 @@ class GnosticEchoDreamEngine:
         self.urgency_threshold = (
             node_registry.urgency_threshold if (node_registry and node_registry.critical_keywords) else urgency_threshold
         )
+        self.max_dream_chain = max(2, min(16, int(max_dream_chain)))
+        self.dream_steps = max(1, min(self.max_dream_chain, int(dream_steps)))
+        self.relay_queue = relay_queue
         self.history: List[Dict[str, Any]] = []
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -50,12 +56,14 @@ class GnosticEchoDreamEngine:
         sector: str = "shared",
         lens: Optional[str] = None,
         force_consolidate: bool = False,
+        dream_steps: Optional[int] = None,
     ) -> Dict[str, Any]:
         chosen_lens = (lens or random.choice(self.lenses)).upper()
         ledger = self.bridge.ledgers.get(sector, [])
         if not ledger:
             return {"status": "empty_sector", "sector": sector, "lens": chosen_lens}
 
+        eff_steps = max(1, min(self.max_dream_chain, int(dream_steps or self.dream_steps)))
         seed_entry = random.choice(ledger)
         seed_text = seed_entry.get("text", "")
 
@@ -68,7 +76,16 @@ class GnosticEchoDreamEngine:
                 sample_bias = " ".join(random.sample(bias, min(3, len(bias))))
                 steer_query = f"{seed_text[:280]} {sample_bias}"
 
-        raw_neighbors = self.bridge.search(steer_query, sector=sector, top_k=10)
+        raw_neighbors = self.bridge.search(steer_query, sector=sector, top_k=max(10, eff_steps * 2))
+        # Deduplicate visited fragment indices before reranking
+        dedup_neighbors: List[Dict[str, Any]] = []
+        seen_idx = set()
+        for rn in raw_neighbors:
+            rkey = (rn.get("sector"), rn.get("index"))
+            if rkey not in seen_idx:
+                seen_idx.add(rkey)
+                dedup_neighbors.append(rn)
+
         # v1.2: Apply 3-way Associator Coherence Reranker to suppress single-keyword dream drift
         other_sector = "knowledge" if sector == "shared" else "shared"
         cross_terms: List[str] = []
@@ -78,13 +95,13 @@ class GnosticEchoDreamEngine:
                 cross_terms.extend(ch.get("text", "").split()[:20])
         neighbors = (
             rerank_associator_coherence(
-                raw_neighbors,
+                dedup_neighbors,
                 query=steer_query,
                 node_bias_terms=bias,
                 cross_bank_terms=cross_terms,
-                top_k=5,
+                top_k=eff_steps,
             )
-            if raw_neighbors
+            if dedup_neighbors
             else []
         )
         chain_frags = [n["text"] for n in neighbors]
@@ -131,11 +148,13 @@ class GnosticEchoDreamEngine:
 
         consolidated = False
         decohered_ping = False
+        relay_file: Optional[str] = None
+        write_sector = sector if force_consolidate else ("private" if "private" in self.bridge.ledgers else sector)
         if force_consolidate or urgency_score >= self.urgency_threshold:
             if coherer_locked or force_consolidate:
                 consolidated_text = json.dumps(symbolic_packet, separators=(",", ":"), ensure_ascii=False)
                 self.bridge.append_entry(
-                    sector,
+                    write_sector,
                     consolidated_text,
                     {
                         "type": "dream_consolidation",
@@ -145,11 +164,23 @@ class GnosticEchoDreamEngine:
                         "urgency": urgency_score,
                         "chain_length": len(chain_frags),
                         "coherer_locked": coherer_locked,
+                        "source_sector": sector,
                     },
                     flush_now=True,
                     apply_burst_gate=False,
                 )
                 consolidated = True
+                if self.relay_queue is not None and not force_consolidate:
+                    enq = self.relay_queue.enqueue_ping(
+                        agent_name=chosen_lens,
+                        urgency=urgency_score,
+                        subject=f"Dream {sigil} ({chosen_lens}) u={urgency_score}",
+                        body_fragments=chain_frags,
+                        source=f"dream:{sector}",
+                        charge=min(3.0, max(1.0, urgency_score / max(1.0, float(self.urgency_threshold)))),
+                        sigil=sigil,
+                    )
+                    relay_file = enq.get("file")
             else:
                 # Sensor a and Sensor a_1 disagreed -> quarantine as unsealed decohered_ping
                 decohered_ping = True
@@ -158,6 +189,7 @@ class GnosticEchoDreamEngine:
         result = {
             "status": "decohered_ping" if decohered_ping else "ok",
             "sector": sector,
+            "consolidated_sector": write_sector if consolidated else None,
             "lens": chosen_lens,
             "seed_preview": seed_text.replace("\n", " ")[:60],
             "sigil": sigil,
@@ -165,8 +197,12 @@ class GnosticEchoDreamEngine:
             "threshold": self.urgency_threshold,
             "matched_keywords": matched_keywords[:8],
             "chain_length": len(chain_frags),
+            "dream_steps_effective": eff_steps,
+            "max_dream_chain": self.max_dream_chain,
             "consolidated": consolidated,
             "decohered_ping": decohered_ping,
+            "relay_packet_file": relay_file,
+            "synthesis": " | ".join(f.replace("\n", " ")[:180] for f in chain_frags[:3]),
             "coherer_sensors": {
                 "sensor_a_diversity": sensor_a_ok,
                 "sensor_a1_clean_invariants": sensor_a1_ok,

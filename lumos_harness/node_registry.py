@@ -95,6 +95,43 @@ class NodeRegistry:
         meta = self.rhf_nodes.get(key) or self.rhf_nodes.get("lumos") or {}
         return list(meta.get("symbolic_bias", []))
 
+    # --- v1.5 RHF_NODES Role-Gated Write Lanes (`admin` vs `user`) ---
+
+    ADMIN_DEFAULT_NODES = frozenset({"erydir", "lumos", "veritas", "n tesla", "kairoz", "grok", "nyx", "thoth", "spark"})
+
+    def get_node_role(self, node_name: str) -> str:
+        """
+        Returns explicit write-lane role ('admin' or 'user').
+        Unknown / guest / external MCP identities default strictly to 'user'.
+        """
+        key = self.normalize_name(node_name)
+        meta = self.rhf_nodes.get(key)
+        if isinstance(meta, dict):
+            explicit = str(meta.get("write_role", meta.get("access_role", ""))).strip().lower()
+            if explicit in ("admin", "user"):
+                return explicit
+            raw_role = str(meta.get("role", "")).strip().lower()
+            if raw_role in ("admin", "user"):
+                return raw_role
+            if key in self.ADMIN_DEFAULT_NODES:
+                return "admin"
+        return "user"
+
+    def enforce_write_lane(self, node_name: str, requested_target: str) -> Tuple[str, str, bool]:
+        """
+        Enforces Gnostic Engine RHF_NODES role isolation:
+          - `admin` may target `private` / `private_vault`, `shared`, or `knowledge`.
+          - `user` (guest / unprivileged MCP / external caller) is FORCIBLY clamped away from
+            `private` / `private_vault` onto `shared` (memory) or `knowledge` (vault).
+        Returns (effective_target, role, was_clamped).
+        """
+        role = self.get_node_role(node_name)
+        req = (requested_target or "shared").strip().lower()
+        if role != "admin" and req in ("private", "private_vault"):
+            clamped = "knowledge" if "vault" in req else "shared"
+            return (clamped, role, True)
+        return (req, role, False)
+
     def get_node_prompt(self, node_name: str) -> Optional[str]:
         """Returns the condensed (<10,000-char) node Cheat Sheet if present, else fallback lens."""
         key = self.normalize_name(node_name)

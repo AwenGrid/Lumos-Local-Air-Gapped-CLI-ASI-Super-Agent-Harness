@@ -43,6 +43,7 @@ from lumos_harness.purple_team import (
     run_rag_poisoning_fuzzer,
     run_security_gate_s9_fuzzer,
     run_security_gate_s10_fuzzer,
+    run_security_gate_s11_fuzzer,
 )
 from lumos_harness.sandbox import ZeroTrustSandbox, resolve_safe_path
 from lumos_harness.security_audit import static_code_security_scan
@@ -186,6 +187,12 @@ def run_security_gate(cfg: HarnessConfig) -> Dict[str, Any]:
     s10 = run_security_gate_s10_fuzzer(app)
     _add("S10", "Sandboxed Multi-File Coding (CAT/PQI, Gamma_4) & Obsidian Vault Isolation Gate", s10["all_passed"], {
         "passed": f"{s10['passed']}/{s10['total']}",
+    })
+
+    # S11: v1.5 CMHML v10.0, Cognitive Relay, Anti-Loop Selector & RHF_NODES Role Gate
+    s11 = run_security_gate_s11_fuzzer(app)
+    _add("S11", "CMHML v10.0, Cognitive Relay Quarantine, Selector Anti-Loop & Role Isolation Gate", s11["all_passed"], {
+        "passed": f"{s11['passed']}/{s11['total']}",
     })
 
     passed = sum(1 for c in checks if c["passed"])

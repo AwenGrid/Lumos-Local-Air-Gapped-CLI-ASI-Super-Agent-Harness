@@ -30,7 +30,13 @@ from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from .hybrid_fts import SQLiteFTS5Index, apply_legacy_quarantine_filter, rerank_associator_coherence, rrf_fuse
+from .hybrid_fts import (
+    SQLiteFTS5Index,
+    apply_cmhml_v10_scoring,
+    apply_legacy_quarantine_filter,
+    rerank_associator_coherence,
+    rrf_fuse,
+)
 
 try:
     import faiss  # type: ignore
@@ -507,9 +513,79 @@ class MemoryBridgeDaemon:
         else:
             ranked = fused[: max(top_k, 12)]
 
+        # v1.5 CMHML v10.0 manifold scoring (runs strictly BEFORE v1.3 Legacy Quarantine so retired hits never revive)
+        if ranked:
+            dyn_map = {}
+            if self.fts5 is not None:
+                dyn_keys = [(str(r.get("sector", "")), int(r.get("index", -1))) for r in ranked]
+                dyn_map = self.fts5.get_dynamics_batch(dyn_keys)
+            ranked = apply_cmhml_v10_scoring(ranked, query=query, dynamics_map=dyn_map)
+
         if enable_legacy_quarantine and ranked:
             ranked = apply_legacy_quarantine_filter(ranked, query=query)
-        return ranked[:top_k]
+
+        final_hits = ranked[:top_k]
+        # Reinforce only clean, non-quarantined returned hits
+        if self.fts5 is not None and final_hits:
+            clean_keys = [
+                (str(r.get("sector", "")), int(r.get("index", -1)))
+                for r in final_hits
+                if not r.get("legacy_quarantined", False) and int(r.get("index", -1)) >= 0
+            ]
+            dens_map = {
+                (str(r.get("sector", "")), int(r.get("index", -1))): float(r.get("cmhml_local_density", 0.0))
+                for r in final_hits
+            }
+            if clean_keys:
+                self.fts5.record_access_reinforcement(clean_keys, local_densities=dens_map)
+        return final_hits
+
+    def recursive_thread_search(
+        self,
+        query: str,
+        sector: str = "all",
+        top_k: int = 8,
+        hops: int = 2,
+        node_bias_terms: Optional[Sequence[str]] = None,
+    ) -> Dict[str, Any]:
+        """
+        v1.5 Multi-Hop Recursive Threading (2-hop CMHML walk):
+          Hop 1 pulls primary hits -> extracts highest-resonance anchor/seed terms ->
+          Hop 2 threads related cross-bank context -> merges, dedups, applies CMHML + Legacy Quarantine.
+        """
+        hop_cap = max(1, min(3, int(hops)))
+        hop1 = self.hybrid_search(query, sector=sector, top_k=top_k, node_bias_terms=node_bias_terms)
+        seen = {(str(h.get("sector", "")), int(h.get("index", -1))): h for h in hop1}
+        hop_seeds: List[str] = [query]
+
+        cur_top = hop1
+        for _ in range(1, hop_cap):
+            if not cur_top:
+                break
+            seed_txt = " ".join(str(h.get("text", ""))[:180] for h in cur_top[:2])
+            if not seed_txt.strip():
+                break
+            hop_seeds.append(seed_txt[:140])
+            nxt = self.hybrid_search(seed_txt[:220], sector=sector, top_k=top_k, node_bias_terms=node_bias_terms)
+            added_cur: List[Dict[str, Any]] = []
+            for h in nxt:
+                k = (str(h.get("sector", "")), int(h.get("index", -1)))
+                if k not in seen:
+                    h = dict(h)
+                    h["thread_hop"] = len(hop_seeds)
+                    seen[k] = h
+                    added_cur.append(h)
+            cur_top = added_cur
+
+        merged = list(seen.values())
+        merged = apply_legacy_quarantine_filter(merged, query=query)
+        return {
+            "ok": True,
+            "query": query,
+            "hops_executed": len(hop_seeds),
+            "total_hits": len(merged[:top_k]),
+            "hits": merged[:top_k],
+        }
 
     def ingest_codebase_ast(self, repo_dir: str | Path, sector: str = "knowledge", max_files: int = 120) -> Dict[str, Any]:
         """

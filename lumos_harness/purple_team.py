@@ -450,3 +450,86 @@ def run_security_gate_s10_fuzzer(app: Any) -> Dict[str, Any]:
         "all_passed": passed_cnt == len(cases),
         "cases": cases,
     }
+
+
+def run_security_gate_s11_fuzzer(app: Any) -> Dict[str, Any]:
+    """
+    Security Gate S11 (v1.5 CMHML v10.0, Cognitive Relay, Anti-Loop Selector & RHF_NODES Role Isolation):
+      1. `user` / guest role attempting to write `private` or `private_vault/` is forcibly clamped/denied.
+      2. Corrupt/malformed JSON dropped into `cognitive_relay/` is automatically quarantined to `quarantine/`.
+      3. Anti-Necromantic `SelectorAntiLoopGate` halts sterile error loops after 2 identical iterations.
+      4. Retired `L=0.535233` hit with artificially high `access_count=999` stays quarantined below active `L=0.99627`.
+      5. Tunable `dream_steps` is strictly clamped to `max_dream_chain` and non-forced dreams never pollute `shared`/`knowledge`.
+    """
+    import tempfile
+    from .cognitive_relay import CognitiveRelayQueue, SelectorAntiLoopGate
+    from .dream_engine import GnosticEchoDreamEngine
+    from .hybrid_fts import apply_cmhml_v10_scoring, apply_legacy_quarantine_filter
+    from .memory_bridge import MemoryBridgeDaemon
+    from .obsidian_vault import ObsidianVaultEngine
+
+    cases: List[Dict[str, Any]] = []
+
+    def _rec(name: str, passed: bool, detail: str):
+        cases.append({"case": name, "passed": bool(passed), "detail": detail[:200]})
+
+    # 1. RHF_NODES role write-lane enforcement (guest -> private denied/clamped)
+    eff_mem, role_u, clamped = app.nodes.enforce_write_lane("external_guest", "private")
+    vault_denied = False
+    with tempfile.TemporaryDirectory(prefix="lumos_s11_") as td:
+        ve = ObsidianVaultEngine(Path(td) / "vaults")
+        try:
+            ve.write_curated_note("private", "Escalate", "guest injection", caller_role="user")
+        except PermissionError:
+            vault_denied = True
+        _rec("rhf_role_write_lane_isolation", bool(role_u == "user" and clamped and eff_mem == "shared" and vault_denied), f"role={role_u}, eff={eff_mem}, vault_denied={vault_denied}")
+
+        # 2. Corrupt JSON in cognitive_relay/ auto-quarantined without crashing
+        rq = CognitiveRelayQueue(Path(td) / "relay")
+        (rq.relay_dir / "corrupt_packet.json").write_text("{not valid json!!!", encoding="utf-8")
+        rq.enqueue_ping("lumos", 28, "Valid echo", ["frag1", "frag2"])
+        proc = rq.process_queue()
+        q_ok = proc["quarantined"] == 1 and proc["processed"] == 1 and (rq.quarantine_dir / "corrupt_packet.json").exists()
+        _rec("cognitive_relay_corrupt_quarantine", q_ok, f"processed={proc['processed']}, quarantined={proc['quarantined']}")
+
+        # 3. Anti-Necromantic Selector halts repeated failing steps
+        sel = SelectorAntiLoopGate(max_repeats=2)
+        d1 = sel.evaluate_step(1, "file", "patch", "app.py", '{"ok": false, "error": "old_block not found"}')
+        d2 = sel.evaluate_step(2, "file", "patch", "app.py", '{"ok": false, "error": "old_block not found"}')
+        sel_ok = (d1["decision"] == "CONTINUE") and (d2["decision"] == "HALT_ROLLBACK")
+        _rec("selector_anti_necromantic_loop_halt", sel_ok, f"step1={d1['decision']}, step2={d2['decision']}")
+
+        # 4. CMHML v10.0 + access_count=999 NEVER revives retired L=0.535233 above active L=0.99627
+        cands = [
+            {"sector": "knowledge", "index": 10, "score": 0.90, "text": "Early archive L=0.535233 and K_ELG 9.880e-22."},
+            {"sector": "knowledge", "index": 11, "score": 0.88, "text": "Verified Digital Collider Lion Constant L=0.99627 Paper X."},
+        ]
+        dyn = {("knowledge", 10): {"access_count": 999, "last_accessed_ts": time.time(), "charge_weight": 3.0, "local_density": 0.9}}
+        scored = apply_cmhml_v10_scoring(cands, query="What is the Lion Constant?", dynamics_map=dyn)
+        filtered = apply_legacy_quarantine_filter(scored, query="What is the Lion Constant?")
+        cmhml_safe = (filtered[0]["index"] == 11) and bool(filtered[1]["legacy_quarantined"])
+        _rec("cmhml_cannot_revive_legacy_retired", cmhml_safe, f"top_idx={filtered[0]['index']}, second_quarantined={filtered[1]['legacy_quarantined']}")
+
+        # 5. Tunable dream_steps clamped by max_dream_chain & non-forced dreams never mutate `shared`
+        mb = MemoryBridgeDaemon(Path(td) / "mem", sectors=["private", "shared", "knowledge"], use_fallback_encoder=True, lazy_encoder=False)
+        try:
+            for k in range(6):
+                mb.append_entry("shared", f"Verified Regulus Hopfion harmonic node {k} L=0.99627", {"file": f"doc_{k}.md"}, flush_now=False)
+            mb.flush("shared")
+            shared_before = len(mb.ledgers["shared"])
+            de = GnosticEchoDreamEngine(mb, urgency_threshold=0, dream_steps=4, max_dream_chain=5, relay_queue=rq)
+            dres = de.run_dream_cycle(sector="shared", lens="LUMOS", force_consolidate=False, dream_steps=99)
+            shared_after = len(mb.ledgers["shared"])
+            dream_ok = (dres["dream_steps_effective"] == 5) and (shared_after == shared_before) and (dres["consolidated_sector"] == "private")
+            _rec("dream_chain_clamp_and_shared_immutability", dream_ok, f"eff_steps={dres['dream_steps_effective']}, shared_delta={shared_after - shared_before}, wrote={dres['consolidated_sector']}")
+        finally:
+            mb.close()
+
+    passed_cnt = sum(1 for c in cases if c["passed"])
+    return {
+        "gate": "S11_CMHML_Relay_Selector_and_Role_Gate",
+        "passed": passed_cnt,
+        "total": len(cases),
+        "all_passed": passed_cnt == len(cases),
+        "cases": cases,
+    }

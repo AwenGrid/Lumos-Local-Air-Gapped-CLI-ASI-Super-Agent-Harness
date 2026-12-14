@@ -415,6 +415,7 @@ class PocketLanSyncServer:
         port: int = 8765,
         psk_token: Optional[str] = None,
         sentinel_provider: Optional[Any] = None,
+        obsidian_vault: Optional[Any] = None,
     ):
         if not is_rfc1918_or_loopback(bind_host):
             raise PermissionError(f"S9 AIR-GAP LOCK: Refusing to bind Pocket Sync to non-RFC1918 host {bind_host!r}.")
@@ -425,6 +426,7 @@ class PocketLanSyncServer:
         self.port = int(port)
         self.psk_token = psk_token or secrets.token_hex(12)
         self.sentinel_provider = sentinel_provider
+        self.obsidian_vault = obsidian_vault
         self._httpd: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
         self.uplink_accepted: int = 0
@@ -469,6 +471,21 @@ class PocketLanSyncServer:
             with open(staging_path, "a", encoding="utf-8") as sf:
                 sf.write(json.dumps({"text": txt, "metadata": meta}, ensure_ascii=False) + "\n")
             self.memory.append_entry("private", f"[POCKET UPLINK] {txt}", meta, flush_now=False)
+            if self.obsidian_vault is not None:
+                try:
+                    self.obsidian_vault.write_curated_note(
+                        vault="private",
+                        title=f"Pocket_{meta['lens']}_{meta['device_note_id'] or ingested}",
+                        body=f"**Source:** Lumos Pocket Wireless Sync\n**SPCS Batch Root:** `{calc_root[:16]}...`\n\n{txt}",
+                        bank="private",
+                        tags=["pocket-sync", meta["lens"]],
+                        lens=meta["lens"],
+                        note_id=meta["device_note_id"] or None,
+                        subfolder="pocket",
+                        caller_role="admin",
+                    )
+                except Exception:
+                    pass
             ingested += 1
         self.memory.flush("private")
         self.uplink_accepted += ingested
