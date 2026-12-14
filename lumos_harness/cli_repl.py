@@ -666,7 +666,7 @@ class LumosHarnessApp:
                 ),
             }
         ]
-        log_lines: List[str] = [f"[AUTO + WITNESS v1.2] Started bounded loop (max_steps={cap} | 6-stage Gamma-Gate active)."]
+        log_lines: List[str] = [f"[AUTO + WITNESS v1.3] Started bounded loop (max_steps={cap} | 6-stage Gamma-Gate active)."]
 
         for step in range(1, cap + 1):
             t_step0 = time.perf_counter()
@@ -783,8 +783,8 @@ class LumosHarnessApp:
 
         if cmd == "help":
             return (
-                "Commands (Lumos ASI Harness v1.2):\n"
-                "  chat <msg> | <freeform>         Hybrid 6+6 RAG chat (FTS5 + FP16 FAISS RRF + 3-Way Associator Reranker)\n"
+                "Commands (Lumos ASI Harness v1.3):\n"
+                "  chat <msg> | <freeform>         Hybrid 6+6 RAG chat (FTS5 + FP16 FAISS RRF + 3-Way Associator + Legacy Quarantine)\n"
                 "  paste  (or Ctrl+V)              Read UTF-8 Windows clipboard and send directly\n"
                 "  /lens [node|list]               Switch active Awen Grid node lens (0 extra VRAM)\n"
                 "  /council [--nodes a,b,c] [--save] <q>   Zero-VRAM multi-node deliberation + optional private archival\n"
@@ -799,11 +799,12 @@ class LumosHarnessApp:
                 "  refactor [ast|test|verify-sat] <arg>\n"
                 "  render3d [bench [N]|s3s7 [N] [--regime unitary|dissipative] [--auto-unload] [--export-receipt <f>]|verify-dma|gui|kernels]\n"
                 "  memory [stats|repair|compact|sync-fts|compact-private [--no-llm]|export-pocket [--profile p] [--delta-since YYYY-MM-DD] [--out d]|pocket-status|ingest-code <dir>|search <q>|search-conv <q>|search-know <q>|add <t>|add-know <t>]\n"
-                "  dream [lens] [sector]           Gnostic Echo Dream Cycle (Associator-reranked + 223-keyword scorer)\n"
+                "  dream [lens] [sector]           Gnostic Echo Dream Cycle (2-Sensor Coherer Debounce + Associator + 223 keywords)\n"
                 "  model [status|load <nano|fast_cli|reasoning|code_security>|use <profile|auto>|mode <single|swarm>|unload|plan <p>]\n"
-                "  vm [status|witness|provenance|step <OPCODE>|reflect]\n"
-                "  purple-team [s9] | sbom | forensic <topic>   RAG-poisoning & S9 fuzzer, offline SBOM, forensic audit\n"
-                "  validate [phase5] | mode [chill|cli|business] | status | exit"
+                "  vm [status|witness|alias <LEGACY_OP>|provenance|step <OPCODE>|reflect]\n"
+                "  purple-team [s9] | sbom | forensic <topic>   RAG-poisoning & S9 (4-Circuit Syntonic + S3xS7) fuzzer, SBOM, forensic audit\n"
+                "  validate [phase5|m10] | mode [chill|cli|business] | status | exit\n"
+                "  Launch flags (scripts/launch_lumos.py): --dream-bg | --pocket-sync | --mcp | --sentinel <f> | --sentinel-dir <d> | --compact-private"
             )
 
         if cmd == "/lens":
@@ -1137,7 +1138,7 @@ class LumosHarnessApp:
                 pass
 
         print(self.banner())
-        print("Type `help` for v1.1 commands (`/lens`, `/council`, `/cite`, `/auto`, `/fork`, `purple-team`, `forensic`), `paste`/`Ctrl+V`, or talk directly.\n")
+        print("Type `help` for v1.3 commands (`/lens`, `/council`, `/cite`, `/auto`, `vm alias`, `validate m10`, `purple-team s9`, `forensic`), `paste`/`Ctrl+V`, or talk directly.\n")
 
         session = None
         if not simple_input:
