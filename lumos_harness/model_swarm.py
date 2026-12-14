@@ -424,8 +424,18 @@ def extract_tool_call(text: str) -> Optional[Dict[str, Any]]:
             continue
         try:
             obj = json.loads(cand)
-            if isinstance(obj, dict) and "tool_name" in obj and "action" in obj:
-                return obj
+            if isinstance(obj, dict):
+                if "tool_name" in obj and "action" in obj:
+                    return obj
+                # v1.4 dotted shorthand normalization: {"name": "file.write", "parameters": {...}}
+                raw_name = obj.get("name")
+                if isinstance(raw_name, str) and "." in raw_name:
+                    tname, act = raw_name.split(".", 1)
+                    return {
+                        "tool_name": tname.strip(),
+                        "action": act.strip(),
+                        "parameters": obj.get("parameters") or obj.get("arguments") or {},
+                    }
         except Exception:
             continue
     return None

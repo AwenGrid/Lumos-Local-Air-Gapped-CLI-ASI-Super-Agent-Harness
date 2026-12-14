@@ -20,14 +20,24 @@ from .ure_vm import UREVM
 
 TOOL_SCHEMA_SPEC = [
     {
-        "tool_name": "shell",
-        "actions": ["exec", "pipeline"],
-        "description": "Execute sandboxed terminal command or pipe chain (WSL2/Windows zero-trust).",
+        "tool_name": "file",
+        "actions": ["list", "read", "write", "patch"],
+        "description": "Sandboxed multi-file project/code tools locked to sandbox_workspace/ (write/patch require CAT/PQI + Gamma_4 syntax check).",
     },
     {
         "tool_name": "memory",
-        "actions": ["search", "append", "repair", "dream"],
-        "description": "Query or update RHF Memory Core v12.0 (JSONL + FAISS bge-large-en-v1.5).",
+        "actions": ["search", "expand", "append", "repair", "dream"],
+        "description": "On-demand RHF Memory Core v12.0 hybrid FTS5+FAISS search (probe_only=true c1 manifest + expand [S_i] IDs).",
+    },
+    {
+        "tool_name": "vault",
+        "actions": ["search", "read", "links"],
+        "description": "Read-only Obsidian dual-vault (knowledge/private) Markdown search, note read w/ backlinks, and 1-2 hop [[wikilink]] graph traversal.",
+    },
+    {
+        "tool_name": "shell",
+        "actions": ["exec", "pipeline"],
+        "description": "Execute sandboxed terminal command or pipe chain (WSL2/Windows zero-trust).",
     },
     {
         "tool_name": "research",

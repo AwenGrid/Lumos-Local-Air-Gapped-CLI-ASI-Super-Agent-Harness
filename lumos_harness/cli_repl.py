@@ -43,7 +43,9 @@ from .monograph_audit import (
     run_phase5_acceptance_gates,
     run_seven_test_validation_suite,
 )
+from .hybrid_fts import build_c1_probe_manifest, expand_cited_probe_chunks
 from .node_registry import NodeRegistry
+from .obsidian_vault import ObsidianVaultEngine
 from .phase5_crypto import PQIToken
 from .pocket_sync import PocketLanSyncServer, detect_lan_ipv4, export_pocket_pack
 from .prompt_engine import PromptEngine
@@ -52,9 +54,11 @@ from .purple_team import (
     run_forensic_contradiction_audit,
     run_rag_poisoning_fuzzer,
     run_security_gate_s9_fuzzer,
+    run_security_gate_s10_fuzzer,
 )
 from .research_ephemeris import REGULUS_EMPIRICAL_ANCHORS, ResearchEngine
 from .sandbox import ZeroTrustSandbox, resolve_safe_path
+from .sandbox_files import SandboxFileTools
 from .security_audit import inspect_binary_file, static_code_security_scan
 from .ure_vm import UREVM, WitnessGammaGate, resolve_legacy_opcode
 
@@ -79,6 +83,8 @@ CLI_COMMANDS = [
     "render3d",
     "dream",
     "memory",
+    "vault",
+    "files",
     "model",
     "vm",
     "purple-team",
@@ -127,6 +133,8 @@ class LumosHarnessApp:
     PRIVILEGED_LLM_TOOLS = {
         ("shell", "exec"),
         ("shell", "pipeline"),
+        ("file", "write"),
+        ("file", "patch"),
         ("memory", "add"),
         ("memory", "repair"),
         ("code", "run_tests"),
@@ -169,6 +177,8 @@ class LumosHarnessApp:
             node_registry=self.nodes,
         )
         self.sandbox = ZeroTrustSandbox(self.cfg)
+        self.sandbox_files = SandboxFileTools(self.sandbox.workdir)
+        self.vaults = ObsidianVaultEngine(self.cfg.root_dir / "vaults")
         self.research = ResearchEngine(self.cfg)
         self.engine3d = QuaternionicPhaseEngine3D(self.cfg, self.hw)
         self.witness = WitnessGammaGate(
@@ -182,6 +192,7 @@ class LumosHarnessApp:
         self.chat_history: List[Dict[str, str]] = []
         self.scratchpad: Dict[str, str] = {}
         self._scratch_seq = 0
+        self._last_probe_chunks: List[Dict[str, Any]] = []
         self._last_rollback_snapshot: Optional[Dict[str, str]] = None
         self.sessions_dir = self.cfg.resolve_path("memory_dir") / "sessions"
         self.sessions_dir.mkdir(parents=True, exist_ok=True)
@@ -269,9 +280,12 @@ class LumosHarnessApp:
         priv_cnt = mem_stats["sectors"].get("private", {}).get("jsonl_fragments", 0)
         fts_ok = "FTS5+FP16 RRF" if mem_stats.get("fts5") else "FP16 FAISS"
 
+        v_st = self.vaults.status()
+
         return (
-            "\n┌──(lumos_asi_Operational_Harness v1.3)-[Awen Grid]\n"
+            "\n┌──(lumos_asi_Operational_Harness v1.4)-[Awen Grid]\n"
             f"├─[⚡] RHF Memory Core v12.0 ({fts_ok} + 3-Way Associator + Legacy Quarantine) | Conversations: {conv_cnt:,} | Knowledge: {know_cnt:,} | Private: {priv_cnt:,} (6+6 RAG)\n"
+            f"├─[⚡] Obsidian Vaults | Knowledge: {v_st['knowledge_vault']['notes']} notes | Private: {v_st['private_vault']['notes']} notes | Sandbox Files: Ready\n"
             f"├─[⚡] Nodes: {len(self.nodes.list_nodes())} lenses | Dream Keywords: {len(self.nodes.critical_keywords)} | Active Lens: {self.active_node.upper()}\n"
             f"├─[⚡] Model Swarm (LM Studio) | Online: {swarm_st['lmstudio_online']} | Default: {self.swarm.default_profile} | Models: {loaded_models}\n"
             f"├─[⚡] Hardware | {gpu_str}\n"
@@ -329,10 +343,14 @@ class LumosHarnessApp:
         from_llm: bool = True,
     ) -> str:
         """Executes a structured JSON tool call with CAT/PQI gate, path guard, and real-joule provenance."""
-        name = str(tool_call.get("tool_name", "")).lower()
-        action = str(tool_call.get("action", "")).lower()
-        params = tool_call.get("parameters", {}) or {}
-        target = str(params.get("target", ""))
+        raw_name = str(tool_call.get("tool_name", "")).lower().strip()
+        action = str(tool_call.get("action", "")).lower().strip()
+        # Normalize v1.4 dotted shorthand {"name": "file.write", "parameters": {...}}
+        if not raw_name and isinstance(tool_call.get("name"), str) and "." in str(tool_call["name"]):
+            raw_name, action = [s.strip().lower() for s in str(tool_call["name"]).split(".", 1)]
+        name = raw_name
+        params = tool_call.get("parameters", tool_call.get("arguments", {})) or {}
+        target = str(params.get("target", params.get("rel_path", params.get("note_path", params.get("query", "")))))
         args = params.get("args", []) or []
 
         is_priv = (name, action) in self.PRIVILEGED_LLM_TOOLS or name == "shell"
@@ -348,14 +366,88 @@ class LumosHarnessApp:
         t0 = time.perf_counter()
         out_str = ""
         try:
-            if name == "shell":
+            if name == "file":
+                if action == "list":
+                    res = self.sandbox_files.list_files(
+                        rel_path=str(params.get("rel_path", params.get("target", "."))),
+                        max_depth=int(params.get("max_depth", 3)),
+                        include_hidden=bool(params.get("include_hidden", False)),
+                    )
+                    out_str = json.dumps(res, indent=2)
+                elif action == "read":
+                    res = self.sandbox_files.read_file(
+                        rel_path=str(params.get("rel_path", params.get("target", ""))),
+                        start_line=params.get("start_line"),
+                        end_line=params.get("end_line"),
+                    )
+                    if res.get("ok") and int(res.get("returned_lines", 0)) > 200:
+                        parked = self._park_scratchpad(res["content"])
+                        res["content"] = parked
+                        res["parked_over_200_lines"] = True
+                    out_str = json.dumps(res, indent=2)
+                elif action == "write":
+                    res = self.sandbox_files.write_file(
+                        rel_path=str(params.get("rel_path", params.get("target", ""))),
+                        content=str(params.get("content", "")),
+                        overwrite=bool(params.get("overwrite", False)),
+                    )
+                    out_str = json.dumps(res, indent=2)
+                elif action == "patch":
+                    res = self.sandbox_files.patch_file(
+                        rel_path=str(params.get("rel_path", params.get("target", ""))),
+                        old_block=str(params.get("old_block", "")),
+                        new_block=str(params.get("new_block", "")),
+                    )
+                    out_str = json.dumps(res, indent=2)
+                else:
+                    out_str = json.dumps({"ok": False, "error": f"Unknown file action: {action}"})
+            elif name == "vault":
+                if action == "search":
+                    res = self.vaults.search(
+                        query=str(params.get("query", target)),
+                        vault=str(params.get("vault", "both")),
+                        limit=int(params.get("limit", 8)),
+                    )
+                    out_str = json.dumps(res, indent=2)
+                elif action == "read":
+                    res = self.vaults.read_note(
+                        vault=str(params.get("vault", "knowledge")),
+                        note_path=str(params.get("note_path", target)),
+                    )
+                    out_str = json.dumps(res, indent=2)
+                elif action == "links":
+                    res = self.vaults.traverse_links(
+                        vault=str(params.get("vault", "knowledge")),
+                        note_path=str(params.get("note_path", target)),
+                        depth=int(params.get("depth", 1)),
+                    )
+                    out_str = json.dumps(res, indent=2)
+                else:
+                    out_str = json.dumps({"ok": False, "error": f"Unknown or read-only vault action: {action}"})
+            elif name == "shell":
                 cmd = " ".join([target] + [str(a) for a in args]).strip()
                 res = self.sandbox.execute_pipeline(cmd)
                 out_str = f"[{res.backend} rc={res.returncode}]\n{res.stdout}{res.stderr}".strip()
             elif name == "memory":
                 if action == "search":
-                    hits = self.memory.hybrid_search(target, sector="all", top_k=6)
-                    out_str = json.dumps(hits, indent=2)
+                    q_str = str(params.get("query", target))
+                    bank = str(params.get("bank", "all"))
+                    top_k = max(1, min(12, int(params.get("top_k", 6))))
+                    probe_only = bool(params.get("probe_only", True))
+                    hits = self.memory.hybrid_search(q_str, sector=bank, top_k=top_k)
+                    self._last_probe_chunks = hits
+                    if probe_only:
+                        out_str = json.dumps(build_c1_probe_manifest(hits), indent=2)
+                    else:
+                        out_str = json.dumps(hits, indent=2)
+                elif action == "expand":
+                    ids_raw = params.get("ids", params.get("citations", target))
+                    if isinstance(ids_raw, list):
+                        cite_str = " ".join(f"[{x.strip('[]')}]" for x in ids_raw)
+                    else:
+                        cite_str = str(ids_raw)
+                    expanded = expand_cited_probe_chunks(cite_str, self._last_probe_chunks, max_expand=4)
+                    out_str = json.dumps({"ok": True, "expanded_count": len(expanded), "chunks": expanded}, indent=2)
                 elif action == "repair":
                     out_str = json.dumps(self.memory.repair_sectors(), indent=2)
                 elif action == "dream":
@@ -614,7 +706,17 @@ class LumosHarnessApp:
                 {"type": "decision_card", "source": "council", "panel": panel, "txid": tup.txid},
                 flush_now=True,
             )
-            full_report += "\n[Council] Audited consensus saved to active `private` memory."
+            vnote = self.vaults.write_curated_note(
+                vault="private",
+                title=f"Council_{query[:48]}",
+                body=f"**Panel:** {' -> '.join(p.upper() for p in panel)}\n**TXID:** `{tup.txid}`\n\n### Query\n{query}\n\n### Consensus\n{prior_text[:4000]}",
+                bank="private",
+                tags=["council", *panel],
+                lens=panel[0],
+                note_id=tup.txid,
+                subfolder="council",
+            )
+            full_report += f"\n[Council] Audited consensus saved to `private` memory + Obsidian vault (`{vnote['note_path']}`)."
         return full_report
 
     def _diff_sandbox_vs_snapshot(self) -> tuple[List[Path], int]:
@@ -638,14 +740,21 @@ class LumosHarnessApp:
                     )
         return (modified, changed_lines)
 
-    def handle_auto_loop(self, task: str, max_steps: Optional[int] = None) -> str:
+    def handle_auto_loop(
+        self,
+        task: str,
+        max_steps: Optional[int] = None,
+        approve_writes: bool = False,
+        interactive_confirm: bool = False,
+    ) -> str:
         """
-        v1.2 WITNESS-Verified Bounded Multi-Step Agentic Loop (`/auto <task>`):
-          plan -> tool -> WITNESS 6-stage Gamma-Gate -> iterate (capped at `max_steps`).
-          Auto-invokes `/rollback` if any WITNESS invariant stage fails.
+        v1.4 WITNESS-Verified Bounded Multi-Step Agentic Loop (`/auto [--approve-writes] [--max-steps N] <task>`):
+          plan -> tool (`file.*`, `memory.search/expand`, `vault.*`) -> WITNESS 6-stage Gamma-Gate -> iterate.
+          Mutating calls (`file.write`, `file.patch`) ALWAYS require a real Pendinium PQI token minted via
+          explicit operator confirmation or `--approve-writes`, otherwise fail closed with `[CAT / PQI HOLD]`.
         """
         self._refresh_sentinel()
-        cap = int(max_steps or self.cfg.raw.get("agentic", {}).get("auto_max_steps", 6))
+        cap = max(1, min(12, int(max_steps or self.cfg.raw.get("agentic", {}).get("auto_max_steps", 6))))
         self._capture_sandbox_snapshot()
         conv_hits, know_hits = self._retrieve_dual_rag(task)
         sys_prompt = self.prompt_engine.build_system_prompt(
@@ -661,12 +770,12 @@ class LumosHarnessApp:
                 "role": "user",
                 "content": (
                     f"AUTONOMOUS BOUNDED TASK (max {cap} steps): {task}\n"
-                    "Emit a single JSON tool call if you need to inspect/research/audit/verify, "
-                    "or emit your final answer prefixed with `FINAL:` when complete."
+                    "Emit a single JSON tool call (`file.list/read/write/patch`, `memory.search/expand`, `vault.search/read/links`, `code`, `audit`, `research`) "
+                    "to inspect/build/verify inside sandbox_workspace/, or emit your final answer prefixed with `FINAL:` when complete."
                 ),
             }
         ]
-        log_lines: List[str] = [f"[AUTO + WITNESS v1.3] Started bounded loop (max_steps={cap} | 6-stage Gamma-Gate active)."]
+        log_lines: List[str] = [f"[AUTO + WITNESS v1.4] Started bounded loop (max_steps={cap} | approve_writes={approve_writes} | 6-stage Gamma-Gate active)."]
 
         for step in range(1, cap + 1):
             t_step0 = time.perf_counter()
@@ -690,7 +799,25 @@ class LumosHarnessApp:
             tc = resp.get("tool_call")
             if not tc:
                 break
-            tool_out = self.dispatch_tool_call(tc, pqi_token=None, from_llm=True)
+
+            # Mint single-use Pendinium PQI token ONLY for operator-approved sandbox file mutations
+            step_pqi: Optional[PQIToken] = None
+            t_name = str(tc.get("tool_name", "")).lower().strip()
+            t_act = str(tc.get("action", "")).lower().strip()
+            t_params = tc.get("parameters", {}) or {}
+            t_target = str(t_params.get("target", t_params.get("rel_path", "")))
+            if (t_name, t_act) in (("file", "write"), ("file", "patch")):
+                authorized = approve_writes
+                if not authorized and interactive_confirm and sys.stdin.isatty():
+                    try:
+                        ans = input(f"[CAT/PQI] Allow {t_name}.{t_act} to sandbox_workspace/{t_target}? [y/N]: ").strip().lower()
+                        authorized = ans in ("y", "yes")
+                    except (EOFError, KeyboardInterrupt):
+                        authorized = False
+                if authorized:
+                    step_pqi = self.vm.pqi.issue_token(f"{t_name}.{t_act}", t_target, gate_prime=73)
+
+            tool_out = self.dispatch_tool_call(tc, pqi_token=step_pqi, from_llm=True)
             log_lines.append(f"[Tool Output Step {step}]\n{tool_out}")
 
             mod_files, diff_cnt = self._diff_sandbox_vs_snapshot()
@@ -783,26 +910,28 @@ class LumosHarnessApp:
 
         if cmd == "help":
             return (
-                "Commands (Lumos ASI Harness v1.3):\n"
+                "Commands (Lumos ASI Harness v1.4):\n"
                 "  chat <msg> | <freeform>         Hybrid 6+6 RAG chat (FTS5 + FP16 FAISS RRF + 3-Way Associator + Legacy Quarantine)\n"
                 "  paste  (or Ctrl+V)              Read UTF-8 Windows clipboard and send directly\n"
                 "  /lens [node|list]               Switch active Awen Grid node lens (0 extra VRAM)\n"
-                "  /council [--nodes a,b,c] [--save] <q>   Zero-VRAM multi-node deliberation + optional private archival\n"
+                "  /council [--nodes a,b,c] [--save] <q>   Zero-VRAM multi-node deliberation + private/Obsidian archival\n"
                 "  /cite <query>                   Strict inline [S1..S12] citation mode\n"
-                "  /auto <task>                    WITNESS 6-stage Gamma-Gate bounded agent loop + auto-`/rollback`\n"
+                "  /auto [--approve-writes] [--max-steps N] <task>  WITNESS 6-stage bounded multi-file coding loop + `/rollback`\n"
                 "  /rollback                       Restore sandbox files from pre-`/auto` snapshot\n"
-                "  /scratch [@out_N [start] [end]] Inspect parked large tool outputs\n"
+                "  /scratch [@out_N [start] [end]] Inspect parked large tool outputs (>200 lines)\n"
                 "  /save <name> | /fork <name> | /load <name> | /sessions   Git-style conversation/VM branching\n"
+                "  files [list [dir]|read <path> [s] [e]]  Inspect files inside sandbox_workspace/ (Gate S4)\n"
+                "  vault [status|sync-pdfs [dir]|search <q>|read <v> <note>|links <v> <note> [depth]]  Obsidian dual-vault & [[wikilink]] graph\n"
                 "  !<cmd> | shell <cmd>            Zero-trust piped shell (WSL2 bwrap --unshare-net / Windows)\n"
                 "  research [corpus|monograph|ephemeris] <arg>\n"
                 "  audit [binary|scan] <path>      Read-only PE/ELF/entropy inspection & AST Python security scan\n"
                 "  refactor [ast|test|verify-sat] <arg>\n"
                 "  render3d [bench [N]|s3s7 [N] [--regime unitary|dissipative] [--auto-unload] [--export-receipt <f>]|verify-dma|gui|kernels]\n"
                 "  memory [stats|repair|compact|sync-fts|compact-private [--no-llm]|export-pocket [--profile p] [--delta-since YYYY-MM-DD] [--out d]|pocket-status|ingest-code <dir>|search <q>|search-conv <q>|search-know <q>|add <t>|add-know <t>]\n"
-                "  dream [lens] [sector]           Gnostic Echo Dream Cycle (2-Sensor Coherer Debounce + Associator + 223 keywords)\n"
+                "  dream [lens] [sector]           Gnostic Echo Dream Cycle (2-Sensor Coherer Debounce + Associator + Obsidian mirror)\n"
                 "  model [status|load <nano|fast_cli|reasoning|code_security>|use <profile|auto>|mode <single|swarm>|unload|plan <p>]\n"
                 "  vm [status|witness|alias <LEGACY_OP>|provenance|step <OPCODE>|reflect]\n"
-                "  purple-team [s9] | sbom | forensic <topic>   RAG-poisoning & S9 (4-Circuit Syntonic + S3xS7) fuzzer, SBOM, forensic audit\n"
+                "  purple-team [s9|s10] | sbom | forensic <topic>   RAG-poisoning, S9 & S10 (sandbox/vault) fuzzer, SBOM, forensic audit\n"
                 "  validate [phase5|m10] | mode [chill|cli|business] | status | exit\n"
                 "  Launch flags (scripts/launch_lumos.py): --dream-bg | --pocket-sync | --mcp | --sentinel <f> | --sentinel-dir <d> | --compact-private"
             )
@@ -852,8 +981,71 @@ class LumosHarnessApp:
 
         if cmd == "/auto":
             if not raw_rest:
-                return "Usage: /auto <task description>"
-            return self.handle_auto_loop(raw_rest)
+                return "Usage: /auto [--approve-writes] [--max-steps N] <task description>"
+            approve_w = False
+            m_steps: Optional[int] = None
+            t_tokens: List[str] = []
+            i = 0
+            while i < len(rest):
+                tok = rest[i]
+                if tok == "--approve-writes":
+                    approve_w = True; i += 1; continue
+                if tok == "--max-steps" and i + 1 < len(rest) and rest[i + 1].isdigit():
+                    m_steps = int(rest[i + 1]); i += 2; continue
+                t_tokens.append(tok); i += 1
+            task_str = " ".join(t_tokens).strip()
+            if not task_str:
+                return "Usage: /auto [--approve-writes] [--max-steps N] <task description>"
+            return self.handle_auto_loop(task_str, max_steps=m_steps, approve_writes=approve_w, interactive_confirm=True)
+
+        if cmd == "files":
+            sub = rest[0].lower() if rest else "list"
+            try:
+                if sub == "list":
+                    rel = rest[1] if len(rest) > 1 else "."
+                    return json.dumps(self.sandbox_files.list_files(rel), indent=2)
+                if sub == "read" and len(rest) > 1:
+                    s = int(rest[2]) if len(rest) > 2 and rest[2].isdigit() else None
+                    e = int(rest[3]) if len(rest) > 3 and rest[3].isdigit() else None
+                    return json.dumps(self.sandbox_files.read_file(rest[1], start_line=s, end_line=e), indent=2)
+            except PermissionError as pe:
+                return f"[SECURITY GATE BLOCKED] {pe}"
+            return "Usage: files [list [rel_dir] | read <rel_path> [start_line] [end_line]]"
+
+        if cmd == "vault":
+            sub = rest[0].lower() if rest else "status"
+            try:
+                if sub == "status":
+                    return json.dumps(self.vaults.status(), indent=2)
+                if sub == "sync-pdfs":
+                    if len(rest) > 1:
+                        src_dirs = [Path(" ".join(rest[1:]))]
+                    else:
+                        src_dirs = []
+                        for key in ("pings_dir",):
+                            try:
+                                p = self.cfg.resolve_path(key)
+                                if p.exists():
+                                    src_dirs.append(p)
+                            except Exception:
+                                pass
+                        extra_k = self.cfg.root_dir.parent / "Extra knowledge"
+                        if extra_k.exists():
+                            src_dirs.append(extra_k)
+                        local_k = self.cfg.root_dir / "data" / "knowledge"
+                        if local_k.exists():
+                            src_dirs.append(local_k)
+                    return json.dumps(self.vaults.sync_pdfs_to_knowledge_vault(src_dirs), indent=2)
+                if sub == "search" and len(rest) > 1:
+                    return json.dumps(self.vaults.search(" ".join(rest[1:]), vault="both"), indent=2)
+                if sub == "read" and len(rest) > 2:
+                    return json.dumps(self.vaults.read_note(rest[1], " ".join(rest[2:])), indent=2)
+                if sub == "links" and len(rest) > 2:
+                    depth = int(rest[3]) if len(rest) > 3 and rest[3].isdigit() else 1
+                    return json.dumps(self.vaults.traverse_links(rest[1], rest[2], depth=depth), indent=2)
+            except (PermissionError, ValueError) as exc:
+                return f"[VAULT GATE] {exc}"
+            return "Usage: vault [status | sync-pdfs [dir] | search <query> | read <knowledge|private> <note> | links <knowledge|private> <note> [depth]]"
 
         if cmd == "/rollback":
             return self.rollback_last_auto()
@@ -885,6 +1077,8 @@ class LumosHarnessApp:
         if cmd == "purple-team":
             if rest and rest[0].lower() == "s9":
                 return json.dumps(run_security_gate_s9_fuzzer(self.cfg), indent=2)
+            if rest and rest[0].lower() == "s10":
+                return json.dumps(run_security_gate_s10_fuzzer(self), indent=2)
             return json.dumps(run_rag_poisoning_fuzzer(self), indent=2)
 
         if cmd == "sbom":
@@ -897,8 +1091,9 @@ class LumosHarnessApp:
         if cmd == "status":
             return json.dumps(
                 {
-                    "version": "1.3.0",
+                    "version": "1.4.0",
                     "active_node": self.active_node,
+                    "vaults": self.vaults.status(),
                     "ure_vm": self.vm.status_summary(),
                     "witness_steps_verified": len(self.witness.history),
                     "hardware": self.hw.snapshot(),
@@ -1035,7 +1230,18 @@ class LumosHarnessApp:
                     if pidx + 1 < len(rest):
                         prof = rest[pidx + 1]
                 distiller = self.build_private_distiller(profile=prof, no_llm=no_llm)
-                return json.dumps(self.memory.compact_private_sector(distiller_fn=distiller), indent=2)
+                cres = self.memory.compact_private_sector(distiller_fn=distiller)
+                for c_idx, card in enumerate(cres.get("distilled_cards_preview") or [], 1):
+                    self.vaults.write_curated_note(
+                        vault="private",
+                        title=f"Decision_Card_{c_idx}",
+                        body=str(card),
+                        bank="private",
+                        tags=["decision-card", "compaction"],
+                        lens=self.active_node,
+                        subfolder="decisions",
+                    )
+                return json.dumps(cres, indent=2)
             if sub == "export-pocket":
                 prof = "knowledge"
                 delta_since: Optional[str] = None
@@ -1078,6 +1284,18 @@ class LumosHarnessApp:
             lens = rest[0].upper() if rest else None
             sector = rest[1].lower() if len(rest) > 1 else "shared"
             res = self.dream_engine.run_dream_cycle(sector=sector, lens=lens)
+            if res.get("consolidated") and not res.get("decohered_ping"):
+                vnote = self.vaults.write_curated_note(
+                    vault="private",
+                    title=f"Dream_{res.get('lens', 'LUMOS')}_{res.get('sigil', 'ping')}",
+                    body=f"**Sigil:** `{res.get('sigil')}` | **Urgency:** `{res.get('urgency')}`\n\n{res.get('synthesis', '')}",
+                    bank="private",
+                    tags=["dream", str(res.get("lens", "lumos")).lower()],
+                    lens=str(res.get("lens", "lumos")).lower(),
+                    note_id=str(res.get("sigil", "")),
+                    subfolder="dreams",
+                )
+                res["obsidian_note"] = vnote["note_path"]
             return json.dumps(res, indent=2)
 
         if cmd == "model":
@@ -1138,7 +1356,7 @@ class LumosHarnessApp:
                 pass
 
         print(self.banner())
-        print("Type `help` for v1.3 commands (`/lens`, `/council`, `/cite`, `/auto`, `vm alias`, `validate m10`, `purple-team s9`, `forensic`), `paste`/`Ctrl+V`, or talk directly.\n")
+        print("Type `help` for v1.4 commands (`/lens`, `/council`, `/cite`, `/auto`, `files`, `vault`, `vm alias`, `validate m10`, `purple-team s10`), `paste`/`Ctrl+V`, or talk directly.\n")
 
         session = None
         if not simple_input:

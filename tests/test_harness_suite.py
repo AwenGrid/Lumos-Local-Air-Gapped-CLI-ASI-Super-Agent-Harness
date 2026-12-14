@@ -256,7 +256,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         from lumos_harness.mcp_server import LumosStdioMCPServer
         srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
         init_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.3.0")
+        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.4.0")
         list_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertGreaterEqual(len(list_r["result"]["tools"]), 6)
         call_r = srv.handle_jsonrpc_message({
@@ -531,6 +531,95 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
 
         bt_bad = validate_bench_telemetry({"lambda_nm": 632.8})
         self.assertFalse(bt_bad["ok"])
+
+    def test_28_v14_sandbox_file_tools_syntax_patch_and_scratchpad(self):
+        from lumos_harness.sandbox_files import SandboxFileTools
+
+        with tempfile.TemporaryDirectory() as td:
+            sb = SandboxFileTools(Path(td) / "sandbox_workspace")
+            # Write valid .py, list, read, surgical patch
+            w = sb.write_file("game/engine.py", "SPEED = 10\ndef step(x):\n    return x + SPEED\n", overwrite=True)
+            self.assertTrue(w["ok"])
+            lst = sb.list_files(".", max_depth=3)
+            self.assertTrue(any(e["path"] == "game/engine.py" for e in lst["entries"]))
+            p = sb.patch_file("game/engine.py", "SPEED = 10", "SPEED = 25")
+            self.assertTrue(p["ok"])
+            r = sb.read_file("game/engine.py", start_line=1, end_line=2)
+            self.assertIn("SPEED = 25", r["content"])
+
+            # Broken syntax rejected BEFORE touching disk
+            bad = sb.patch_file("game/engine.py", "return x + SPEED", "return (x +")
+            self.assertFalse(bad["ok"])
+            self.assertIn("syntax error", bad["error"].lower())
+            self.assertIn("return x + SPEED", sb.read_file("game/engine.py")["content"])
+
+            # >200 line read auto-parked in @out_N via CLI dispatch
+            big_txt = "\n".join(f"line_{i} = {i}" for i in range(250)) + "\n"
+            app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+            try:
+                tok = app.vm.pqi.issue_token("file.write", "_unit_big_250.py", gate_prime=73)
+                app.dispatch_tool_call({"name": "file.write", "parameters": {"rel_path": "_unit_big_250.py", "content": big_txt, "overwrite": True}}, pqi_token=tok, from_llm=True)
+                read_out = json.loads(app.dispatch_tool_call({"name": "file.read", "parameters": {"rel_path": "_unit_big_250.py"}}, from_llm=True))
+                self.assertTrue(read_out.get("parked_over_200_lines"))
+                self.assertIn("@out_", read_out.get("content", ""))
+            finally:
+                (app.sandbox.workdir / "_unit_big_250.py").unlink(missing_ok=True)
+                if app.memory.fts5:
+                    app.memory.fts5.close()
+
+    def test_29_v14_obsidian_dual_vault_wikilinks_and_graph_traversal(self):
+        from lumos_harness.obsidian_vault import ObsidianVaultEngine
+
+        with tempfile.TemporaryDirectory() as td:
+            ve = ObsidianVaultEngine(Path(td) / "vaults")
+            n1 = ve.write_curated_note("knowledge", "Hopfion_Core", "Paper VII couples [[S3xS7 Octonions]] and [[URE-VM]].", bank="knowledge", tags=["physics"])
+            n2 = ve.write_curated_note("knowledge", "S3xS7 Octonions", "Associator lock links to [[Paper X Optical Bench]].", bank="knowledge", tags=["octonions"])
+            n3 = ve.write_curated_note("knowledge", "Paper X Optical Bench", "Sorkin U(1) bench test.", bank="knowledge", tags=["metrology"])
+            self.assertTrue(n1["ok"] and n2["ok"] and n3["ok"])
+
+            s = ve.search("Hopfion associator", vault="knowledge")
+            self.assertGreaterEqual(s["count"], 1)
+
+            rd = ve.read_note("knowledge", n2["note_path"])
+            self.assertTrue(rd["ok"])
+            self.assertGreaterEqual(len(rd["outgoing_links"]), 1)
+
+            g2 = ve.traverse_links("knowledge", n1["note_path"], depth=2)
+            self.assertTrue(g2["ok"])
+            self.assertGreaterEqual(len(g2["edges"]), 2)
+
+    def test_30_v14_memory_probe_expand_and_mcp_v14_tools(self):
+        from lumos_harness.mcp_server import LumosStdioMCPServer
+        from lumos_harness.model_swarm import extract_tool_call
+
+        # Verify dotted shorthand parser in model_swarm.py
+        tc = extract_tool_call('```json\n{"name": "vault.links", "parameters": {"vault": "knowledge", "note_path": "a.md", "depth": 2}}\n```')
+        self.assertIsNotNone(tc)
+        self.assertEqual((tc["tool_name"], tc["action"]), ("vault", "links"))
+
+        srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
+        try:
+            tools_res = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 10, "method": "tools/list"})
+            names = {t["name"] for t in tools_res["result"]["tools"]}
+            for req_t in ("sandbox_file_list", "sandbox_file_read", "memory_probe_search", "vault_search", "vault_read", "vault_links"):
+                self.assertIn(req_t, names)
+            fl = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "sandbox_file_list", "arguments": {}}})
+            self.assertFalse(fl["result"]["isError"])
+        finally:
+            if srv.memory.fts5:
+                srv.memory.fts5.close()
+
+    def test_31_v14_security_gate_s10_fuzzer(self):
+        from lumos_harness.purple_team import run_security_gate_s10_fuzzer
+
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        try:
+            s10 = run_security_gate_s10_fuzzer(app)
+            self.assertTrue(s10["all_passed"], msg=json.dumps(s10, indent=2))
+            self.assertEqual(s10["passed"], 6)
+        finally:
+            if app.memory.fts5:
+                app.memory.fts5.close()
 
 
 if __name__ == "__main__":

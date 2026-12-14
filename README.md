@@ -33,6 +33,10 @@ A stand-alone, sovereign, CLI-first local AI orchestration harness built for **b
   - **2-Sensor Differential Coherer Dream Debounce (`dream_engine.py`):** Enforces cross-file diversity + clean-invariant gating, quarantining failed pings as `decohered_ping`.
   - **Four-Tuned Syntonic Combination Lock (`/uplink/syntonic`, `pocket_sync.py`, Gate S9):** Simultaneous 4-circuit validation (Pendinium $p \equiv 1 \pmod{12}$ + nonce, UTC-derived Base-15 Time-Slot Window blocking Tick `361`, SPCS Merkle + Golay `G_24` FEC, and constant-time RFC 8439 ChaCha20-Poly1305 AEAD).
   - **Paper X Gate M10 & `bench_telemetry.json` Validator (`monograph_audit.py`, `validate m10`):** Verifies Sorkin $U(1)$ linearity, Stokes $S^7$ beyond-Jones depolarization, $180^\circ$ Poynting voidance, $0^\circ/60^\circ$ SLM defect cancellation, and Project Anchor 2027 Tier 1–3 schema gates (`15/15` Monograph + Phase 5 Gates).
+- **v1.4 Sandboxed Multi-File Coding & Dual-Vault Obsidian Graph (`sandbox_files.py`, `obsidian_vault.py`, `mcp_server.py`):**
+  - **Multi-File Sandbox Tools (`file.list`, `file.read`, `file.write`, `file.patch`):** Locked strictly to `sandbox_workspace/` via Gate S4 + symlink-escape guards, auto-parking reads `> 200` lines in `@out_N`, enforcing pre-commit `Gamma_4` syntax validation (`.py`/`.json`), and requiring single-use Pendinium `PQI` tokens (`/auto --approve-writes [--max-steps N]`) or failing closed with `[CAT / PQI HOLD]`.
+  - **Curated Dual-Vault Obsidian Engine (`vaults/knowledge_vault/` & `vaults/private_vault/`):** Converts local PDFs to YAML-frontmatter Markdown with auto-injected `[[wikilinks]]` (`vault sync-pdfs`), mirrors `/council --save`, cohered `dream` pings, and Decision Cards into `private_vault/`, and exposes read-only `vault.search`, `vault.read` (w/ backlinks), `vault.links` (1–2 hop BFS), and `memory.search` (`probe_only`) + `memory.expand` in both `/auto` and `stdio` MCP (`v1.4.0`).
+  - **Security Gate S10 (`purple-team s10`):** Fuzzes traversal, symlink escapes, binary drops, broken `.py` syntax rejection, and unapproved `CAT/PQI` file mutations (`10/10` Security Gates, `32/32` unit tests).
 - **Canonical URE-VM, Proofs & Geometric Acceleration:**
   - 8 branch-free Klein-4 opcodes, 4-Channel Parseval Ledger, 370-tick clock with preemptive Tick `360` $O(1)$ `FOLD` intercept before Forbidden State `361` ($19^2$), CCWC2027 `LogQuaternion` arithmetic (`[1e-300, 1e+300]`, 60-product prefix sharing), and hash-chained Provenance Sealing with real measured NVML hardware joules.
   - `HoRPC` tensor-train SVD proof compression + `SPCS` Merkle accumulator + `TFQS` 10D hyperbolic task scheduler.
@@ -76,10 +80,10 @@ python scripts/launch_lumos.py --dream-bg
 
 ### 6. Run Verification, Security & Production Gates
 ```bash
-# Full Security Gate (S1-S9, incl. Purple-Team RAG & Syntonic/S3xS7 S9 Fuzzer) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
+# Full Security Gate (S1-S10, incl. Purple-Team RAG S8, Syntonic/S3xS7 S9 & Sandbox/Vault S10) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
 python scripts/run_security_and_prod_gates.py
 
-# Full 28-test automated unit & integration suite:
+# Full 32-test automated unit & integration suite:
 python -m unittest discover -s tests -v
 ```
 

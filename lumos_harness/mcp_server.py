@@ -16,11 +16,14 @@ import sys
 from typing import Any, Dict, List, Optional
 
 from .config import HarnessConfig
+from .hybrid_fts import build_c1_probe_manifest
 from .memory_bridge import MemoryBridgeDaemon
 from .node_registry import NodeRegistry
+from .obsidian_vault import ObsidianVaultEngine
 from .pocket_sync import export_pocket_pack
 from .purple_team import generate_offline_sbom, run_forensic_contradiction_audit
 from .sandbox import resolve_safe_path
+from .sandbox_files import SandboxFileTools
 from .security_audit import static_code_security_scan
 from .ure_vm import UREVM, WitnessGammaGate
 
@@ -121,6 +124,81 @@ MCP_TOOLS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "sandbox_file_list",
+        "description": "Lists files inside sandbox_workspace/ (read-only, Gate S4 path-guarded).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "rel_path": {"type": "string", "default": "."},
+                "max_depth": {"type": "integer", "default": 3},
+            },
+        },
+    },
+    {
+        "name": "sandbox_file_read",
+        "description": "Reads text lines from a file inside sandbox_workspace/ (read-only, Gate S4 path-guarded).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "rel_path": {"type": "string"},
+                "start_line": {"type": "integer"},
+                "end_line": {"type": "integer"},
+            },
+            "required": ["rel_path"],
+        },
+    },
+    {
+        "name": "memory_probe_search",
+        "description": "On-demand hybrid FTS5+FAISS search returning a compact <700-token v1.3 c1 Probe Manifest.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "bank": {"type": "string", "default": "all"},
+                "top_k": {"type": "integer", "default": 6},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "vault_search",
+        "description": "Searches curated Obsidian Markdown vaults (`knowledge`, `private`, or `both`) by keywords, tags, and YAML frontmatter.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "vault": {"type": "string", "default": "both"},
+                "limit": {"type": "integer", "default": 8},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "vault_read",
+        "description": "Reads a Markdown note from an Obsidian vault with YAML frontmatter, outgoing [[wikilinks]], and incoming backlinks.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "vault": {"type": "string"},
+                "note_path": {"type": "string"},
+            },
+            "required": ["vault", "note_path"],
+        },
+    },
+    {
+        "name": "vault_links",
+        "description": "Performs 1- or 2-hop [[wikilink]] graph traversal from a vault note without loading full bodies.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "vault": {"type": "string"},
+                "note_path": {"type": "string"},
+                "depth": {"type": "integer", "default": 1},
+            },
+            "required": ["vault", "note_path"],
+        },
+    },
 ]
 
 
@@ -147,6 +225,8 @@ class LumosStdioMCPServer:
             use_fallback_encoder=use_fallback_encoder,
             enable_fts5=bool(self.cfg.memory.get("hybrid_fts5_enabled", True)),
         )
+        self.sandbox_files = SandboxFileTools(self.cfg.resolve_path("sandbox_workdir"))
+        self.vaults = ObsidianVaultEngine(self.cfg.root_dir / "vaults")
 
     def _handle_tool_call(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         if name == "search_shared":
@@ -191,6 +271,41 @@ class LumosStdioMCPServer:
                 modified_paths=raw_paths,
                 diff_lines_changed=int(args.get("diff_lines", 0)),
             )
+        if name == "sandbox_file_list":
+            return self.sandbox_files.list_files(
+                rel_path=str(args.get("rel_path", ".")),
+                max_depth=int(args.get("max_depth", 3)),
+            )
+        if name == "sandbox_file_read":
+            return self.sandbox_files.read_file(
+                rel_path=str(args["rel_path"]),
+                start_line=args.get("start_line"),
+                end_line=args.get("end_line"),
+            )
+        if name == "memory_probe_search":
+            hits = self.memory.hybrid_search(
+                str(args["query"]),
+                sector=str(args.get("bank", "all")),
+                top_k=min(12, max(1, int(args.get("top_k", 6)))),
+            )
+            return build_c1_probe_manifest(hits)
+        if name == "vault_search":
+            return self.vaults.search(
+                query=str(args["query"]),
+                vault=str(args.get("vault", "both")),
+                limit=int(args.get("limit", 8)),
+            )
+        if name == "vault_read":
+            return self.vaults.read_note(
+                vault=str(args["vault"]),
+                note_path=str(args["note_path"]),
+            )
+        if name == "vault_links":
+            return self.vaults.traverse_links(
+                vault=str(args["vault"]),
+                note_path=str(args["note_path"]),
+                depth=int(args.get("depth", 1)),
+            )
         raise ValueError(f"Unknown MCP tool: {name}")
 
     def handle_jsonrpc_message(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -205,7 +320,7 @@ class LumosStdioMCPServer:
             if method == "initialize":
                 result = {
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "1.3.0"},
+                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "1.4.0"},
                     "capabilities": {"tools": {}},
                 }
             elif method == "tools/list":

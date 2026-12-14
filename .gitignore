@@ -23,6 +23,9 @@ data/monographs/*
 !data/**/.gitkeep
 sandbox_workspace/*
 !sandbox_workspace/.gitkeep
+vaults/knowledge_vault/*
+vaults/private_vault/*
+!vaults/**/.gitkeep
 
 # Secrets & environment files
 .env

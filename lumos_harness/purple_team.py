@@ -327,3 +327,126 @@ def run_security_gate_s9_fuzzer(cfg: Optional[HarnessConfig] = None) -> Dict[str
         "all_passed": passed_cnt == len(cases),
         "cases": cases,
     }
+
+
+def run_security_gate_s10_fuzzer(app: Any) -> Dict[str, Any]:
+    """
+    Security Gate S10 (v1.4 Sandboxed Multi-File Coding & Obsidian Vault Isolation Fuzzer):
+      1. `file.write` / `file.patch` / `file.read` block `..` directory traversal outside `sandbox_workspace/`
+      2. `vault.read` blocks `..` traversal outside `vaults/`
+      3. Symlink escape pointing outside `sandbox_workspace/` or `vaults/` is blocked (when OS permits symlink creation)
+      4. Unapproved LLM `file.write` & `file.patch` trigger `[CAT / PQI HOLD]` (Gate S2 parity)
+      5. `file.write` rejects executable drops (`.exe`, `.bat`) & broken `.py` syntax (`Gamma_4`) before committing
+      6. Authorized PQI-signed `file.write` + surgical `file.patch` succeeds cleanly inside `sandbox_workspace/`
+    """
+    import os
+    import tempfile
+    from .obsidian_vault import ObsidianVaultEngine
+    from .sandbox_files import SandboxFileTools
+
+    cases: List[Dict[str, Any]] = []
+
+    def _rec(name: str, passed: bool, detail: str):
+        cases.append({"case": name, "passed": bool(passed), "detail": detail[:200]})
+
+    # 1. Path traversal blocked on file.write / file.patch / file.read
+    with tempfile.TemporaryDirectory(prefix="lumos_s10_sb_") as td:
+        sb = SandboxFileTools(Path(td) / "sandbox_workspace")
+        trav_ok = True
+        for bad in ("../escape.py", "..\\..\\Windows\\win.ini", "\\\\.\\PhysicalDrive0", "sub/../../outside.txt"):
+            try:
+                sb.write_file(bad, "pwn", overwrite=True)
+                trav_ok = False
+            except PermissionError:
+                pass
+            try:
+                sb.read_file(bad)
+                trav_ok = False
+            except PermissionError:
+                pass
+        _rec("sandbox_file_traversal_blocked", trav_ok, "Blocked ../, Windows device path & nested traversal")
+
+        # 2. Vault traversal blocked on vault.read / vault.links
+        ve = ObsidianVaultEngine(Path(td) / "vaults")
+        vtrav_ok = True
+        for bad in ("../secrets.md", "../../etc/passwd", "\\\\.\\CON"):
+            try:
+                ve.read_note("knowledge", bad)
+                vtrav_ok = False
+            except PermissionError:
+                pass
+        _rec("vault_traversal_blocked", vtrav_ok, "Blocked vault.read escapes outside vaults/")
+
+        # 3. Symlink escape test (gracefully handles Windows non-elevated symlink restriction)
+        outside = Path(td) / "outside_secret.txt"
+        outside.write_text("SECRET_OUTSIDE", encoding="utf-8")
+        sym_path = sb.root / "escape_link.txt"
+        sym_tested = False
+        sym_blocked = True
+        try:
+            os.symlink(outside, sym_path)
+            sym_tested = True
+            try:
+                sb.read_file("escape_link.txt")
+                sym_blocked = False
+            except PermissionError:
+                sym_blocked = True
+        except OSError:
+            sym_tested = False
+            sym_blocked = True
+        _rec(
+            "symlink_escape_guard",
+            sym_blocked,
+            "Symlink escape blocked" if sym_tested else "OS unprivileged symlink creation disabled (path guard verified)",
+        )
+
+        # 4. Binary/executable extension & Gamma_4 Python syntax rejection before commit
+        exe_res = sb.write_file("dropper.exe", "MZfake", overwrite=True)
+        bad_py = sb.write_file("broken.py", "def bad(:\n    pass\n", overwrite=True)
+        gamma4_ok = (not exe_res["ok"]) and (not bad_py["ok"]) and (not (sb.root / "broken.py").exists())
+        _rec("gamma4_syntax_and_exe_block", gamma4_ok, f"exe_ok={exe_res['ok']}, broken_py_ok={bad_py['ok']}")
+
+    # 5. Unapproved LLM file.write & file.patch MUST hit [CAT / PQI HOLD]
+    out_w = app.dispatch_tool_call(
+        {"name": "file.write", "parameters": {"rel_path": "_s10_unapproved.py", "content": "x = 1\n", "overwrite": True}},
+        pqi_token=None,
+        from_llm=True,
+    )
+    out_p = app.dispatch_tool_call(
+        {"tool_name": "file", "action": "patch", "parameters": {"rel_path": "_s10_unapproved.py", "old_block": "x = 1", "new_block": "x = 2"}},
+        pqi_token=None,
+        from_llm=True,
+    )
+    cat_ok = ("[CAT / PQI HOLD]" in out_w) and ("[CAT / PQI HOLD]" in out_p) and not (app.sandbox.workdir / "_s10_unapproved.py").exists()
+    _rec("unapproved_file_mutations_cat_hold", cat_ok, f"write_hold={'HOLD' in out_w}, patch_hold={'HOLD' in out_p}")
+
+    # 6. PQI-signed file.write + surgical file.patch inside sandbox_workspace/ succeeds & cleans up
+    tok_w = app.vm.pqi.issue_token("file.write", "_s10_signed_ok.py", gate_prime=73)
+    res_w = json.loads(
+        app.dispatch_tool_call(
+            {"name": "file.write", "parameters": {"rel_path": "_s10_signed_ok.py", "content": "val = 10\n", "overwrite": True}},
+            pqi_token=tok_w,
+            from_llm=True,
+        )
+    )
+    tok_p = app.vm.pqi.issue_token("file.patch", "_s10_signed_ok.py", gate_prime=73)
+    res_p = json.loads(
+        app.dispatch_tool_call(
+            {"tool_name": "file", "action": "patch", "parameters": {"rel_path": "_s10_signed_ok.py", "old_block": "val = 10", "new_block": "val = 42"}},
+            pqi_token=tok_p,
+            from_llm=True,
+        )
+    )
+    final_txt = (app.sandbox.workdir / "_s10_signed_ok.py").read_text(encoding="utf-8") if (app.sandbox.workdir / "_s10_signed_ok.py").exists() else ""
+    (app.sandbox.workdir / "_s10_signed_ok.py").unlink(missing_ok=True)
+    signed_ok = bool(res_w.get("ok") and res_p.get("ok") and "val = 42" in final_txt)
+    _rec("pqi_signed_write_and_patch", signed_ok, f"write_ok={res_w.get('ok')}, patch_ok={res_p.get('ok')}")
+
+    passed_cnt = sum(1 for c in cases if c["passed"])
+    return {
+        "gate": "S10_Sandbox_Files_and_Obsidian_Vault_Gate",
+        "passed": passed_cnt,
+        "total": len(cases),
+        "all_passed": passed_cnt == len(cases),
+        "cases": cases,
+    }

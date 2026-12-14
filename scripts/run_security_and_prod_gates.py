@@ -39,7 +39,11 @@ from lumos_harness.memory_bridge import MemoryBridgeDaemon
 from lumos_harness.model_swarm import validate_sovereign_endpoint
 from lumos_harness.monograph_audit import run_phase5_acceptance_gates, run_seven_test_validation_suite
 from lumos_harness.phase5_crypto import PQIAuthority, PQIToken, dyadic_mra_decode, dyadic_mra_encode
-from lumos_harness.purple_team import run_rag_poisoning_fuzzer, run_security_gate_s9_fuzzer
+from lumos_harness.purple_team import (
+    run_rag_poisoning_fuzzer,
+    run_security_gate_s9_fuzzer,
+    run_security_gate_s10_fuzzer,
+)
 from lumos_harness.sandbox import ZeroTrustSandbox, resolve_safe_path
 from lumos_harness.security_audit import static_code_security_scan
 
@@ -172,10 +176,16 @@ def run_security_gate(cfg: HarnessConfig) -> Dict[str, Any]:
         "passed": f"{fuz['passed']}/{fuz['total']}",
     })
 
-    # S9: v1.2 Pocket-Sync RFC 1918 / Manifest & S^3 x S^7 Invariant Gate
+    # S9: v1.2/v1.3 Pocket-Sync RFC 1918, 4-Circuit Syntonic Lock & S^3 x S^7 Invariant Gate
     s9 = run_security_gate_s9_fuzzer(cfg)
-    _add("S9", "Pocket-Sync RFC 1918 / Manifest & S^3 x S^7 Invariant Gate", s9["all_passed"], {
+    _add("S9", "Pocket-Sync RFC 1918 / 4-Circuit Syntonic & S^3 x S^7 Invariant Gate", s9["all_passed"], {
         "passed": f"{s9['passed']}/{s9['total']}",
+    })
+
+    # S10: v1.4 Sandboxed Multi-File Coding & Obsidian Vault Isolation Gate
+    s10 = run_security_gate_s10_fuzzer(app)
+    _add("S10", "Sandboxed Multi-File Coding (CAT/PQI, Gamma_4) & Obsidian Vault Isolation Gate", s10["all_passed"], {
+        "passed": f"{s10['passed']}/{s10['total']}",
     })
 
     passed = sum(1 for c in checks if c["passed"])
