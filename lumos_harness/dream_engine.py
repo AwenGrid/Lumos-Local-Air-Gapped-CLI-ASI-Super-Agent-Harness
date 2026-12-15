@@ -37,6 +37,7 @@ class GnosticEchoDreamEngine:
         dream_steps: int = 5,
         max_dream_chain: int = 8,
         relay_queue: Optional[Any] = None,
+        synthesizer_fn: Optional[Any] = None,
     ):
         self.bridge = bridge_ref
         self.node_registry = node_registry
@@ -47,6 +48,7 @@ class GnosticEchoDreamEngine:
         self.max_dream_chain = max(2, min(16, int(max_dream_chain)))
         self.dream_steps = max(1, min(self.max_dream_chain, int(dream_steps)))
         self.relay_queue = relay_queue
+        self.synthesizer_fn = synthesizer_fn
         self.history: List[Dict[str, Any]] = []
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -149,16 +151,29 @@ class GnosticEchoDreamEngine:
         consolidated = False
         decohered_ping = False
         relay_file: Optional[str] = None
+        llm_synthesis = ""
         write_sector = sector if force_consolidate else ("private" if "private" in self.bridge.ledgers else sector)
         if force_consolidate or urgency_score >= self.urgency_threshold:
             if coherer_locked or force_consolidate:
-                consolidated_text = json.dumps(symbolic_packet, separators=(",", ":"), ensure_ascii=False)
+                # Auto-invoke local LLM synthesizer on cohered high-urgency dreams when online & idle
+                if self.synthesizer_fn is not None and not force_consolidate:
+                    try:
+                        llm_synthesis = str(self.synthesizer_fn(chosen_lens, sector, chain_frags, matched_keywords) or "").strip()
+                    except Exception:
+                        llm_synthesis = ""
+                if llm_synthesis:
+                    symbolic_packet["synthesis"] = llm_synthesis[:1600]
+                consolidated_text = (
+                    f"DREAM INSIGHT ({chosen_lens.lower()}/{sector} | {sigil}): {llm_synthesis}"
+                    if llm_synthesis
+                    else json.dumps(symbolic_packet, separators=(",", ":"), ensure_ascii=False)
+                )
                 self.bridge.append_entry(
                     write_sector,
                     consolidated_text,
                     {
                         "type": "dream_consolidation",
-                        "format": "symbolic_json_v1",
+                        "format": "dream_insight_v1.5" if llm_synthesis else "symbolic_json_v1",
                         "lens": chosen_lens,
                         "sigil": sigil,
                         "urgency": urgency_score,
@@ -182,6 +197,7 @@ class GnosticEchoDreamEngine:
                         urgency_threshold=self.urgency_threshold,
                         seed_text=seed_text,
                         matched_keywords=matched_keywords,
+                        synthesis=llm_synthesis,
                     )
                     relay_file = enq.get("file")
             else:
@@ -205,7 +221,7 @@ class GnosticEchoDreamEngine:
             "consolidated": consolidated,
             "decohered_ping": decohered_ping,
             "relay_packet_file": relay_file,
-            "synthesis": " | ".join(f.replace("\n", " ")[:180] for f in chain_frags[:3]),
+            "synthesis": llm_synthesis or " | ".join(f.replace("\n", " ")[:180] for f in chain_frags[:3]),
             "coherer_sensors": {
                 "sensor_a_diversity": sensor_a_ok,
                 "sensor_a1_clean_invariants": sensor_a1_ok,

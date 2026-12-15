@@ -177,6 +177,7 @@ class LumosHarnessApp:
             use_fallback_encoder=use_fallback_encoder,
             enable_fts5=bool(self.cfg.memory.get("hybrid_fts5_enabled", True)),
         )
+        self._llm_busy = False
         self.relay_queue = CognitiveRelayQueue(self.cfg.resolve_path("memory_dir") / "relay")
         self.dream_engine = GnosticEchoDreamEngine(
             self.memory,
@@ -185,6 +186,7 @@ class LumosHarnessApp:
             dream_steps=int(self.cfg.memory.get("dream_steps", 5)),
             max_dream_chain=int(self.cfg.memory.get("max_dream_chain", 8)),
             relay_queue=self.relay_queue,
+            synthesizer_fn=self._synthesize_dream_insight,
         )
         self.sandbox = ZeroTrustSandbox(self.cfg)
         self.sandbox_files = SandboxFileTools(self.sandbox.workdir)
@@ -231,6 +233,42 @@ class LumosHarnessApp:
             self.dream_engine.start_background(
                 interval_seconds=self.cfg.memory.get("dream_interval_seconds", 300)
             )
+
+    def _synthesize_dream_insight(
+        self,
+        lens_name: str,
+        sector: str,
+        fragments: List[str],
+        matched_keywords: List[str],
+    ) -> str:
+        """Auto-weaves a classic Gnostic Engine DREAM INSIGHT paragraph via LM Studio when idle & online."""
+        if self._llm_busy:
+            return ""
+        st = self.swarm.status()
+        if not st.get("lmstudio_online") or not st.get("lmstudio_loaded_models"):
+            return ""
+        node_key = self.nodes.normalize_name(lens_name)
+        lens_bias = ", ".join(self.nodes.get_symbolic_bias(node_key)[:10])
+        sys_p = (
+            f"You are {lens_name.upper()} executing a Gnostic Engine Autonomous Dream Synthesis over the `{sector}` archive. "
+            f"Symbolic anchors: {lens_bias}. "
+            "Synthesize the recalled fragments below into ONE cohesive, sharp, falsifiable DREAM INSIGHT paragraph "
+            "(140-240 words) connecting the hidden mathematical, symbolic, or architectural thread across them. "
+            "Plain prose only — no meta-commentary, no preambles, no JSON."
+        )
+        kw_str = ", ".join(matched_keywords[:10])
+        frag_blob = "\n\n---\n\n".join(f"Fragment {i+1}: {f[:750]}" for i, f in enumerate(fragments[:5]))
+        user_msg = f"Matched Keywords: {kw_str}\n\n{frag_blob}"
+        self._llm_busy = True
+        try:
+            res = self.swarm.chat(sys_p, [{"role": "user", "content": user_msg}], stream=False)
+            if res.get("ok"):
+                return strip_harmony_channel_tags(res.get("content", ""))
+        except Exception:
+            return ""
+        finally:
+            self._llm_busy = False
+        return ""
 
     def _refresh_sentinel(self) -> Optional[Dict[str, Any]]:
         if self.sentinel_watcher is not None:
@@ -611,14 +649,18 @@ class LumosHarnessApp:
             sys.stdout.write(tok)
             sys.stdout.flush()
 
-        resp = self.swarm.chat(
-            sys_prompt,
-            recent,
-            profile=profile,
-            stream=stream_enabled,
-            on_token=_on_token if stream_enabled else None,
-            on_thinking=_on_thinking if stream_enabled else None,
-        )
+        self._llm_busy = True
+        try:
+            resp = self.swarm.chat(
+                sys_prompt,
+                recent,
+                profile=profile,
+                stream=stream_enabled,
+                on_token=_on_token if stream_enabled else None,
+                on_thinking=_on_thinking if stream_enabled else None,
+            )
+        finally:
+            self._llm_busy = False
         reply = resp["content"]
         if stream_enabled and (header_printed or thinking_shown):
             sys.stdout.write("\n")
@@ -1060,20 +1102,17 @@ class LumosHarnessApp:
         if cmd == "relay":
             sub = rest[0].lower() if rest else "status"
             if sub == "process":
-                do_synth = "--synthesize" in rest
+                do_synth = "--no-llm" not in rest
                 def _mirror_handler(pkt: Dict[str, Any]) -> bool:
                     synth_txt = str(pkt.get("synthesis", "")).strip()
-                    if do_synth and not synth_txt and self.swarm.status().get("lmstudio_online"):
-                        lens_n = str(pkt.get("agent_name", "lumos")).upper()
-                        s_prompt = (
-                            f"You are {lens_n} running a Gnostic Engine Dream Synthesis. "
-                            "Weave the recalled fragments below into one crisp, falsifiable, high-signal "
-                            "DREAM INSIGHT paragraph (120-220 words). No filler."
+                    if do_synth and not synth_txt:
+                        synth_txt = self._synthesize_dream_insight(
+                            lens_name=str(pkt.get("agent_name", "lumos")),
+                            sector=str(pkt.get("source", "shared")).replace("dream:", ""),
+                            fragments=list(pkt.get("body_fragments", [])),
+                            matched_keywords=list(pkt.get("matched_keywords", [])),
                         )
-                        frags_blob = "\n---\n".join(str(x)[:700] for x in pkt.get("body_fragments", [])[:5])
-                        r_s = self.swarm.chat(s_prompt, [{"role": "user", "content": frags_blob}], stream=False)
-                        if r_s.get("ok"):
-                            synth_txt = strip_harmony_channel_tags(r_s.get("content", ""))
+                        if synth_txt:
                             pkt["synthesis"] = synth_txt
                     body_md = (
                         f"**Subject:** {pkt.get('subject')}\n"

@@ -189,6 +189,9 @@ class CognitiveRelayQueue:
             try:
                 ok = True if handler is None else bool(handler(pkt))
                 if ok:
+                    # Persist any in-place synthesis/enrichment added by handler before atomic move
+                    if handler is not None:
+                        fp.write_text(json.dumps(pkt, indent=2, ensure_ascii=False), encoding="utf-8")
                     self._move_atomic(fp, self.processed_dir)
                     processed.append(fp.name)
                 else:
