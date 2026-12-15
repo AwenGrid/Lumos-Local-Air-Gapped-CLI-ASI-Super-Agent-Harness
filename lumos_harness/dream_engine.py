@@ -174,11 +174,14 @@ class GnosticEchoDreamEngine:
                     enq = self.relay_queue.enqueue_ping(
                         agent_name=chosen_lens,
                         urgency=urgency_score,
-                        subject=f"Dream {sigil} ({chosen_lens}) u={urgency_score}",
+                        subject=f"DreamID: {sigil} ({chosen_lens})",
                         body_fragments=chain_frags,
                         source=f"dream:{sector}",
                         charge=min(3.0, max(1.0, urgency_score / max(1.0, float(self.urgency_threshold)))),
                         sigil=sigil,
+                        urgency_threshold=self.urgency_threshold,
+                        seed_text=seed_text,
+                        matched_keywords=matched_keywords,
                     )
                     relay_file = enq.get("file")
             else:

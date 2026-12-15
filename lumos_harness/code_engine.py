@@ -78,14 +78,15 @@ def analyze_python_ast(file_path: str | Path) -> Dict[str, Any]:
 
 def run_test_suite(target_path: str | Path, timeout_s: int = 60) -> Dict[str, Any]:
     """Executes Python unittest discovery on a target test file or directory."""
-    p = Path(target_path)
+    p = Path(target_path).resolve()
     if not p.exists():
         return {"ok": False, "error": f"Path not found: {p}"}
-    cmd = [sys.executable, "-m", "unittest", str(p)] if p.is_file() else [
-        sys.executable, "-m", "unittest", "discover", "-s", str(p), "-v"
+    work_cwd = str(p.parent if p.is_file() else p)
+    cmd = [sys.executable, "-B", "-m", "unittest", p.name] if p.is_file() else [
+        sys.executable, "-B", "-m", "unittest", "discover", "-s", ".", "-v"
     ]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
+        proc = subprocess.run(cmd, cwd=work_cwd, capture_output=True, text=True, timeout=timeout_s)
         return {
             "ok": proc.returncode == 0,
             "returncode": proc.returncode,

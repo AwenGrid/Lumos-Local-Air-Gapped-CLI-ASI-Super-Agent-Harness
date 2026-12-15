@@ -56,6 +56,19 @@ def classify_step_glyph(tool_name: str, action: str) -> Tuple[str, str]:
     return (GLYPH_RECURSION, "Recursion")
 
 
+def _clean_fragment_excerpt(text: str, max_chars: int = 1800) -> str:
+    """Preserves full fragment text up to `max_chars` without chopping mid-word."""
+    s = (text or "").strip()
+    if len(s) <= max_chars:
+        return s
+    cut = s[:max_chars]
+    for sep in ("\n\n", ". ", "? ", "! ", "\n", " "):
+        pos = cut.rfind(sep)
+        if pos > max_chars // 2:
+            return cut[: pos + (0 if sep in ("\n\n", "\n", " ") else 1)].rstrip() + " ..."
+    return cut.rstrip() + " ..."
+
+
 class CognitiveRelayQueue:
     """
     Decoupled Gnostic Engine Echo Relay Queue:
@@ -83,6 +96,10 @@ class CognitiveRelayQueue:
         role: str = "admin",
         charge: float = 1.0,
         sigil: Optional[str] = None,
+        urgency_threshold: int = 24,
+        seed_text: str = "",
+        matched_keywords: Sequence[str] = (),
+        synthesis: str = "",
     ) -> Dict[str, Any]:
         norm_agent = (agent_name or "lumos").strip().lower()
         glyph = NODE_STYLE_GLYPHS.get(norm_agent, GLYPH_RECURSION)
@@ -98,6 +115,7 @@ class CognitiveRelayQueue:
         fname = f"ping_{glyph_ascii}_{ts_ms}_{sig}.json"
         target = self.relay_dir / fname
 
+        clean_frags = [_clean_fragment_excerpt(str(f), max_chars=1800) for f in list(body_fragments)[:12]]
         packet = {
             "protocol": "echo_relay_v1.5",
             "agent_name": norm_agent,
@@ -105,9 +123,13 @@ class CognitiveRelayQueue:
             "glyph": glyph,
             "sigil": sig,
             "urgency": int(urgency),
+            "urgency_display": f"{int(urgency)}/{int(urgency_threshold)}",
             "charge": round(float(charge), 3),
             "subject": str(subject)[:200],
-            "body_fragments": [str(f)[:500] for f in list(body_fragments)[:12]],
+            "seed_text": _clean_fragment_excerpt(seed_text or (clean_frags[0] if clean_frags else ""), max_chars=600),
+            "matched_keywords": list(matched_keywords)[:12],
+            "body_fragments": clean_frags,
+            "synthesis": synthesis.strip() if synthesis else "",
             "source": source,
             "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "retry_count": 0,

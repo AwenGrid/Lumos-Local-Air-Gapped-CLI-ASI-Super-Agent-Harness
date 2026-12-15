@@ -37,7 +37,7 @@ from .dream_engine import GnosticEchoDreamEngine, SentinelDirectoryWatcher
 from .engine_3d import QuaternionicPhaseEngine3D, run_s3_s7_coupled_benchmark
 from .hardware import HardwareOrchestrator
 from .memory_bridge import MemoryBridgeDaemon
-from .model_swarm import ModelSwarmRouter
+from .model_swarm import ModelSwarmRouter, extract_all_tool_calls, strip_harmony_channel_tags
 from .monograph_audit import (
     run_paper10_gate_m10_digital_twin,
     run_phase5_acceptance_gates,
@@ -364,7 +364,7 @@ class LumosHarnessApp:
             raw_name, action = [s.strip().lower() for s in str(tool_call["name"]).split(".", 1)]
         name = raw_name
         params = tool_call.get("parameters", tool_call.get("arguments", {})) or {}
-        target = str(params.get("target", params.get("rel_path", params.get("note_path", params.get("query", "")))))
+        target = str(params.get("target", params.get("rel_path", params.get("note_path", params.get("cmd", params.get("query", ""))))))
         args = params.get("args", []) or []
 
         is_priv = (name, action) in self.PRIVILEGED_LLM_TOOLS or name == "shell"
@@ -540,7 +540,7 @@ class LumosHarnessApp:
         """Captures text files in `sandbox_workspace/` before `/auto` runs for one-command `/rollback`."""
         snap: Dict[str, str] = {}
         for f in self.sandbox.workdir.rglob("*"):
-            if f.is_file() and f.stat().st_size <= 256 * 1024:
+            if f.is_file() and "__pycache__" not in f.parts and f.suffix != ".pyc" and f.stat().st_size <= 256 * 1024:
                 try:
                     snap[str(f.relative_to(self.sandbox.workdir))] = f.read_text(encoding="utf-8", errors="replace")
                 except Exception:
@@ -743,7 +743,7 @@ class LumosHarnessApp:
         modified: List[Path] = []
         changed_lines = 0
         for f in self.sandbox.workdir.rglob("*"):
-            if f.is_file() and f.stat().st_size <= 256 * 1024:
+            if f.is_file() and "__pycache__" not in f.parts and f.suffix != ".pyc" and f.stat().st_size <= 256 * 1024:
                 rel = str(f.relative_to(self.sandbox.workdir))
                 try:
                     cur_txt = f.read_text(encoding="utf-8", errors="replace")
@@ -789,8 +789,14 @@ class LumosHarnessApp:
                 "role": "user",
                 "content": (
                     f"AUTONOMOUS BOUNDED TASK (max {cap} steps): {task}\n"
-                    "Emit a single JSON tool call (`file.list/read/write/patch`, `memory.search/expand`, `vault.search/read/links`, `code`, `audit`, `research`) "
-                    "to inspect/build/verify inside sandbox_workspace/, or emit your final answer prefixed with `FINAL:` when complete."
+                    "RULES:\n"
+                    "- Output raw JSON tool call(s) to do work. NEVER invent or hallucinate `FINAL:` in the same turn as a tool call — wait until you receive the REAL tool output on the next turn!\n"
+                    "- Always create/edit files inside sandbox_workspace/ using `file.write` / `file.patch` (NEVER use `shell.exec` to write files):\n"
+                    '  {"tool_name":"file","action":"write","parameters":{"rel_path":"example.py","content":"...","overwrite":true}}\n'
+                    '  {"tool_name":"file","action":"patch","parameters":{"rel_path":"example.py","old_block":"...","new_block":"..."}}\n'
+                    '  {"tool_name":"file","action":"read","parameters":{"rel_path":"example.py"}}\n'
+                    '  {"tool_name":"code","action":"run_tests","parameters":{"target":"sandbox_workspace"}}\n'
+                    "  Note: `rel_path` is already relative to `sandbox_workspace/` (do NOT prefix `sandbox_workspace/` in `rel_path`)."
                 ),
             }
         ]
@@ -803,11 +809,14 @@ class LumosHarnessApp:
                 log_lines.append(t_note)
             self.vm.step_tick("REC_CYC")
             resp = self.swarm.chat(sys_prompt, loop_msgs, stream=False)
-            content = resp["content"]
+            content = strip_harmony_channel_tags(resp["content"]) or resp["content"]
             log_lines.append(f"\n--- Step {step}/{cap} ({resp['model']} | tick {self.vm.state.tick:03d}) ---\n{content}")
             loop_msgs.append({"role": "assistant", "content": content})
 
-            if not resp.get("ok") or "FINAL:" in content:
+            # IMPORTANT: Extract ALL real tool calls BEFORE checking FINAL:, so a hallucinated FINAL:
+            # emitted in the same message as tool calls can never skip actual execution!
+            tool_calls = extract_all_tool_calls(resp["content"]) if resp.get("ok") else []
+            if not resp.get("ok") or (not tool_calls and "FINAL:" in content):
                 mod_files, diff_cnt = self._diff_sandbox_vs_snapshot()
                 watts = float(self.hw.snapshot().get("total_gpu_power_w", 0.0))
                 w_verdict = self.witness.verify_step(step, mod_files, diff_cnt, measured_watts=watts, elapsed_s=time.perf_counter() - t_step0)
@@ -815,56 +824,74 @@ class LumosHarnessApp:
                 if w_verdict["trigger_rollback"]:
                     log_lines.append(self.rollback_last_auto())
                 break
-            tc = resp.get("tool_call")
-            if not tc:
+            if not tool_calls:
                 break
 
-            # Mint single-use Pendinium PQI token ONLY for operator-approved sandbox file mutations
-            step_pqi: Optional[PQIToken] = None
-            t_name = str(tc.get("tool_name", "")).lower().strip()
-            t_act = str(tc.get("action", "")).lower().strip()
-            t_params = tc.get("parameters", {}) or {}
-            t_target = str(t_params.get("target", t_params.get("rel_path", "")))
-            glyph, op_label = classify_step_glyph(t_name, t_act)
+            step_outputs: List[str] = []
+            halted_loop = False
+            pivot_notes: List[str] = []
+            for tc_idx, tc in enumerate(tool_calls, 1):
+                step_pqi: Optional[PQIToken] = None
+                t_name = str(tc.get("tool_name", "")).lower().strip()
+                t_act = str(tc.get("action", "")).lower().strip()
+                t_params = tc.get("parameters", {}) or {}
+                if t_name == "file" and isinstance(t_params.get("rel_path"), str):
+                    rp = t_params["rel_path"].replace("\\", "/").lstrip("./")
+                    if rp.startswith("sandbox_workspace/"):
+                        t_params["rel_path"] = rp[len("sandbox_workspace/"):]
+                t_target = str(t_params.get("target", t_params.get("rel_path", t_params.get("cmd", ""))))
+                glyph, op_label = classify_step_glyph(t_name, t_act)
 
-            # v1.5 Zero-LLM Dual-Pole Pre-Commit Check
-            dp = self.selector.dual_pole_precommit_check(
-                t_name, t_act, t_target, task, self.active_node,
-                diff_lines=0, max_diff_lines=self.witness.max_diff_lines,
-            )
-            if not dp["ok"]:
-                log_lines.append(f"[Step {step}/{cap} {glyph} {op_label}] Dual-Pole pre-commit rejected ({dp}); halting.")
-                break
+                dp = self.selector.dual_pole_precommit_check(
+                    t_name, t_act, t_target, task, self.active_node,
+                    diff_lines=0, max_diff_lines=self.witness.max_diff_lines,
+                )
+                if not dp["ok"]:
+                    log_lines.append(f"[Step {step}.{tc_idx} {glyph} {op_label}] Dual-Pole pre-commit rejected ({dp}); halting.")
+                    halted_loop = True
+                    break
 
-            if (t_name, t_act) in (("file", "write"), ("file", "patch")):
-                authorized = approve_writes
-                if not authorized and interactive_confirm and sys.stdin.isatty():
-                    try:
-                        ans = input(f"[CAT/PQI] Allow {t_name}.{t_act} to sandbox_workspace/{t_target}? [y/N]: ").strip().lower()
-                        authorized = ans in ("y", "yes")
-                    except (EOFError, KeyboardInterrupt):
-                        authorized = False
-                if authorized:
-                    step_pqi = self.vm.pqi.issue_token(f"{t_name}.{t_act}", t_target, gate_prime=73)
+                if (t_name, t_act) in (("file", "write"), ("file", "patch"), ("code", "run_tests")):
+                    authorized = approve_writes
+                    if not authorized and interactive_confirm and sys.stdin.isatty():
+                        try:
+                            ans = input(f"[CAT/PQI] Allow {t_name}.{t_act} on {t_target}? [y/N]: ").strip().lower()
+                            authorized = ans in ("y", "yes")
+                        except (EOFError, KeyboardInterrupt):
+                            authorized = False
+                    if authorized:
+                        step_pqi = self.vm.pqi.issue_token(f"{t_name}.{t_act}", t_target, gate_prime=73)
 
-            tool_out = self.dispatch_tool_call(tc, pqi_token=step_pqi, from_llm=True)
-            log_lines.append(f"[Tool Output Step {step} | {glyph} {op_label} | Dual-Pole={dp['harmonic_score']}]\n{tool_out}")
+                tool_out = self.dispatch_tool_call(tc, pqi_token=step_pqi, from_llm=True)
+                log_lines.append(f"[Tool Output Step {step}.{tc_idx} | {glyph} {op_label} | Dual-Pole={dp['harmonic_score']}]\n{tool_out}")
+                step_outputs.append(f"[{t_name}.{t_act} {t_target}]:\n{tool_out}")
 
-            sel = self.selector.evaluate_step(step, t_name, t_act, t_target, tool_out)
+                sel = self.selector.evaluate_step(step, t_name, t_act, t_target, tool_out)
+                if sel["decision"] == "HALT_ROLLBACK":
+                    log_lines.append(f"[GUARD] Halting & rolling back: {sel['reason']}")
+                    log_lines.append(self.rollback_last_auto())
+                    halted_loop = True
+                    break
+                if sel["decision"] == "PIVOT":
+                    pivot_notes.append(f"[SELECTOR PIVOT REQUIRED]: {sel['reason']}")
+                if "[CAT / PQI HOLD]" in tool_out:
+                    log_lines.append("[AUTO] Halted cleanly on CAT/PQI operator veto (run `/rollback` if needed).")
+                    halted_loop = True
+                    break
+
             mod_files, diff_cnt = self._diff_sandbox_vs_snapshot()
             watts = float(self.hw.snapshot().get("total_gpu_power_w", 0.0))
             w_verdict = self.witness.verify_step(step, mod_files, diff_cnt, measured_watts=watts, elapsed_s=time.perf_counter() - t_step0)
-            log_lines.append(f"[WITNESS Step {step}: {w_verdict['stages_passed']}/6 PASS | Selector={sel['decision']} | TXID={w_verdict['txid']}]")
-            if w_verdict["trigger_rollback"] or sel["decision"] == "HALT_ROLLBACK":
-                log_lines.append(f"[GUARD] Halting & rolling back: {sel['reason'] if sel['decision'] == 'HALT_ROLLBACK' else 'WITNESS invariant failure'}")
+            log_lines.append(f"[WITNESS Step {step}: {w_verdict['stages_passed']}/6 PASS | FilesModified={len(mod_files)} | TXID={w_verdict['txid']}]")
+            if w_verdict["trigger_rollback"]:
+                log_lines.append("[WITNESS] Invariant violation detected — auto-invoking `/rollback` and halting loop.")
                 log_lines.append(self.rollback_last_auto())
                 break
-
-            if "[CAT / PQI HOLD]" in tool_out:
-                log_lines.append("[AUTO] Halted cleanly on CAT/PQI operator veto (run `/rollback` if needed).")
+            if halted_loop:
                 break
-            pivot_note = f"\n[SELECTOR PIVOT REQUIRED]: {sel['reason']} Choose a different strategy or inspect before retrying." if sel["decision"] == "PIVOT" else ""
-            loop_msgs.append({"role": "user", "content": f"Tool result ({glyph} {op_label}):\n{tool_out}{pivot_note}\nContinue or conclude with FINAL:."})
+            combined_out = "\n\n".join(step_outputs)
+            p_note = ("\n" + "\n".join(pivot_notes)) if pivot_notes else ""
+            loop_msgs.append({"role": "user", "content": f"REAL tool execution results:\n{combined_out}{p_note}\nInspect these real outputs and either emit your next tool call or conclude with FINAL:."})
 
         return "\n".join(log_lines)
 
@@ -1033,13 +1060,35 @@ class LumosHarnessApp:
         if cmd == "relay":
             sub = rest[0].lower() if rest else "status"
             if sub == "process":
+                do_synth = "--synthesize" in rest
                 def _mirror_handler(pkt: Dict[str, Any]) -> bool:
+                    synth_txt = str(pkt.get("synthesis", "")).strip()
+                    if do_synth and not synth_txt and self.swarm.status().get("lmstudio_online"):
+                        lens_n = str(pkt.get("agent_name", "lumos")).upper()
+                        s_prompt = (
+                            f"You are {lens_n} running a Gnostic Engine Dream Synthesis. "
+                            "Weave the recalled fragments below into one crisp, falsifiable, high-signal "
+                            "DREAM INSIGHT paragraph (120-220 words). No filler."
+                        )
+                        frags_blob = "\n---\n".join(str(x)[:700] for x in pkt.get("body_fragments", [])[:5])
+                        r_s = self.swarm.chat(s_prompt, [{"role": "user", "content": frags_blob}], stream=False)
+                        if r_s.get("ok"):
+                            synth_txt = strip_harmony_channel_tags(r_s.get("content", ""))
+                            pkt["synthesis"] = synth_txt
+                    body_md = (
+                        f"**Subject:** {pkt.get('subject')}\n"
+                        f"**Urgency:** `{pkt.get('urgency_display', pkt.get('urgency'))}` | **Glyph:** {pkt.get('glyph', '🜂')} | **Charge:** `{pkt.get('charge', 1.0)}`\n"
+                        + (f"**Matched Keywords:** {', '.join(pkt.get('matched_keywords', []))}\n" if pkt.get("matched_keywords") else "")
+                        + (f"\n## Dream Synthesis\n{synth_txt}\n" if synth_txt else "")
+                        + "\n## Recalled Fragments\n"
+                        + "\n\n---\n\n".join(str(x) for x in pkt.get("body_fragments", []))
+                    )
                     self.vaults.write_curated_note(
                         vault="private",
                         title=f"Relay_{pkt.get('agent_name', 'lumos')}_{pkt.get('sigil', 'ping')}",
-                        body=f"**Subject:** {pkt.get('subject')}\n**Urgency:** `{pkt.get('urgency')}`\n\n" + "\n\n".join(pkt.get("body_fragments", [])),
+                        body=body_md,
                         bank="private",
-                        tags=["relay", str(pkt.get("agent_name", "lumos")).lower()],
+                        tags=["relay", "dream", str(pkt.get("agent_name", "lumos")).lower()],
                         lens=str(pkt.get("agent_name", "lumos")).lower(),
                         note_id=str(pkt.get("sigil", "")),
                         subfolder="relay",

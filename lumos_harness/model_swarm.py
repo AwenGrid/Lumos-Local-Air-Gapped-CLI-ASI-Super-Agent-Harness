@@ -412,30 +412,83 @@ class ModelSwarmRouter:
         }
 
 
-def extract_tool_call(text: str) -> Optional[Dict[str, Any]]:
-    """Extracts a structured JSON tool invocation payload if present in model output."""
+def _extract_balanced_json_objects(text: str) -> List[str]:
+    """Extracts top-level balanced `{...}` JSON substrings from raw/Harmony-tagged LLM output."""
+    objs: List[str] = []
+    depth = 0
+    start = -1
+    in_str = False
+    esc = False
+    for idx, ch in enumerate(text):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            if depth == 0:
+                start = idx
+            depth += 1
+        elif ch == "}" and depth > 0:
+            depth -= 1
+            if depth == 0 and start >= 0:
+                objs.append(text[start : idx + 1])
+                start = -1
+    return objs
+
+
+def strip_harmony_channel_tags(text: str) -> str:
+    """Removes OpenAI Harmony / gpt-oss channel framing tags (`<|channel|>...<|message|>`) cleanly."""
     if not text:
-        return None
-    # Check fenced json blocks first
-    blocks = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.DOTALL)
-    candidates = blocks + [text.strip()]
+        return ""
+    cleaned = re.sub(r"<\|channel\|>[^<]*?(?:<\|constrain\|>[^<]*?)?<\|message\|>", "", text)
+    cleaned = re.sub(r"<\|(?:start|end|return|call)\|>[^<]*", "", cleaned)
+    return cleaned.strip()
+
+
+def extract_all_tool_calls(text: str) -> List[Dict[str, Any]]:
+    """Extracts ALL valid structured JSON tool calls in order from fenced, raw, or Harmony-tagged output."""
+    if not text:
+        return []
+    stripped = strip_harmony_channel_tags(text)
+    blocks = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", stripped, flags=re.DOTALL)
+    balanced = _extract_balanced_json_objects(stripped)
+    # Preserve appearance order from balanced objects first when present, plus fenced blocks
+    candidates = balanced if balanced else (blocks + [stripped])
+    found: List[Dict[str, Any]] = []
+    seen_raw: set[str] = set()
     for cand in candidates:
-        if not cand.startswith("{"):
+        c = cand.strip()
+        if not c.startswith("{") or c in seen_raw:
             continue
         try:
-            obj = json.loads(cand)
+            obj = json.loads(c)
             if isinstance(obj, dict):
                 if "tool_name" in obj and "action" in obj:
-                    return obj
+                    seen_raw.add(c)
+                    found.append(obj)
+                    continue
                 # v1.4 dotted shorthand normalization: {"name": "file.write", "parameters": {...}}
                 raw_name = obj.get("name")
                 if isinstance(raw_name, str) and "." in raw_name:
                     tname, act = raw_name.split(".", 1)
-                    return {
+                    seen_raw.add(c)
+                    found.append({
                         "tool_name": tname.strip(),
                         "action": act.strip(),
                         "parameters": obj.get("parameters") or obj.get("arguments") or {},
-                    }
+                    })
         except Exception:
             continue
-    return None
+    return found
+
+
+def extract_tool_call(text: str) -> Optional[Dict[str, Any]]:
+    """Extracts the first structured JSON tool invocation payload if present in model output."""
+    calls = extract_all_tool_calls(text)
+    return calls[0] if calls else None
