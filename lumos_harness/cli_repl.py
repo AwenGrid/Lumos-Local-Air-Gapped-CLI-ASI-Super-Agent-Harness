@@ -231,7 +231,8 @@ class LumosHarnessApp:
 
         if enable_background_dream:
             self.dream_engine.start_background(
-                interval_seconds=self.cfg.memory.get("dream_interval_seconds", 300)
+                interval_seconds=self.cfg.memory.get("dream_interval_seconds", 300),
+                sector="knowledge",
             )
 
     def _synthesize_dream_insight(
@@ -507,7 +508,7 @@ class LumosHarnessApp:
                 elif action == "repair":
                     out_str = json.dumps(self.memory.repair_sectors(), indent=2)
                 elif action == "dream":
-                    out_str = json.dumps(self.dream_engine.run_dream_cycle(sector="shared"), indent=2)
+                    out_str = json.dumps(self.dream_engine.run_dream_cycle(sector="knowledge"), indent=2)
             elif name == "research":
                 if action == "ephemeris" and target:
                     safe_p = resolve_safe_path(target, self._allowed_roots())
@@ -1463,7 +1464,7 @@ class LumosHarnessApp:
                     steps_override = int(rest[i + 1]); i += 2; continue
                 pos_args.append(rest[i]); i += 1
             lens = pos_args[0].upper() if pos_args else None
-            sector = pos_args[1].lower() if len(pos_args) > 1 else "shared"
+            sector = pos_args[1].lower() if len(pos_args) > 1 else "knowledge"
             res = self.dream_engine.run_dream_cycle(sector=sector, lens=lens, dream_steps=steps_override)
             if res.get("consolidated") and not res.get("decohered_ping"):
                 l_key = str(res.get("lens", "lumos")).lower()

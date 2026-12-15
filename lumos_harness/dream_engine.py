@@ -55,7 +55,7 @@ class GnosticEchoDreamEngine:
 
     def run_dream_cycle(
         self,
-        sector: str = "shared",
+        sector: str = "knowledge",
         lens: Optional[str] = None,
         force_consolidate: bool = False,
         dream_steps: Optional[int] = None,
@@ -88,11 +88,11 @@ class GnosticEchoDreamEngine:
                 seen_idx.add(rkey)
                 dedup_neighbors.append(rn)
 
-        # v1.2: Apply 3-way Associator Coherence Reranker to suppress single-keyword dream drift
-        other_sector = "knowledge" if sector == "shared" else "shared"
+        # v1.2/v1.5: Apply 3-way Associator Coherence Reranker strictly within `knowledge` when dreaming
+        # from research (never leak personal `shared` conversation history into research dream cycles!)
         cross_terms: List[str] = []
-        if self.bridge.ledgers.get(other_sector):
-            cross_hits = self.bridge.search(seed_text[:200], sector=other_sector, top_k=2)
+        if sector == "shared" and self.bridge.ledgers.get("knowledge"):
+            cross_hits = self.bridge.search(seed_text[:200], sector="knowledge", top_k=2)
             for ch in cross_hits:
                 cross_terms.extend(ch.get("text", "").split()[:20])
         neighbors = (
@@ -248,7 +248,7 @@ class GnosticEchoDreamEngine:
         payload = json.dumps(latest, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return dyadic_mra_encode(payload, levels=3, with_golay=with_golay)
 
-    def start_background(self, interval_seconds: int = 300, sector: str = "shared") -> None:
+    def start_background(self, interval_seconds: int = 300, sector: str = "knowledge") -> None:
         if self._thread and self._thread.is_alive():
             return
         self._stop_event.clear()
