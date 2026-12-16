@@ -248,7 +248,7 @@ class GnosticEchoDreamEngine:
         payload = json.dumps(latest, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return dyadic_mra_encode(payload, levels=3, with_golay=with_golay)
 
-    def start_background(self, interval_seconds: int = 300, sector: str = "knowledge") -> None:
+    def start_background(self, interval_seconds: int = 900, sector: str = "knowledge") -> None:
         if self._thread and self._thread.is_alive():
             return
         self._stop_event.clear()

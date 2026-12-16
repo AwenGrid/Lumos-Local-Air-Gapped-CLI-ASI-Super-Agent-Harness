@@ -99,6 +99,18 @@ Available `lumos` functions:
     Live Canonical URE-VM state (tick, Base-15, Observer O, Lion Constant L=0.99627).
 - `lumos.ephemeris() -> dict`
     Live Giza / Regulus sidereal telemetry.
+- `lumos.ephemeris_sites() -> dict` | `lumos.ephemeris_query(site: str) -> dict`
+    11-site Regulus archaeoastronomy database (Sphinx, Gobekli Tepe, Pentre Ifan, Waun Mawn, Nazca, etc.).
+- `lumos.topology_list() -> dict` | `lumos.topology_compare(trad_a: str, trad_b: str) -> dict` | `lumos.topology_convergence() -> dict`
+    25-tradition WP 1.6 cosmology DAG lab (VF2 isomorphism, WL kernel, graduated 9x9 GED).
+- `lumos.acoustics_sabine(volume_m3, surface_area_m2, alpha)` | `lumos.acoustics_inverse(t60_s, surface_area_m2, volume_m3=None, alpha=None)` | `lumos.acoustics_rir(lx, ly, lz, alpha=0.12)` | `lumos.acoustics_fft(rel_path)`
+    Forward/Inverse Sabine T60, 3D room eigenmodes, and sandbox WAV FFT spectral analysis.
+- `lumos.stego_detect(rel_path: str) -> dict`
+    Read-only PNG/WAV LSB bit-plane entropy & PoV chi-square stego forensics inside `sandbox_workspace/`.
+- `lumos.kerr_unzip(kerr_aM: float = 0.33, depth: int = 6) -> dict`
+    Quaternionic Kerr binary-fracture cosmology & JWST JADES branch asymmetry.
+- `lumos.codex_lookup(query: str = "") -> dict`
+    Instant lookup across the 48-theorem Awen Grid Mathematical Codex.
 """
 
 
@@ -196,6 +208,42 @@ def vm_status():
 
 def ephemeris():
     return _rpc("ephemeris")
+
+def ephemeris_sites():
+    return _rpc("ephemeris_sites")
+
+def ephemeris_query(site):
+    return _rpc("ephemeris_query", {{"site": site}})
+
+def topology_list():
+    return _rpc("topology_list")
+
+def topology_compare(trad_a, trad_b):
+    return _rpc("topology_compare", {{"trad_a": trad_a, "trad_b": trad_b}})
+
+def topology_convergence():
+    return _rpc("topology_convergence")
+
+def acoustics_sabine(volume_m3, surface_area_m2, alpha):
+    return _rpc("acoustics_sabine", {{"volume_m3": float(volume_m3), "surface_area_m2": float(surface_area_m2), "alpha": float(alpha)}})
+
+def acoustics_inverse(t60_s, surface_area_m2, volume_m3=None, alpha=None):
+    return _rpc("acoustics_inverse", {{"t60_s": float(t60_s), "surface_area_m2": float(surface_area_m2), "volume_m3": volume_m3, "alpha": alpha}})
+
+def acoustics_rir(lx, ly, lz, alpha=0.12):
+    return _rpc("acoustics_rir", {{"lx": float(lx), "ly": float(ly), "lz": float(lz), "alpha": float(alpha)}})
+
+def acoustics_fft(rel_path):
+    return _rpc("acoustics_fft", {{"rel_path": rel_path}})
+
+def stego_detect(rel_path):
+    return _rpc("stego_detect", {{"rel_path": rel_path}})
+
+def kerr_unzip(kerr_aM=0.33, depth=6):
+    return _rpc("kerr_unzip", {{"kerr_aM": float(kerr_aM), "depth": int(depth)}})
+
+def codex_lookup(query=""):
+    return _rpc("codex_lookup", {{"query": query}})
 '''
 
 
@@ -214,6 +262,9 @@ class LocalCodeModeEngine:
         ephemeris_fn: Any,
         work_root: str | Path,
         default_timeout_s: int = 15,
+        research: Any = None,
+        topology: Any = None,
+        stego: Any = None,
     ):
         self.memory = memory
         self.vaults = vaults
@@ -222,11 +273,14 @@ class LocalCodeModeEngine:
         self.ephemeris_fn = ephemeris_fn
         self.work_root = Path(work_root).resolve()
         self.default_timeout_s = max(2, min(30, int(default_timeout_s)))
+        self.research = research
+        self.topology = topology
+        self.stego = stego
 
     def discover_sdk(self) -> Dict[str, Any]:
         return {
             "ok": True,
-            "mode": "local_code_mode_v1.6",
+            "mode": "local_code_mode_v1.7",
             "read_only": True,
             "allowed_imports": sorted(ALLOWED_IMPORTS),
             "sdk_reference": CODE_MODE_SDK_DOCS,
@@ -288,6 +342,36 @@ class LocalCodeModeEngine:
                 start_line=params.get("start_line"),
                 end_line=params.get("end_line"),
             )
+        # v1.7 Read-Only Scientific Instruments
+        if method == "ephemeris_sites":
+            return self.research.list_ephemeris_sites() if self.research else {"ok": False, "error": "ResearchEngine unavailable"}
+        if method == "ephemeris_query":
+            return self.research.query_ephemeris_site(str(params.get("site", ""))) if self.research else {"ok": False, "error": "ResearchEngine unavailable"}
+        if method == "codex_lookup":
+            return self.research.search_codex_theorems(str(params.get("query", ""))) if self.research else {"ok": False, "error": "ResearchEngine unavailable"}
+        if method == "topology_list":
+            return self.topology.list_traditions() if self.topology else {"ok": False, "error": "EmanationTopologyLab unavailable"}
+        if method == "topology_compare":
+            return self.topology.compare_traditions(str(params.get("trad_a", "")), str(params.get("trad_b", ""))) if self.topology else {"ok": False, "error": "EmanationTopologyLab unavailable"}
+        if method == "topology_convergence":
+            return self.topology.find_zero_contact_convergences() if self.topology else {"ok": False, "error": "EmanationTopologyLab unavailable"}
+        if method == "acoustics_sabine":
+            from .acoustics_engine import sabine_forward
+            return sabine_forward(params.get("volume_m3", 0), params.get("surface_area_m2", 0), params.get("alpha", 0))
+        if method == "acoustics_inverse":
+            from .acoustics_engine import sabine_inverse
+            return sabine_inverse(params.get("t60_s", 0), params.get("surface_area_m2", 0), volume_m3=params.get("volume_m3"), alpha=params.get("alpha"))
+        if method == "acoustics_rir":
+            from .acoustics_engine import compute_room_rir_modes
+            return compute_room_rir_modes(params.get("lx", 10), params.get("ly", 5), params.get("lz", 5), alpha=float(params.get("alpha", 0.12)))
+        if method == "acoustics_fft":
+            from .acoustics_engine import analyze_wav_fft
+            return analyze_wav_fft(str(params.get("rel_path", "")), self.work_root)
+        if method == "stego_detect":
+            return self.stego.detect_lsb_stego(str(params.get("rel_path", ""))) if self.stego else {"ok": False, "error": "SovereignStegoEngine unavailable"}
+        if method == "kerr_unzip":
+            from .kerr_horizon import analyze_kerr_unzip
+            return analyze_kerr_unzip(kerr_aM=float(params.get("kerr_aM", 0.33)), depth=int(params.get("depth", 6)))
         raise PermissionError(f"Unknown or non-read-only Code Mode RPC method: {method!r}")
 
     def execute_script(

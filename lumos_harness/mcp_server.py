@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional
 from .code_mode import LocalCodeModeEngine
 from .cognitive_relay import CognitiveRelayQueue
 from .config import HarnessConfig
+from .emanation_lab import EmanationTopologyLab
 from .hybrid_fts import build_c1_probe_manifest
 from .memory_bridge import MemoryBridgeDaemon
 from .node_registry import NodeRegistry
@@ -25,9 +26,11 @@ from .obsidian_vault import ObsidianVaultEngine
 from .pocket_sync import export_pocket_pack
 from .prompt_engine import compute_giza_sidereal_telemetry
 from .purple_team import generate_offline_sbom, run_forensic_contradiction_audit
+from .research_ephemeris import ResearchEngine
 from .sandbox import resolve_safe_path
 from .sandbox_files import SandboxFileTools
 from .security_audit import static_code_security_scan
+from .stego_engine import SovereignStegoEngine
 from .ure_vm import UREVM, WitnessGammaGate
 
 
@@ -281,6 +284,9 @@ class LumosStdioMCPServer:
         self.sandbox_files = SandboxFileTools(self.cfg.resolve_path("sandbox_workdir"))
         self.vaults = ObsidianVaultEngine(self.cfg.root_dir / "vaults")
         self.relay_queue = CognitiveRelayQueue(self.cfg.resolve_path("memory_dir") / "relay")
+        self.research = ResearchEngine(self.cfg)
+        self.topology = EmanationTopologyLab(self.cfg.root_dir / "data" / "emanation_schemas")
+        self.stego = SovereignStegoEngine(self.cfg.resolve_path("sandbox_workdir"))
         self.code_mode = LocalCodeModeEngine(
             memory=self.memory,
             vaults=self.vaults,
@@ -288,6 +294,9 @@ class LumosStdioMCPServer:
             vm=self.vm,
             ephemeris_fn=compute_giza_sidereal_telemetry,
             work_root=self.cfg.resolve_path("sandbox_workdir"),
+            research=self.research,
+            topology=self.topology,
+            stego=self.stego,
         )
 
     def _handle_tool_call(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -415,7 +424,7 @@ class LumosStdioMCPServer:
             if method == "initialize":
                 result = {
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "1.6.0"},
+                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "1.7.0"},
                     "capabilities": {"tools": {}},
                 }
             elif method == "tools/list":

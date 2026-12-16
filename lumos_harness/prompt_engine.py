@@ -69,6 +69,21 @@ TOOL_SCHEMA_SPEC = [
         "actions": ["step", "status", "reflect"],
         "description": "Step canonical URE-VM opcodes and inspect 4-channel Parseval ledger.",
     },
+    {
+        "tool_name": "stego",
+        "actions": ["detect", "hide", "extract"],
+        "description": "Air-gapped PNG/WAV LSB stego forensics & ChaCha20-Poly1305+Golay G24 embedding inside sandbox_workspace/ (hide requires PQI).",
+    },
+    {
+        "tool_name": "acoustics",
+        "actions": ["sabine", "inverse_sabine", "rir", "fft"],
+        "description": "Forward/Inverse Sabine T60, 3D room eigenmodes, and WAV FFT harmonic spectral analysis.",
+    },
+    {
+        "tool_name": "studio",
+        "actions": ["status", "plan", "render", "assemble"],
+        "description": "Sovereign Local Media Studio Director (LLM storyboard -> ComfyUI Image/Wan 2.2 I2V/ACE-Step + FFmpeg assembly; render requires PQI).",
+    },
 ]
 
 

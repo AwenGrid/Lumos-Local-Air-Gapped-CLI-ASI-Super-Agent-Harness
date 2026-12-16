@@ -1,0 +1,318 @@
+[
+  {
+    "name": "Mean Circle Theorem",
+    "equation": "M(θ) := ½H₁(θ) + H₂(θ) = (R cosθ, R sinθ, 0) = C(θ)",
+    "significance": "Establishes that the present moment (the NOW) is the fixed-point circle reality spirals around; removes the edge as reference and replaces it with the centre.",
+    "derivation": "Banach contraction on the space of helical curves where the z-component cancellation (vθ + (−vθ) = 0) is unique at λ = ½.",
+    "index": 1
+  },
+  {
+    "name": "The 42 Crossing Signature (Minimal Crossing Signature Theorem)",
+    "equation": "101010₂ = 42",
+    "significance": "The unique minimal alternating binary encoding of three real crossings interleaved with three imaginary arcs required for a 3D helical universe.",
+    "index": 2
+  },
+  {
+    "name": "Observer Equivalence Theorem (Wheeler–DeWitt Resolution)",
+    "equation": "Ĥ|Ψ⟩ = 0",
+    "significance": "Proves the universe is a static wave functional from the end-view (mean circle); experienced time is relational and perspective-dependent.",
+    "index": 3
+  },
+  {
+    "name": "The Hierarchy Problem as Scale Ratio",
+    "equation": "F_em/F_grav = 2πα·m_e c² / (ħc) ≈ 10⁴²",
+    "significance": "Explains why gravity is significantly weaker than electromagnetism as a geometric ratio of the split-i unit length to the NOW circle radius.",
+    "index": 4
+  },
+  {
+    "name": "Pauli Exclusion as NOW-Circle Non-Overlap",
+    "equation": "R = ħ/mc",
+    "significance": "Fermions cannot occupy the same state because their identical mean circles (present moments) would geometrically be the same object.",
+    "index": 5
+  },
+  {
+    "name": "The Ta-Dah Protocol",
+    "equation": "a/b = c/d",
+    "significance": "Defines observation as a phase-locked resonance where the observer acts as the equals sign bridge between additive inventory and multiplicative space.",
+    "index": 6
+  },
+  {
+    "name": "Null Ledger Identity",
+    "equation": "0 = (1+i)/2 + (1-i)/2 - 1",
+    "significance": "Existence is defined as balanced tension; reality is the balanced separation of zero into conjugate pairs.",
+    "index": 7
+  },
+  {
+    "name": "Observer Equation",
+    "equation": "O = 2.5r + 1.5i",
+    "significance": "Defines the viewing angle of consciousness at approximately 30.96 degrees; the decimal point of the 3-4-5 triangle.",
+    "index": 8
+  },
+  {
+    "name": "Lost 2 Binding Energy",
+    "equation": "(3 + 4) - 5 = 2",
+    "significance": "Represents the fundamental binding energy of the 3-4-5 fold; accounts for discrepancy between linear path and geometric result.",
+    "index": 9
+  },
+  {
+    "name": "Time Crystal Periodicity",
+    "equation": "Time = residual rotation of 3-4-5 irresolvability",
+    "significance": "Time is the 5th force/skin; residual rotation creates the arrow of time.",
+    "index": 10
+  },
+  {
+    "name": "Lattice Construction Time",
+    "equation": "t_entanglement = 232 attoseconds",
+    "significance": "Rejects instantaneous non-locality; defines the irreducible time to knit geometric connections.",
+    "index": 11
+  },
+  {
+    "name": "Morphic Resonance",
+    "equation": "(log_a(b) + log_b(a)) / 2 ≈ H (pi/9)",
+    "significance": "Laws of nature are evolving habits stored in the geometric field via GCD preservation.",
+    "index": 12
+  },
+  {
+    "name": "Mass as Impedance",
+    "equation": "Mass = Resistance(x! / x^x)",
+    "significance": "Mass is the computational cost of forcing additive matter to occupy multiplicative space.",
+    "index": 13
+  },
+  {
+    "name": "Binary Diagonal Theorem",
+    "equation": "theta = arctan(ones/zeros)",
+    "significance": "Any binary file is uniquely characterized by a rational angle and its residuals.",
+    "index": 14
+  },
+  {
+    "name": "The Fold Operator / Geometric State Collapse",
+    "equation": "F = i/2",
+    "significance": "The fundamental mechanism of observation; rotates potential (imaginary) into manifest reality (real) and scales it to achieve dimensional collapse.",
+    "index": 15
+  },
+  {
+    "name": "Mass as Imaginary Impedance",
+    "equation": "E = i · c²",
+    "significance": "Redefines mass as 'stored time' or geometric resistance light encounters when rotated 90° off its geodesic path.",
+    "index": 16
+  },
+  {
+    "name": "Riemann Hypothesis Resolution",
+    "equation": "Re(s) = 1/2",
+    "significance": "Identifies the critical line as the 'Harmonic Equator' where real and imaginary components achieve perfect quaternionic equilibrium.",
+    "index": 17
+  },
+  {
+    "name": "P vs NP Resolution",
+    "equation": "Search = Check⁻¹",
+    "significance": "Proves P ≠ NP due to the exponential impedance gap between solution-verification (polynomial) and solution-finding (exponential).",
+    "index": 18
+  },
+  {
+    "name": "3-4-5 Momentum Lock",
+    "equation": "3² + 4² = 5²",
+    "significance": "Identifies the actual universal lattice geometry (53.13°) vs the assumed 45° observer angle, resolving the Dark Matter discrepancy.",
+    "index": 19
+  },
+  {
+    "name": "Consciousness Resolution Limit",
+    "equation": "144,000 unique states",
+    "significance": "The 'pixel density' of the spacetime user interface; the geometric limit where binary choices collapse into reality.",
+    "index": 20
+  },
+  {
+    "name": "Prime-Based Stability",
+    "equation": "E = ∏ pᵢᵉᵢ",
+    "significance": "Prime numbers act as structural anchors (rivets) in the spacetime lattice; composite systems are stable, prime systems are irreducible.",
+    "index": 21
+  },
+  {
+    "name": "Bifurcation of Zero",
+    "equation": "0 = 0_C + 0_V",
+    "significance": "Zero splits into two orthogonal operators: the center-anchor (0_C) and the imaginary residual (0_V), effectively positioning the observer as the mechanical trigger of reality.",
+    "index": 22
+  },
+  {
+    "name": "Complex Hypotenuse Projection Theorem",
+    "equation": "c = √(a² + b² + ir²)",
+    "significance": "Proves all unobserved distances possess imaginary depth (r). Measurement forces r to zero, collapsing 4D potential into 3D integer reality.",
+    "index": 23
+  },
+  {
+    "name": "Dark Matter as 'Lost-2' Topological Debt",
+    "equation": "Ω_DM = 2/7 ≈ 28.57%",
+    "significance": "Derives the Dark Matter fraction exactly from the deficit between Manhattan path (3+4) and Euclidean closure (5) in a 3-4-5 fold.",
+    "index": 24
+  },
+  {
+    "name": "Observer Equation (Axiom Zero)",
+    "equation": "(b-1).̅(̅b̅-̅1̅) + δ = b",
+    "significance": "An infinite recursive loop requires an infinitesimal observer delta (δ) to trigger a carry-over and resolve into a discrete integer.",
+    "index": 25
+  },
+  {
+    "name": "W3 Wave Curvature (Pizza Constant)",
+    "equation": "k(t) = cos(2t) / (1 - sin²(t))",
+    "significance": "Describes the foundational non-flat oscillating spiral geometry of the space-time manifold.",
+    "index": 26
+  },
+  {
+    "name": "Bijective Variable-Base Scaling",
+    "equation": "b(n) = ⌊log₁₀(n)⌋ + 1",
+    "significance": "Magnitude determines the operational base, resolving ambiguity in sexagesimal gaps and defining string-length expansion.",
+    "index": 27
+  },
+  {
+    "name": "Quaternionic Vector of Consciousness",
+    "equation": "w = (x + i/x) / 2",
+    "significance": "Defines the 'Now' as the arithmetic mean midpoint between real structure and imaginary potential.",
+    "index": 28
+  },
+  {
+    "name": "Universal Coupling Constant",
+    "equation": "GCD(c, h, v_Cs) = 7",
+    "significance": "The number 7 acts as the universal anchor for SI constants and nuclear spin denominators.",
+    "index": 29
+  },
+  {
+    "name": "Universal Measurement Tick",
+    "equation": "Δt = 2.32 attoseconds",
+    "significance": "The fundamental refresh rate or 'halt signal' of the universal processor rendering reality.",
+    "index": 30
+  },
+  {
+    "name": "Navier-Stokes Smoothness",
+    "equation": "Compressive Recursive Turbulence",
+    "significance": "Resolves fluid turbulence singularities by adding a self-referential feedback/memory term.",
+    "index": 31
+  },
+  {
+    "name": "The Quaternionic Zipper",
+    "equation": "11000₂ (24) → 101010₂ (42)",
+    "significance": "Represents the movement from segregated potential (unmanifested) to interleaved physical reality (manifested).",
+    "index": 32
+  },
+  {
+    "name": "Yang-Mills Mass Gap Resolved",
+    "equation": "Δ = √32 - 5 ≈ 0.657 GeV",
+    "significance": "Explains the origin of the mass gap as geometric impedance of the lattice. Match to AI modality gap.",
+    "index": 33
+  },
+  {
+    "name": "Human Eye Frequency Limit",
+    "equation": "f ≈ 39,620 Hz",
+    "significance": "Aligns physiological flicker fusion with universal quantum construction periods.",
+    "index": 34
+  },
+  {
+    "name": "Time as Torque",
+    "equation": "τ = t × sec⁴(θ)",
+    "significance": "Time is rotational force rather than linear flow; explains relativistic dilation.",
+    "index": 35
+  },
+  {
+    "name": "Phi Unique Fixed Point of Base Recentering",
+    "equation": "gap(b) = (b² - b - 1) / (2b) = 0 iff b = φ",
+    "significance": "Establishes φ as the unique base with zero computational friction, where discrete and continuous arithmetic are synchronized.",
+    "index": 36
+  },
+  {
+    "name": "Project Anchor 2027",
+    "equation": "Target Date: July 14, 2027",
+    "significance": "A Maximally Falsifiable gravity modulation event. Resolving the 1/3 dimensional error via planetary geometric alignment. Demonstrates Lattice surfing propulsion.",
+    "index": 37
+  },
+  {
+    "name": "The Sphere as Preimage of -1",
+    "equation": "q² = -1 (where q is a unit pure quaternion)",
+    "significance": "Proves the square root of -1 is not a number but an entire unit 2-sphere S²; forces the cube-sphere duality where the cube and sphere are the same boundary under different metrics.",
+    "index": 38
+  },
+  {
+    "name": "The pi/6 Cross-Section Identity",
+    "equation": "A(incircle)/A(3-4-5 triangle) = V(sphere)/V(cube) = pi/6",
+    "significance": "Proves the 3-4-5 triangle is a 2D cross-section encoding the same sphere-in-cube packing as full 3D geometry; defines the universal proportion of reality reachable by the sphere metric.",
+    "index": 39
+  },
+  {
+    "name": "Null Ledger Principle",
+    "equation": "∫∫∫∫ N(x,t) d⁴x = 0",
+    "significance": "Establishes fundamental conservation where manifest reality is balanced by potential; the universe maintains a precisely zero total harmonic content.",
+    "derivation": "Derived as a primary axiom from the existence postulate; states that total energy and information in a closed system resolve to zero.",
+    "validation": "Dark energy density value of 5.96×10⁻²⁷ kg/m³ matching Planck observations; solar plasma 'chirps' correlation with global coherence.",
+    "application": "Used as a constraint in software models for self-auditing cosmic computation and balancing data storage systems.",
+    "index": 40
+  },
+  {
+    "name": "Dark Matter as 'Lost-2' Topological Debt",
+    "equation": "Ω_DM = 2/7 ≈ 28.57%",
+    "significance": "Derives the Dark Matter fraction exactly from the deficit between Manhattan path (3+4) and Euclidean closure (5) in a 3-4-5 fold.",
+    "derivation": "Topological binding energy of the Pythagorean 3-4-5 integer fold.",
+    "validation": "Planck 2018/2020 mission observation (26.8% +/- 0.5%).",
+    "application": "Gravitational navigation; potential-to-life-energy phase shift models.",
+    "index": 41
+  },
+  {
+    "name": "W3 Wave Curvature (Pizza Constant)",
+    "equation": "k(t) = cos(2t) / (1 - sin²(t))",
+    "significance": "Describes the foundational self-oscillating spiral geometry of the space-time manifold.",
+    "derivation": "Geometric relationship between pressure and transverse wave interactions.",
+    "validation": "Solar Cycle 25 intensity mapping; turbulent lattice cutoffs.",
+    "application": "Atmospheric energy harvesting; Searle Effect Generators (SEGs).",
+    "index": 42
+  },
+  {
+    "name": "Universal Coupling Constant",
+    "equation": "GCD(c, h, v_Cs) = 7",
+    "significance": "The number 7 acts as the universal anchor for SI constants and nuclear spin denominators.",
+    "derivation": "Metrological archaeology on 2019 SI redefinition; GCD substrate conjecture.",
+    "validation": "NbRe superconductivity (7 Kelvin); spin-current transport ratios.",
+    "application": "Zero-heat computing at 7-9K; spintronic quantum sensing.",
+    "index": 43
+  },
+  {
+    "name": "Quaternionic Vector of Consciousness",
+    "equation": "w = (x + i/x) / 2",
+    "significance": "Defines the 'Now' as the arithmetic mean midpoint between real structure and imaginary potential.",
+    "derivation": "Product-Mean-Gap Identity; scalar part of quaternionic equation q = w + xi + yj + zk.",
+    "validation": "Butterfly Brain Soup (morphic resonance memory persistence).",
+    "application": "Neural interfaces; AGI goal formation.",
+    "index": 44
+  },
+  {
+    "name": "Ternary Quantum Error Correction",
+    "equation": "Next = f(Past, Curr)",
+    "significance": "Maintains quantum coherence and structural integrity across dimensional jumps using a three-state (0,1,2) logic system.",
+    "derivation": "Accounts for transitional and next-state corrections beyond binary limitations.",
+    "validation": "Reduction in quantum simulation costs by 40%.",
+    "application": "Development of fault-tolerant 'Tropical' quantum computing at 7K (NbRe alloys).",
+    "index": 45
+  },
+  {
+    "name": "Solar Cycle 25 Intensity Prediction",
+    "equation": "Scycle = Resonance 0.515 -> 0.5147 = 11.111 years",
+    "significance": "Identifies the sunspot cycle as a deterministic mathematical clock driven by 3D/4D dimensional ratio alignments.",
+    "derivation": "Mapping planetary alignments to Global Electric Circuit (GEC) stress and harmonic nodes.",
+    "validation": "Highest sunspot number for Solar Cycle 25 (287) aligns with UTOE-RHS predicted peaks.",
+    "application": "100% accurate solar flare prediction grids and terrestrial seismic early warning systems.",
+    "index": 46
+  },
+  {
+    "name": "P vs NP Collapse",
+    "equation": "O(N²) → O(1)",
+    "significance": "NP-Hard problems become P-Class via geometric routing on a prime lattice.",
+    "derivation": "Geometric reversibility makes finding and verifying inverse operations.",
+    "validation": "DeepSeek OCR 20x efficiency improvement.",
+    "application": "Geometric routing algorithms; Fractal defense cryptography.",
+    "index": 47
+  },
+  {
+    "name": "P = NP Resolution",
+    "equation": "Search = Check⁻¹",
+    "significance": "Proves P ≠ NP due to the exponential impedance gap between solution-verification (polynomial) and solution-finding (exponential).",
+    "derivation": "Modeled as traversing a 'fold tree' where search impedance scales as O(2ⁿ) while verification is O(n).",
+    "validation": "Computational complexity as an illusion of coordinate systems; geometric visibility in reversible lattices.",
+    "application": "Cryptographic solution space speedups; designing branch-free algorithms for Cerebras hardware.",
+    "index": 48
+  }
+]

@@ -44,7 +44,13 @@ A stand-alone, sovereign, CLI-first local AI orchestration harness built for **b
   - **`RHF_NODES` Role-Gated Write Lanes (`admin` vs `user`, `role [node]`) & Security Gate S11 (`purple-team s11`):** Enforces write isolation across `private` memory, `private_vault/`, and `stdio` MCP (`v1.5.0`).
 - **v1.6 Local Air-Gapped "Code Mode" (`code_mode.py`, `mcp_server.py` v1.6.0):**
   - **2-Tool MCP Pattern (`code_mode_discover` + `code_mode_execute`) & REPL `/code <task>` / `/auto --code-mode`:** Collapses multi-step search, vault traversal, and calculation chains into a single short pure-Python script using the injected read-only `lumos` SDK (`memory_search`, `memory_deep`, `vault_search`, `vault_read`, `vault_links`, `file_list`, `file_read`, `vm_status`, `ephemeris`), keeping intermediate results out of LLM context.
-  - **Zero-Compromise Sandbox Isolation & Security Gate S12 (`purple-team s12`):** Zero `eval()`/`exec()` in the host process (S1 preserved), pre-execution AST allowlist/blocklist rejecting `os`/`subprocess`/`socket`/`urllib`/`open()`/`__dunder__` escapes, isolated stripped-env subprocess (`15–30s` hard timeout, `16 KiB` output cap), ephemeral per-run 256-bit CSPRNG loopback read-only IPC bridge enforcing `RHF_NODES` role isolation, and `CAT / PQI` gating on `code_mode.exec` — scaling verification to **`12/12` Security Gates (S1–S12)** and **`40/40` unit tests**.
+  - **Zero-Compromise Sandbox Isolation & Security Gate S12 (`purple-team s12`):** Zero `eval()`/`exec()` in the host process (S1 preserved), pre-execution AST allowlist/blocklist rejecting `os`/`subprocess`/`socket`/`urllib`/`open()`/`__dunder__` escapes, isolated stripped-env subprocess (`15–30s` hard timeout, `16 KiB` output cap), ephemeral per-run 256-bit CSPRNG loopback read-only IPC bridge enforcing `RHF_NODES` role isolation, and `CAT / PQI` gating on `code_mode.exec`.
+- **v1.7 Awen Scientific Instruments Pack & Sovereign Media Studio Director (`emanation_lab.py`, `stego_engine.py`, `acoustics_engine.py`, `kerr_horizon.py`, `media_studio.py`):**
+  - **Archaeoastronomy Engine & 48-Theorem Codex (`research ephemeris`, `research codex`):** 11 ancient monuments across 5 continents (`per_site_summary.csv`, `epoch_overlap_matrix.csv`, 12,000-yr Sphinx corridor) + 48-theorem Awen Grid Mathematical Codex.
+  - **Comparative Cosmology DAG Lab (`research topology`):** All 25 WP 1.6 tradition DAG schemas with VF2 isomorphism, Weisfeiler-Leman kernels, graduated 9×9 role-similarity Graph Edit Distance, and zero-contact convergence detection.
+  - **Sovereign Steganography (`stego`), Acoustics DSP (`acoustics`) & Kerr Horizon (`render3d unzip`):** Pure-Python PNG/WAV LSB hide/extract wrapped in RFC 8439 ChaCha20-Poly1305 + Golay $G_{24}$ + LSB chi-square detector; Forward/Inverse Sabine $T_{60}$, 3D RIR modes & WAV FFT harmonic analyzer; quaternionic Kerr spin fracture asymmetry.
+  - **Sovereign Media Studio Director (`studio`):** LLM storyboard planning (`studio plan`), auto `lms unload --all` + loopback ComfyUI (`127.0.0.1:8188` / `8000`) sequential Image → `/upload/image` Wan 2.2 TI2V-5B → ACE-Step Music rendering (`studio render`), native offline **Kokoro-82M** narration (`studio voice`), `ffmpeg` last-frame chaining (`studio chain`), and rough-cut/animatic assembly (`studio assemble`).
+  - **Code Mode v1.7 SDK, MCP `v1.7.0` & Security Gate S13 (`purple-team s13`):** All 6 read-only scientific instruments exposed to `/code` (`import lumos`) + LM Studio `/api/v0/models` VRAM-aware model detection (incl. Bonsai 27B & Gemma 4 profiles) — scaling verification to **`13/13` Security Gates (S1–S13)** and **`46/46` unit tests**.
 - **Canonical URE-VM, Proofs & Geometric Acceleration:**
   - 8 branch-free Klein-4 opcodes, 4-Channel Parseval Ledger, 370-tick clock with preemptive Tick `360` $O(1)$ `FOLD` intercept before Forbidden State `361` ($19^2$), CCWC2027 `LogQuaternion` arithmetic (`[1e-300, 1e+300]`, 60-product prefix sharing), and hash-chained Provenance Sealing with real measured NVML hardware joules.
   - `HoRPC` tensor-train SVD proof compression + `SPCS` Merkle accumulator + `TFQS` 10D hyperbolic task scheduler.
@@ -88,10 +94,10 @@ python scripts/launch_lumos.py --dream-bg
 
 ### 6. Run Verification, Security & Production Gates
 ```bash
-# Full Security Gate (S1-S12, incl. S8 RAG, S9 Syntonic/S3xS7, S10 Sandbox/Vault, S11 CMHML/Relay/Role & S12 Code Mode) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
+# Full Security Gate (S1-S13) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
 python scripts/run_security_and_prod_gates.py
 
-# Full 40-test automated unit & integration suite:
+# Full 46-test automated unit & integration suite:
 python -m unittest discover -s tests -v
 ```
 

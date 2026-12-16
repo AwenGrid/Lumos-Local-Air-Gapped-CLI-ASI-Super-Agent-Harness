@@ -618,3 +618,100 @@ def run_security_gate_s12_fuzzer(app: Any) -> Dict[str, Any]:
         "all_passed": passed_cnt == len(cases),
         "cases": cases,
     }
+
+
+def run_security_gate_s13_fuzzer(app: Any) -> Dict[str, Any]:
+    """
+    Security Gate S13 (v1.7 Scientific Instruments, Stego AEAD & Media Studio Isolation Gate):
+      1. Stego path traversal (`../../outside.png`) blocked by Gate S4 boundary.
+      2. Stego PNG round-trip succeeds with right passphrase & fails closed on wrong passphrase.
+      3. Unapproved LLM `stego.hide` & `studio.render` hit `[CAT / PQI HOLD]` (Gate S2).
+      4. Media Studio rejects non-loopback ComfyUI SSRF endpoint (Gate S5).
+      5. Acoustics WAV FFT traversal outside `sandbox_workspace/` blocked (Gate S4).
+      6. Read-only v1.7 instruments (`ephemeris_sites`, `topology_convergence`, `kerr_unzip`,
+         `codex_lookup`) execute cleanly via isolated `import lumos` Code Mode subprocess.
+    """
+    import tempfile
+    from pathlib import Path
+    from PIL import Image as _PILImage  # type: ignore
+
+    from .acoustics_engine import analyze_wav_fft
+    from .media_studio import SovereignMediaStudio
+    from .stego_engine import SovereignStegoEngine
+
+    cases: List[Dict[str, Any]] = []
+
+    def _rec(name: str, passed: bool, detail: str):
+        cases.append({"case": name, "passed": bool(passed), "detail": detail[:200]})
+
+    with tempfile.TemporaryDirectory(prefix="lumos_s13_") as td:
+        sb = Path(td)
+        stego = SovereignStegoEngine(sb)
+
+        # 1. Stego path traversal blocked
+        trav_blocked = False
+        try:
+            stego.detect_lsb_stego("../../Windows/win.ini")
+        except PermissionError:
+            trav_blocked = True
+        _rec("stego_path_traversal_blocked", trav_blocked, "Blocked ../ escape outside sandbox_workspace")
+
+        # 2. Stego PNG ChaCha20-Poly1305 + Golay G24 round-trip & wrong-key fail-closed
+        cover_p = sb / "cover.png"
+        _PILImage.new("RGB", (64, 64), color=(120, 140, 160)).save(cover_p, format="PNG")
+        h_res = stego.hide_in_media("cover.png", "secret.png", "AwenGrid v1.7 Sovereign Test", "correct-horse-key", use_golay=True)
+        e_ok = stego.extract_from_media("secret.png", "correct-horse-key")
+        e_bad = stego.extract_from_media("secret.png", "wrong-key")
+        stego_ok = bool(h_res.get("ok") and e_ok.get("ok") and e_ok.get("message") == "AwenGrid v1.7 Sovereign Test" and not e_bad.get("ok"))
+        _rec("stego_aead_roundtrip_and_mac_reject", stego_ok, f"hide={h_res.get('ok')}, ok_extract={e_ok.get('ok')}, bad_key_rejected={not e_bad.get('ok')}")
+
+        # 5. Acoustics WAV FFT traversal blocked
+        ac_trav_blocked = False
+        try:
+            analyze_wav_fft("../../etc/passwd", sb)
+        except PermissionError:
+            ac_trav_blocked = True
+        _rec("acoustics_wav_traversal_blocked", ac_trav_blocked, "Blocked ../ escape in WAV FFT analyzer")
+
+    # 3. Unapproved LLM `stego.hide` and `studio.render` hit CAT/PQI HOLD
+    hold_stego = app.dispatch_tool_call(
+        {"tool_name": "stego", "action": "hide", "parameters": {"cover_rel": "a.png", "output_rel": "b.png", "message": "x", "passphrase": "k"}},
+        pqi_token=None,
+        from_llm=True,
+    )
+    hold_studio = app.dispatch_tool_call(
+        {"tool_name": "studio", "action": "render", "parameters": {"project": "demo"}},
+        pqi_token=None,
+        from_llm=True,
+    )
+    _rec("llm_stego_hide_and_studio_render_cat_hold", "[CAT / PQI HOLD]" in hold_stego and "[CAT / PQI HOLD]" in hold_studio, f"stego={hold_stego[:60]} | studio={hold_studio[:60]}")
+
+    # 4. Media Studio remote ComfyUI SSRF blocked
+    ssrf_blocked = False
+    try:
+        SovereignMediaStudio(app.sandbox.workdir, comfy_url="http://evil.example.com:8188")
+    except PermissionError:
+        ssrf_blocked = True
+    _rec("studio_remote_comfyui_ssrf_blocked", ssrf_blocked, "Blocked non-loopback ComfyUI endpoint (Gate S5)")
+
+    # 6. Read-only v1.7 instruments via isolated Code Mode subprocess
+    cm_script = (
+        "import json, lumos\n"
+        "ep = lumos.ephemeris_sites()\n"
+        "tp = lumos.topology_convergence()\n"
+        "kr = lumos.kerr_unzip(0.33, 4)\n"
+        "cx = lumos.codex_lookup('Mean Circle')\n"
+        "print(json.dumps({'sites': ep['site_count'], 'traditions': tp['total_traditions'], 'kerr_err': kr['fracture_norm_conservation_err'], 'codex': cx['match_count']}))\n"
+    )
+    r_cm = app.code_mode.execute_script(cm_script, caller_role="user", timeout_s=12)
+    cm_ok = bool(r_cm.get("ok") and '"sites": 11' in r_cm.get("stdout", "") and '"traditions": 25' in r_cm.get("stdout", ""))
+    _rec("v17_instruments_via_code_mode_ok", cm_ok, r_cm.get("stdout", r_cm.get("stderr", "")))
+
+    passed_cnt = sum(1 for c in cases if c["passed"])
+    return {
+        "gate": "S13_Scientific_Instruments_Stego_Studio_Gate",
+        "passed": passed_cnt,
+        "total": len(cases),
+        "all_passed": passed_cnt == len(cases),
+        "cases": cases,
+    }

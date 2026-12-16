@@ -86,12 +86,22 @@ Inside `LUMOS_CLI [000/370 | chill]>`:
 
 ---
 
-## 6. Running All Verification Gates
+## 6. Awen Scientific Instruments & Sovereign Media Studio (v1.7)
+
+- **Archaeoastronomy & Codex (`research ephemeris`, `research codex`):** 11 ancient monuments (`data/ephemeris/`), Sphinx 12,000-yr corridor, and 48-theorem codex (`data/codex_theorems.json`).
+- **Comparative Cosmology DAG Lab (`research topology`):** 25 WP 1.6 cosmology DAGs (`data/emanation_schemas/`), VF2 isomorphism, WL kernel, graduated 9×9 role-similarity GED, and zero-contact convergence.
+- **Steganography (`stego`), Acoustics (`acoustics`), Kerr Fracture (`render3d unzip`):** PNG/WAV LSB ChaCha20-Poly1305+Golay $G_{24}$ inside `sandbox_workspace/` + LSB chi-square detector; Forward/Inverse Sabine $T_{60}$, 3D RIR modes & WAV FFT; quaternionic Kerr spin fracture asymmetry.
+- **Sovereign Media Studio (`studio`):** LLM storyboard planning, auto `lms unload --all` + loopback ComfyUI (`127.0.0.1:8188` / `8000`) Image → `/upload/image` Wan 2.2 I2V → ACE-Step Music rendering, native offline **Kokoro-82M** narration (`studio voice`), `ffmpeg` last-frame chaining, and rough-cut/animatic assembly.
+- **Code Mode v1.7 SDK:** All 6 read-only instruments are callable via `import lumos` inside `/code` and `mcp_server.py` (`v1.7.0`).
+
+---
+
+## 7. Running All Verification Gates
 
 ```bash
-# Full Security Gate (S1-S12) + Production Gate (P1-P6) + Monograph (9/9) + Phase 5 (6/6):
+# Full Security Gate (S1-S13) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6):
 python scripts/run_security_and_prod_gates.py
 
-# Full Automated Unit & Integration Suite (40/40):
+# Full Automated Unit & Integration Suite (46/46):
 python -m unittest discover -s tests -v
 ```

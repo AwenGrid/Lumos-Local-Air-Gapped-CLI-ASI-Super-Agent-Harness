@@ -135,7 +135,7 @@
     "rag_knowledge_chunks": 6,
     "hybrid_fts5_enabled": true,
     "faiss_flush_interval": 32,
-    "dream_interval_seconds": 300,
+    "dream_interval_seconds": 900,
     "dream_urgency_threshold": 24
   },
   "agentic": {

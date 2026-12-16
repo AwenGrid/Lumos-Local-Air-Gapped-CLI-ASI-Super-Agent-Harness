@@ -1,0 +1,12 @@
+site,total_above_horizon_rows,epochs,tightest_to_90_az,dev_from_90,best_90_event,best_90_year,best_90_at_sunrise,best_90_at_sunset,east_aligned_count,tightest_to_site_az,site_az_target,dev_from_site_az,best_site_event,best_site_year,nearest_site_az_label,site_specific_count
+Chichen Itza,24934,1000-500 BCE,90.0,0.0,Winter Solstice,-996,False,False,3732,291.99,292.0,0.01,Winter Solstice,-976.0,west face sunset,1950
+Chinese Pyramids,76220,"5000-4000 BCE, 5500-5450 BCE, 6200-6000 BCE, 8100-7900 BCE",90.0,0.0,Autumn Equinox,-7909,False,False,7256,1.0,1.0,0.0,Spring Equinox,-8029.0,processional axis north,9477
+Giza,5149,9000-8900 BCE,90.0,0.0,Summer Solstice,-8987,False,False,404,90.0,90.0,0.0,Summer Solstice,-8987.0,equinox sunrise,404
+Gobekli Tepe,31346,"9000-8900 BCE, 9500-9000 BCE",90.0,0.0,Autumn Equinox,-8989,False,False,2411,93.0,93.0,0.0,Winter Solstice,-9497.0,site E-W extent Google Earth,2408
+Nabta Playa,5101,7600-7400 BCE,89.9994,0.0006,Autumn Equinox,-7414,False,False,561,89.9994,90.0,0.0006,Autumn Equinox,-7414.0,stone rows east,561
+Nazca,4848,500-400 BCE,112.5729,22.5729,Spring Equinox,-498,False,True,0,,,,,,,0
+Newgrange,16104,"3300-3200 BCE, 9999-9899 BCE",90.0,0.0,Winter Solstice,-3299,False,False,804,90.0,137.0,0.0,Winter Solstice,-3299.0,equinox sunrise,804
+Pentre Ifan,42711,4000-3200 BCE,90.0,0.0,Summer Solstice,-3452,False,False,3069,260.01,260.0,0.01,Spring Equinox,-3974.0,western stone window,2475
+Serpent Mound,42508,"300-100 BCE, 3400-3300 BCE, 9600-9400 BCE, 9999-9699 BCE",92.3668,2.3668,Autumn Equinox,-9401,False,False,835,299.9981,300.0,0.0019,Spring Equinox,-9514.0,head SS sunset,785
+Stonehenge,15522,"2600-2400 BCE, 9500 BCE-present",89.956,0.044,Other,2000,False,False,926,89.956,51.0,0.044,Other,2000.0,equinox sunrise,1648
+Waun Mawn,70172,4000-3200 BCE,90.0,0.0,Autumn Equinox,-3677,False,False,5020,90.0,90.0,0.0,Autumn Equinox,-3677.0,Stellarium screenshot finding,5020

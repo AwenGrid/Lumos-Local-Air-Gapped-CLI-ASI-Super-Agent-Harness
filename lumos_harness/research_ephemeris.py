@@ -5,13 +5,14 @@ Includes:
   - NASA Horizons solar/stellar horizon alignment auditor (verifying exact 90.000 deg
     True East Regulus crossings within 0.05 deg tolerance, altitude 0.0-5.0 deg).
   - Canonical Regulus Corridor citations (Ceisiwr, E. & Aureon, L., 2026 Zenodo DOIs).
-  - Fast keyword/regex search across local conversation `.md` archives (`data/conversations/`)
-    and local research monographs (`data/monographs/`).
+  - Fast keyword/regex search across the configured conversation archive (`conversations_dir`)
+    and local RHC-QTE monographs (Papers I-X + Side P vs NP).
 """
 
 from __future__ import annotations
 
 import csv
+import json
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -118,6 +119,105 @@ class ResearchEngine:
         self.cfg = cfg
         self.conversations_dir = cfg.resolve_path("conversations_dir")
         self.monograph_repo_dir = cfg.resolve_path("rhc_qte_repo_dir")
+        self.ephemeris_dir = cfg.root_dir / "data" / "ephemeris"
+        self.codex_path = cfg.root_dir / "data" / "codex_theorems.json"
+
+    def list_ephemeris_sites(self) -> Dict[str, Any]:
+        """Lists all 11 cross-site archaeoastronomy monuments from regulus-eastern-horizon."""
+        summary_csv = self.ephemeris_dir / "per_site_summary.csv"
+        if not summary_csv.exists():
+            return {"ok": False, "error": f"Missing {summary_csv}", "sites": []}
+        sites: List[Dict[str, Any]] = []
+        with summary_csv.open("r", encoding="utf-8", errors="replace", newline="") as fh:
+            for row in csv.DictReader(fh):
+                sites.append(dict(row))
+        return {
+            "ok": True,
+            "site_count": len(sites),
+            "sites": sites,
+            "citations": REGULUS_EMPIRICAL_ANCHORS["citations"],
+        }
+
+    def query_ephemeris_site(self, site_query: str) -> Dict[str, Any]:
+        """Queries exact Regulus eastern-horizon & site-specific alignment stats for a monument."""
+        all_sites = self.list_ephemeris_sites()
+        if not all_sites.get("ok"):
+            return all_sites
+        q = site_query.strip().lower()
+        matches = [s for s in all_sites["sites"] if q in str(s.get("site", "")).lower()]
+        return {
+            "ok": True,
+            "query": site_query,
+            "match_count": len(matches),
+            "matches": matches,
+            "citations": REGULUS_EMPIRICAL_ANCHORS["citations"],
+        }
+
+    def query_epoch_overlaps(self, site_filter: str = "", limit: int = 20) -> Dict[str, Any]:
+        """Queries the cross-site Regulus epoch overlap matrix."""
+        overlap_csv = self.ephemeris_dir / "epoch_overlap_matrix.csv"
+        if not overlap_csv.exists():
+            return {"ok": False, "error": f"Missing {overlap_csv}", "rows": []}
+        q = site_filter.strip().lower()
+        rows: List[Dict[str, Any]] = []
+        with overlap_csv.open("r", encoding="utf-8", errors="replace", newline="") as fh:
+            for row in csv.DictReader(fh):
+                if q and q not in " ".join(str(v) for v in row.values()).lower():
+                    continue
+                rows.append(dict(row))
+                if len(rows) >= max(1, min(100, int(limit))):
+                    break
+        return {"ok": True, "filter": site_filter, "count": len(rows), "rows": rows}
+
+    def sphinx_corridor_summary(self) -> Dict[str, Any]:
+        """Returns the 12,000-year Great Sphinx Regulus corridor epoch summary (Spoke A)."""
+        spoke_csv = self.ephemeris_dir / "spoke_a_summary.csv"
+        if not spoke_csv.exists():
+            return {"ok": False, "error": f"Missing {spoke_csv}", "epochs": []}
+        epochs: List[Dict[str, Any]] = []
+        with spoke_csv.open("r", encoding="utf-8", errors="replace", newline="") as fh:
+            for row in csv.DictReader(fh):
+                epochs.append(dict(row))
+        return {
+            "ok": True,
+            "epoch_count": len(epochs),
+            "epochs": epochs,
+            "citations": REGULUS_EMPIRICAL_ANCHORS["citations"],
+        }
+
+    def search_codex_theorems(self, query: str = "", limit: int = 10) -> Dict[str, Any]:
+        """Searches the bundled 48-theorem Awen Grid Mathematical Codex."""
+        if not self.codex_path.exists():
+            return {"ok": False, "error": f"Missing {self.codex_path}", "theorems": []}
+        theorems = json.loads(self.codex_path.read_text(encoding="utf-8"))
+        q = query.strip().lower()
+        if not q:
+            return {
+                "ok": True,
+                "total_theorems": len(theorems),
+                "returned": min(len(theorems), limit),
+                "theorems": theorems[: max(1, min(50, int(limit)))],
+            }
+        # Support direct index lookup (e.g. "1" or "#7") or keyword match
+        q_num = q.lstrip("#")
+        if q_num.isdigit():
+            idx = int(q_num)
+            hits = [t for t in theorems if int(t.get("index", -1)) == idx]
+        else:
+            hits = [
+                t for t in theorems
+                if q in (
+                    f"{t.get('name', '')} {t.get('equation', '')} "
+                    f"{t.get('significance', '')} {t.get('derivation', '')}"
+                ).lower()
+            ]
+        return {
+            "ok": True,
+            "query": query,
+            "total_theorems": len(theorems),
+            "match_count": len(hits),
+            "theorems": hits[: max(1, min(50, int(limit)))],
+        }
 
     def search_conversations_grep(self, query: str, max_hits: int = 15) -> List[Dict[str, Any]]:
         """Fast regex/substring scan across all 61 Erydir & Lumos .md volumes."""

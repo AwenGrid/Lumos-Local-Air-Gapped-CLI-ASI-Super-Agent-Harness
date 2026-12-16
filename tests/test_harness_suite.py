@@ -256,7 +256,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         from lumos_harness.mcp_server import LumosStdioMCPServer
         srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
         init_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.6.0")
+        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.7.0")
         list_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertGreaterEqual(len(list_r["result"]["tools"]), 6)
         call_r = srv.handle_jsonrpc_message({
@@ -785,6 +785,137 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             s12 = run_security_gate_s12_fuzzer(app)
             self.assertTrue(s12["all_passed"], msg=json.dumps(s12, indent=2))
             self.assertEqual(s12["passed"], 6)
+        finally:
+            if app.memory.fts5:
+                app.memory.fts5.close()
+
+    def test_40_v17_regulus_ephemeris_11_sites_and_48_codex_theorems(self):
+        from lumos_harness.research_ephemeris import ResearchEngine
+
+        re_eng = ResearchEngine(self.cfg)
+        sites = re_eng.list_ephemeris_sites()
+        self.assertTrue(sites["ok"])
+        self.assertEqual(sites["site_count"], 11)
+        gt = re_eng.query_ephemeris_site("Gobekli")
+        self.assertEqual(gt["match_count"], 1)
+        sphinx = re_eng.sphinx_corridor_summary()
+        self.assertTrue(sphinx["ok"])
+        self.assertGreaterEqual(sphinx["epoch_count"], 6)
+        codex = re_eng.search_codex_theorems("Mean Circle")
+        self.assertTrue(codex["ok"])
+        self.assertGreaterEqual(codex["total_theorems"], 47)
+        self.assertGreaterEqual(codex["match_count"], 1)
+
+    def test_41_v17_emanation_topology_25_traditions_and_convergence(self):
+        from lumos_harness.emanation_lab import EmanationTopologyLab
+
+        lab = EmanationTopologyLab(self.cfg.root_dir / "data" / "emanation_schemas")
+        listed = lab.list_traditions()
+        self.assertTrue(listed["ok"])
+        self.assertEqual(listed["count"], 25)
+        inv = lab.graph_invariants("plotinian")
+        self.assertTrue(inv["ok"])
+        self.assertTrue(inv["is_dag"])
+        cmp_r = lab.compare_traditions("plotinian", "taoist_ddj")
+        self.assertTrue(cmp_r["ok"])
+        self.assertIn("graduated_role_ged", cmp_r)
+        conv = lab.find_zero_contact_convergences()
+        self.assertTrue(conv["ok"])
+        self.assertGreaterEqual(conv["isomorphic_clusters_found"], 1)
+
+    def test_42_v17_sovereign_stego_png_wav_aead_and_forensics(self):
+        import wave
+        import numpy as np
+        from PIL import Image
+        from lumos_harness.stego_engine import SovereignStegoEngine
+
+        with tempfile.TemporaryDirectory() as td:
+            sb = Path(td)
+            eng = SovereignStegoEngine(sb)
+            # PNG round-trip + detector
+            Image.new("RGB", (64, 64), color=(100, 120, 140)).save(sb / "c.png", format="PNG")
+            h1 = eng.hide_in_media("c.png", "out.png", "Lion Watches The Lion", "pw123", use_golay=True)
+            self.assertTrue(h1["ok"])
+            det = eng.detect_lsb_stego("out.png")
+            self.assertTrue(det["ok"] and det["stg7_header_detected"])
+            e1 = eng.extract_from_media("out.png", "pw123")
+            self.assertTrue(e1["ok"] and e1["message"] == "Lion Watches The Lion")
+            self.assertFalse(eng.extract_from_media("out.png", "wrong")["ok"])
+
+            # 16-bit PCM WAV round-trip
+            t = np.linspace(0, 0.5, 8000, endpoint=False)
+            sig = (np.sin(2 * np.pi * 432.0 * t) * 16000).astype(np.int16)
+            with wave.open(str(sb / "tone.wav"), "wb") as wf:
+                wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(16000); wf.writeframes(sig.tobytes())
+            h2 = eng.hide_in_media("tone.wav", "tone_stego.wav", "432Hz secret", "pwWAV", use_golay=True)
+            self.assertTrue(h2["ok"])
+            e2 = eng.extract_from_media("tone_stego.wav", "pwWAV")
+            self.assertTrue(e2["ok"] and e2["message"] == "432Hz secret")
+
+    def test_43_v17_acoustics_sabine_rir_fft_and_kerr_horizon(self):
+        import wave
+        import numpy as np
+        from lumos_harness.acoustics_engine import analyze_wav_fft, compute_room_rir_modes, sabine_forward, sabine_inverse
+        from lumos_harness.kerr_horizon import analyze_kerr_unzip
+
+        fwd = sabine_forward(volume_m3=300.0, surface_area_m2=280.0, alpha=0.15)
+        self.assertTrue(fwd["ok"])
+        inv = sabine_inverse(t60_s=fwd["t60_sabine_s"], surface_area_m2=280.0, volume_m3=300.0)
+        self.assertTrue(inv["ok"])
+        self.assertAlmostEqual(inv["recovered_alpha"], 0.15, places=3)
+
+        rir = compute_room_rir_modes(10.47, 5.23, 5.84, alpha=0.05)  # King's Chamber dimensions
+        self.assertTrue(rir["ok"])
+        self.assertGreater(len(rir["modes"]), 5)
+
+        with tempfile.TemporaryDirectory() as td:
+            sb = Path(td)
+            t = np.linspace(0, 1.0, 16000, endpoint=False)
+            sig = (0.6 * np.sin(2 * np.pi * 432.0 * t) + 0.3 * np.sin(2 * np.pi * 110.0 * t)) * 20000
+            with wave.open(str(sb / "chamber.wav"), "wb") as wf:
+                wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(16000); wf.writeframes(sig.astype(np.int16).tobytes())
+            fft_r = analyze_wav_fft("chamber.wav", sb)
+            self.assertTrue(fft_r["ok"])
+            refs = {h["reference"] for h in fft_r["harmonic_resonances"]}
+            self.assertIn("heart_432", refs)
+            self.assertIn("megalithic_chamber_110", refs)
+
+        kerr = analyze_kerr_unzip(kerr_aM=0.33, depth=5)
+        self.assertTrue(kerr["ok"])
+        self.assertLess(kerr["fracture_norm_conservation_err"], 1e-10)
+        self.assertEqual(kerr["leaf_count"], 32)
+        self.assertNotEqual(kerr["kerr_induced_delta_asymmetry"], 0.0)
+
+    def test_44_v17_media_studio_storyboard_and_ffmpeg_animatic(self):
+        from PIL import Image
+        from lumos_harness.media_studio import SovereignMediaStudio
+
+        with tempfile.TemporaryDirectory() as td:
+            sb = Path(td)
+            studio = SovereignMediaStudio(sb)
+            st = studio.status()
+            self.assertTrue(st["ok"])
+            plan = studio.create_storyboard_plan("Gobekli Tepe Regulus Sunrise", scenes=3, clip_seconds=6)
+            self.assertTrue(plan["ok"])
+            self.assertEqual(plan["scene_count"], 3)
+            proj_dir = sb / plan["project_dir"]
+            self.assertTrue((proj_dir / "storyboard.json").exists())
+            self.assertTrue((proj_dir / "SHOT_SHEET.md").exists())
+            if st["ffmpeg_ready"]:
+                for idx in (1, 2):
+                    Image.new("RGB", (320, 180), color=(30 * idx, 60 * idx, 90)).save(proj_dir / "images" / f"scene_{idx:02d}.png")
+                asm = studio.assemble_rough_cut(plan["project"], still_duration_s=1.0)
+                self.assertTrue(asm["ok"], msg=asm)
+                self.assertTrue((sb / asm["output_mp4"]).exists())
+
+    def test_45_v17_security_gate_s13_fuzzer(self):
+        from lumos_harness.purple_team import run_security_gate_s13_fuzzer
+
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        try:
+            s13 = run_security_gate_s13_fuzzer(app)
+            self.assertTrue(s13["all_passed"], msg=json.dumps(s13, indent=2))
+            self.assertEqual(s13["passed"], 6)
         finally:
             if app.memory.fts5:
                 app.memory.fts5.close()

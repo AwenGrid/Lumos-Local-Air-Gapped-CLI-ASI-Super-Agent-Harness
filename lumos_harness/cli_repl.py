@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from .acoustics_engine import analyze_wav_fft, compute_room_rir_modes, sabine_forward, sabine_inverse
 from .code_engine import (
     GeometricSolverRouter,
     analyze_python_ast,
@@ -34,8 +35,11 @@ from .code_engine import (
 )
 from .config import HarnessConfig
 from .dream_engine import GnosticEchoDreamEngine, SentinelDirectoryWatcher
+from .emanation_lab import EmanationTopologyLab
 from .engine_3d import QuaternionicPhaseEngine3D, run_s3_s7_coupled_benchmark
 from .hardware import HardwareOrchestrator
+from .kerr_horizon import analyze_kerr_unzip
+from .media_studio import SovereignMediaStudio
 from .memory_bridge import MemoryBridgeDaemon
 from .model_swarm import ModelSwarmRouter, extract_all_tool_calls, strip_harmony_channel_tags
 from .monograph_audit import (
@@ -60,11 +64,13 @@ from .purple_team import (
     run_security_gate_s10_fuzzer,
     run_security_gate_s11_fuzzer,
     run_security_gate_s12_fuzzer,
+    run_security_gate_s13_fuzzer,
 )
 from .research_ephemeris import REGULUS_EMPIRICAL_ANCHORS, ResearchEngine
 from .sandbox import ZeroTrustSandbox, resolve_safe_path
 from .sandbox_files import SandboxFileTools
 from .security_audit import inspect_binary_file, static_code_security_scan
+from .stego_engine import SovereignStegoEngine
 from .ure_vm import UREVM, WitnessGammaGate, resolve_legacy_opcode
 
 
@@ -95,6 +101,9 @@ CLI_COMMANDS = [
     "relay",
     "role",
     "code-mode",
+    "stego",
+    "acoustics",
+    "studio",
     "model",
     "vm",
     "purple-team",
@@ -146,6 +155,8 @@ class LumosHarnessApp:
         ("code_mode", "exec"),
         ("file", "write"),
         ("file", "patch"),
+        ("stego", "hide"),
+        ("studio", "render"),
         ("memory", "add"),
         ("memory", "repair"),
         ("code", "run_tests"),
@@ -196,6 +207,10 @@ class LumosHarnessApp:
         self.sandbox = ZeroTrustSandbox(self.cfg)
         self.sandbox_files = SandboxFileTools(self.sandbox.workdir)
         self.vaults = ObsidianVaultEngine(self.cfg.root_dir / "vaults")
+        self.research = ResearchEngine(self.cfg)
+        self.topology = EmanationTopologyLab(self.cfg.root_dir / "data" / "emanation_schemas")
+        self.stego = SovereignStegoEngine(self.sandbox.workdir)
+        self.studio = SovereignMediaStudio(self.sandbox.workdir)
         self.code_mode = LocalCodeModeEngine(
             memory=self.memory,
             vaults=self.vaults,
@@ -203,10 +218,12 @@ class LumosHarnessApp:
             vm=self.vm,
             ephemeris_fn=compute_giza_sidereal_telemetry,
             work_root=self.sandbox.workdir,
+            research=self.research,
+            topology=self.topology,
+            stego=self.stego,
         )
         self.selector = SelectorAntiLoopGate(max_repeats=2)
         self.tfqs = TFQSScheduler()
-        self.research = ResearchEngine(self.cfg)
         self.engine3d = QuaternionicPhaseEngine3D(self.cfg, self.hw)
         self.witness = WitnessGammaGate(
             self.vm,
@@ -244,7 +261,7 @@ class LumosHarnessApp:
 
         if enable_background_dream:
             self.dream_engine.start_background(
-                interval_seconds=self.cfg.memory.get("dream_interval_seconds", 300),
+                interval_seconds=self.cfg.memory.get("dream_interval_seconds", 900),
                 sector="knowledge",
             )
 
@@ -349,10 +366,11 @@ class LumosHarnessApp:
         r_st = self.relay_queue.status()
 
         return (
-            "\n┌──(lumos_asi_Operational_Harness v1.6)-[Awen Grid]\n"
+            "\n┌──(lumos_asi_Operational_Harness v1.7)-[Awen Grid]\n"
             f"├─[⚡] RHF Memory Core v12.0 ({fts_ok} + CMHML v10.0 + Associator + Legacy Quarantine) | Conversations: {conv_cnt:,} | Knowledge: {know_cnt:,} | Private: {priv_cnt:,} (6+6 RAG)\n"
             f"├─[⚡] Obsidian Vaults | Knowledge: {v_st['knowledge_vault']['notes']} notes | Private: {v_st['private_vault']['notes']} notes | Relay Queue: {r_st['pending_count']} pending ({r_st['quarantined_count']} quarantined)\n"
-            f"├─[⚡] Local Code Mode: Ready (AST-Screened Isolated Subprocess) | Nodes: {len(self.nodes.list_nodes())} lenses | Active Lens: {self.active_node.upper()} ({self.nodes.get_node_role(self.active_node)})\n"
+            f"├─[⚡] Instruments v1.7 | Code Mode: Ready | 11 Regulus Sites | 25 DAG Traditions | 48 Codex Theorems | Stego/Acoustics/Kerr/Studio\n"
+            f"├─[⚡] Nodes: {len(self.nodes.list_nodes())} lenses | Active Lens: {self.active_node.upper()} ({self.nodes.get_node_role(self.active_node)})\n"
             f"├─[⚡] Model Swarm (LM Studio) | Online: {swarm_st['lmstudio_online']} | Default: {self.swarm.default_profile} | Models: {loaded_models}\n"
             f"├─[⚡] Hardware | {gpu_str}\n"
             f"└─[⚡] URE-VM + WITNESS + Selector | Tick: {vm_st['tick']:03d}/{vm_st['master_cycle']} (B15:{vm_st['tick_base15']}) | "
@@ -515,6 +533,61 @@ class LumosHarnessApp:
                     out_str = json.dumps(res, indent=2)
                 else:
                     out_str = json.dumps({"ok": False, "error": f"Unknown or read-only vault action: {action}"})
+            elif name == "stego":
+                if action == "detect":
+                    out_str = json.dumps(self.stego.detect_lsb_stego(str(params.get("rel_path", target))), indent=2)
+                elif action == "hide":
+                    out_str = json.dumps(
+                        self.stego.hide_in_media(
+                            cover_rel=str(params.get("cover_rel", "")),
+                            output_rel=str(params.get("output_rel", "")),
+                            message=str(params.get("message", "")),
+                            passphrase=str(params.get("passphrase", "")),
+                            use_golay=bool(params.get("use_golay", True)),
+                        ),
+                        indent=2,
+                    )
+                elif action == "extract":
+                    out_str = json.dumps(
+                        self.stego.extract_from_media(
+                            stego_rel=str(params.get("stego_rel", target)),
+                            passphrase=str(params.get("passphrase", "")),
+                        ),
+                        indent=2,
+                    )
+            elif name == "acoustics":
+                if action == "sabine":
+                    out_str = json.dumps(sabine_forward(params.get("volume_m3", 0), params.get("surface_area_m2", 0), params.get("alpha", 0)), indent=2)
+                elif action == "inverse_sabine":
+                    out_str = json.dumps(sabine_inverse(params.get("t60_s", 0), params.get("surface_area_m2", 0), volume_m3=params.get("volume_m3"), alpha=params.get("alpha")), indent=2)
+                elif action == "rir":
+                    out_str = json.dumps(compute_room_rir_modes(params.get("lx", 10), params.get("ly", 5), params.get("lz", 5), alpha=float(params.get("alpha", 0.12))), indent=2)
+                elif action == "fft":
+                    out_str = json.dumps(analyze_wav_fft(str(params.get("rel_path", target)), self.sandbox.workdir), indent=2)
+            elif name == "studio":
+                if action == "status":
+                    out_str = json.dumps(self.studio.status(), indent=2)
+                elif action == "plan":
+                    out_str = json.dumps(
+                        self.studio.create_storyboard_plan(
+                            idea=str(params.get("idea", target)),
+                            scenes=int(params.get("scenes", 6)),
+                            clip_seconds=int(params.get("clip_seconds", 6)),
+                        ),
+                        indent=2,
+                    )
+                elif action == "render":
+                    out_str = json.dumps(
+                        self.studio.render_project(
+                            project_slug=str(params.get("project", target)),
+                            stage=str(params.get("stage", "all")),
+                            unload_llm_fn=self.swarm.unload_all_vram,
+                            safety_check_fn=self.hw.check_safety_gates,
+                        ),
+                        indent=2,
+                    )
+                elif action == "assemble":
+                    out_str = json.dumps(self.studio.assemble_rough_cut(str(params.get("project", target))), indent=2)
             elif name == "shell":
                 cmd = " ".join([target] + [str(a) for a in args]).strip()
                 res = self.sandbox.execute_pipeline(cmd)
@@ -1124,10 +1197,10 @@ class LumosHarnessApp:
 
         if cmd == "help":
             return (
-                "Commands (Lumos ASI Harness v1.6):\n"
+                "Commands (Lumos ASI Harness v1.7):\n"
                 "  chat <msg> | <freeform>         Hybrid 6+6 RAG chat (FTS5 + FP16 FAISS + CMHML v10.0 + Associator + Legacy Quarantine)\n"
                 "  /deep <query>                   2-Hop CMHML recursive threading retrieval + grounded chat\n"
-                "  /code <task>                    Local Code Mode (v1.6): 1-turn AST-screened Python script via `import lumos` SDK\n"
+                "  /code <task>                    Local Code Mode: 1-turn AST-screened Python script via `import lumos` SDK (incl. v1.7 instruments)\n"
                 "  paste  (or Ctrl+V)              Read UTF-8 Windows clipboard and send directly\n"
                 "  /lens [node|list]               Switch active Awen Grid node lens (0 extra VRAM)\n"
                 "  /council [--nodes a,b,c] [--save] <q>   Zero-VRAM multi-node deliberation + private/Obsidian archival\n"
@@ -1141,15 +1214,18 @@ class LumosHarnessApp:
                 "  vault [status|sync-pdfs [dir]|search <q>|read <v> <note>|links <v> <note> [depth]]  Obsidian dual-vault & [[wikilink]] graph\n"
                 "  relay [status|process [--no-llm]] | role [node]  Decoupled cognitive_relay/ queue & RHF_NODES admin/user write-lane check\n"
                 "  !<cmd> | shell <cmd>            Zero-trust piped shell (WSL2 bwrap --unshare-net / Windows)\n"
-                "  research [corpus|monograph|ephemeris] <arg>\n"
+                "  research [ephemeris [sites|site <n>|overlap [n]|sphinx|<csv>]|topology [list|invariants <t>|compare <a> <b>|convergence]|codex [q]|corpus <q>|monograph <q>]\n"
+                "  stego [hide <cover> <out> <pass> <msg>|extract <file> <pass>|detect <file>]  ChaCha20-Poly1305+Golay PNG/WAV LSB stego & forensics\n"
+                "  acoustics [sabine <V> <S> <a>|inverse <T60> <S> [--vol V|--alpha a]|rir <Lx> <Ly> <Lz> [a]|fft <wav>]  Sabine/RIR/FFT DSP\n"
+                "  studio [status|plan [--scenes N] [--clip-s S] <idea>|render <proj> [images|video|audio|voice|all]|voice <proj> [bm_george|bm_lewis|bf_emma|af_heart]|chain <clip> <out.png>|assemble <proj>]  Local AI Media Director\n"
                 "  audit [binary|scan] <path>      Read-only PE/ELF/entropy inspection & AST Python security scan\n"
                 "  refactor [ast|test|verify-sat] <arg>\n"
-                "  render3d [bench [N]|s3s7 [N] [--regime unitary|dissipative] [--auto-unload] [--export-receipt <f>]|verify-dma|gui|kernels]\n"
+                "  render3d [bench [N]|s3s7 [N] [--regime unitary|dissipative] [--auto-unload] [--export-receipt <f>]|unzip [kerr_aM] [depth]|verify-dma|gui|kernels]\n"
                 "  memory [stats|repair|compact|sync-fts|compact-private [--no-llm]|export-pocket [--profile p] [--delta-since YYYY-MM-DD] [--out d]|pocket-status|ingest-code <dir>|search <q>|search-conv <q>|search-know <q>|add <t>|add-know <t>]\n"
                 "  dream [lens] [sector] [--steps N]  Tunable `knowledge`-only Dream Cycle (2-Sensor Coherer + auto LLM synthesis + Obsidian)\n"
-                "  model [status|load <nano|fast_cli|reasoning|code_security>|use <profile|auto>|mode <single|swarm>|unload|plan <p>]\n"
+                "  model [status|load <nano|bonsai|gemma4_12b|gemma4_26b|fast_cli|reasoning|code_security>|use <profile|auto>|mode <single|swarm>|unload|plan <p>]\n"
                 "  vm [status|witness|alias <LEGACY_OP>|provenance|step <OPCODE>|reflect]\n"
-                "  purple-team [s9|s10|s11|s12] | sbom | forensic <topic>   RAG-poisoning & S9/S10/S11/S12 fuzzers, SBOM, forensic audit\n"
+                "  purple-team [s9|s10|s11|s12|s13] | sbom | forensic <topic>   RAG-poisoning & S9–S13 fuzzers, SBOM, forensic audit\n"
                 "  validate [phase5|m10] | mode [chill|cli|business] | status | exit\n"
                 "  Launch flags (scripts/launch_lumos.py): --dream-bg | --pocket-sync | --mcp | --sentinel <f> | --sentinel-dir <d> | --compact-private"
             )
@@ -1386,6 +1462,8 @@ class LumosHarnessApp:
                 return json.dumps(run_security_gate_s11_fuzzer(self), indent=2)
             if rest and rest[0].lower() == "s12":
                 return json.dumps(run_security_gate_s12_fuzzer(self), indent=2)
+            if rest and rest[0].lower() == "s13":
+                return json.dumps(run_security_gate_s13_fuzzer(self), indent=2)
             return json.dumps(run_rag_poisoning_fuzzer(self), indent=2)
 
         if cmd == "sbom":
@@ -1398,11 +1476,12 @@ class LumosHarnessApp:
         if cmd == "status":
             return json.dumps(
                 {
-                    "version": "1.6.0",
+                    "version": "1.7.0",
                     "active_node": self.active_node,
                     "active_role": self.nodes.get_node_role(self.active_node),
                     "vaults": self.vaults.status(),
                     "relay": self.relay_queue.status(),
+                    "studio": self.studio.status(),
                     "ure_vm": self.vm.status_summary(),
                     "witness_steps_verified": len(self.witness.history),
                     "hardware": self.hw.snapshot(),
@@ -1442,16 +1521,134 @@ class LumosHarnessApp:
         if cmd == "research":
             self.vm.step_tick("OBS_EVAL")
             sub = rest[0].lower() if rest else "ephemeris"
-            arg = " ".join(rest[1:])
+            arg = " ".join(rest[1:]).strip()
             if sub == "corpus" and arg:
                 return json.dumps(self.research.search_conversations_grep(arg), indent=2)
             if sub == "monograph" and arg:
                 return json.dumps(self.research.search_monographs(arg), indent=2)
+            if sub == "codex":
+                return json.dumps(self.research.search_codex_theorems(arg), indent=2)
+            if sub == "topology":
+                tsub = rest[1].lower() if len(rest) > 1 else "list"
+                if tsub == "list":
+                    return json.dumps(self.topology.list_traditions(), indent=2)
+                if tsub == "convergence":
+                    return json.dumps(self.topology.find_zero_contact_convergences(), indent=2)
+                if tsub == "invariants" and len(rest) > 2:
+                    return json.dumps(self.topology.graph_invariants(" ".join(rest[2:])), indent=2)
+                if tsub == "compare" and len(rest) > 3:
+                    return json.dumps(self.topology.compare_traditions(rest[2], rest[3]), indent=2)
+                return "Usage: research topology [list | invariants <tradition> | compare <tradA> <tradB> | convergence]"
             if sub == "ephemeris":
-                if arg:
+                if not arg or arg.lower() == "sites":
+                    return json.dumps(self.research.list_ephemeris_sites(), indent=2)
+                esub = rest[1].lower()
+                if esub == "site" and len(rest) > 2:
+                    return json.dumps(self.research.query_ephemeris_site(" ".join(rest[2:])), indent=2)
+                if esub == "overlap":
+                    return json.dumps(self.research.query_epoch_overlaps(" ".join(rest[2:])), indent=2)
+                if esub == "sphinx":
+                    return json.dumps(self.research.sphinx_corridor_summary(), indent=2)
+                if Path(arg).exists():
                     return json.dumps(self.research.audit_horizons_file(arg), indent=2)
-                return json.dumps(REGULUS_EMPIRICAL_ANCHORS, indent=2)
+                return json.dumps(self.research.query_ephemeris_site(arg), indent=2)
             return json.dumps(self.research.search_monographs(raw_rest), indent=2)
+
+        if cmd == "stego":
+            sub = rest[0].lower() if rest else "help"
+            try:
+                if sub == "detect" and len(rest) > 1:
+                    return json.dumps(self.stego.detect_lsb_stego(rest[1]), indent=2)
+                if sub == "extract" and len(rest) > 2:
+                    return json.dumps(self.stego.extract_from_media(rest[1], rest[2]), indent=2)
+                if sub == "hide" and len(rest) > 4:
+                    no_golay = "--no-golay" in rest
+                    clean_args = [x for x in rest[1:] if x != "--no-golay"]
+                    cover_rel, out_rel, passph = clean_args[0], clean_args[1], clean_args[2]
+                    msg_txt = " ".join(clean_args[3:])
+                    return json.dumps(self.stego.hide_in_media(cover_rel, out_rel, msg_txt, passph, use_golay=not no_golay), indent=2)
+            except (PermissionError, ValueError) as exc:
+                return f"[STEGO GATE] {exc}"
+            return "Usage: stego [hide <cover.png|wav> <out.png|wav> <passphrase> <message> [--no-golay] | extract <file> <passphrase> | detect <file>]"
+
+        if cmd == "acoustics":
+            sub = rest[0].lower() if rest else "help"
+            try:
+                if sub == "sabine" and len(rest) >= 4:
+                    return json.dumps(sabine_forward(float(rest[1]), float(rest[2]), float(rest[3])), indent=2)
+                if sub in ("inverse", "inverse-sabine") and len(rest) >= 4:
+                    t60_v, area_v = float(rest[1]), float(rest[2])
+                    vol_v: Optional[float] = None
+                    alp_v: Optional[float] = None
+                    i = 3
+                    while i < len(rest):
+                        if rest[i] == "--vol" and i + 1 < len(rest):
+                            vol_v = float(rest[i + 1]); i += 2; continue
+                        if rest[i] == "--alpha" and i + 1 < len(rest):
+                            alp_v = float(rest[i + 1]); i += 2; continue
+                        if vol_v is None and alp_v is None:
+                            val = float(rest[i])
+                            if val <= 1.0:
+                                alp_v = val
+                            else:
+                                vol_v = val
+                        i += 1
+                    return json.dumps(sabine_inverse(t60_v, area_v, volume_m3=vol_v, alpha=alp_v), indent=2)
+                if sub == "rir" and len(rest) >= 4:
+                    alp = float(rest[4]) if len(rest) > 4 else 0.12
+                    return json.dumps(compute_room_rir_modes(float(rest[1]), float(rest[2]), float(rest[3]), alpha=alp), indent=2)
+                if sub == "fft" and len(rest) >= 2:
+                    return json.dumps(analyze_wav_fft(rest[1], self.sandbox.workdir), indent=2)
+            except (PermissionError, ValueError) as exc:
+                return f"[ACOUSTICS] {exc}"
+            return "Usage: acoustics [sabine <V_m3> <S_m2> <alpha> | inverse <T60_s> <S_m2> [--vol V | --alpha a] | rir <Lx> <Ly> <Lz> [alpha] | fft <sandbox_file.wav>]"
+
+        if cmd == "studio":
+            sub = rest[0].lower() if rest else "status"
+            try:
+                if sub == "status":
+                    return json.dumps(self.studio.status(), indent=2)
+                if sub == "plan" and len(rest) > 1:
+                    n_sc = 6
+                    c_sec = 6
+                    idea_toks: List[str] = []
+                    i = 1
+                    while i < len(rest):
+                        if rest[i] == "--scenes" and i + 1 < len(rest) and rest[i + 1].isdigit():
+                            n_sc = int(rest[i + 1]); i += 2; continue
+                        if rest[i] == "--clip-s" and i + 1 < len(rest) and rest[i + 1].isdigit():
+                            c_sec = int(rest[i + 1]); i += 2; continue
+                        idea_toks.append(rest[i]); i += 1
+                    idea_str = " ".join(idea_toks).strip()
+                    st = self.swarm.status()
+                    llm_cb = None
+                    if st.get("lmstudio_online") and st.get("lmstudio_loaded_models"):
+                        def _plan_llm(p_txt: str) -> str:
+                            r = self.swarm.chat("You are a cinematic storyboard director. Return ONLY valid JSON.", [{"role": "user", "content": p_txt}], stream=False)
+                            return strip_harmony_channel_tags(r.get("content", "")) if r.get("ok") else ""
+                        llm_cb = _plan_llm
+                    return json.dumps(self.studio.create_storyboard_plan(idea_str, scenes=n_sc, clip_seconds=c_sec, llm_fn=llm_cb), indent=2)
+                if sub == "render" and len(rest) > 1:
+                    stg = rest[2].lower() if len(rest) > 2 else "all"
+                    return json.dumps(
+                        self.studio.render_project(
+                            rest[1],
+                            stage=stg,
+                            unload_llm_fn=self.swarm.unload_all_vram,
+                            safety_check_fn=self.hw.check_safety_gates,
+                        ),
+                        indent=2,
+                    )
+                if sub == "voice" and len(rest) > 1:
+                    v_name = rest[2] if len(rest) > 2 else "bm_george"
+                    return json.dumps(self.studio.render_voice_narration(rest[1], voice=v_name), indent=2)
+                if sub == "chain" and len(rest) > 2:
+                    return json.dumps(self.studio.extract_last_frame(rest[1], rest[2]), indent=2)
+                if sub == "assemble" and len(rest) > 1:
+                    return json.dumps(self.studio.assemble_rough_cut(rest[1]), indent=2)
+            except (PermissionError, ValueError) as exc:
+                return f"[STUDIO GATE] {exc}"
+            return "Usage: studio [status | plan [--scenes N] [--clip-s S] <idea> | render <proj> [images|video|audio|voice|all] | voice <proj> [bm_george] | chain <clip.mp4> <out.png> | assemble <proj>]"
 
         if cmd == "audit":
             self.vm.step_tick("NULL_LEDG")
@@ -1483,6 +1680,10 @@ class LumosHarnessApp:
             sub = rest[0].lower() if rest else "bench"
             if sub == "kernels":
                 return json.dumps({"verified_cu_kernels": self.engine3d.list_verified_cuda_kernels()}, indent=2)
+            if sub == "unzip":
+                am = float(rest[1]) if len(rest) > 1 else 0.33
+                dp = int(rest[2]) if len(rest) > 2 and rest[2].isdigit() else 6
+                return json.dumps(analyze_kerr_unzip(kerr_aM=am, depth=dp), indent=2)
             if sub == "verify-dma":
                 grid_n = int(rest[1]) if len(rest) > 1 and rest[1].isdigit() else 32
                 return json.dumps(self.engine3d.verify_rolling_slab_and_pinned_dma(grid_size=grid_n), indent=2)
@@ -1676,7 +1877,7 @@ class LumosHarnessApp:
                 pass
 
         print(self.banner())
-        print("Type `help` for v1.6 commands (`/code`, `/deep`, `/lens`, `/council`, `/auto`, `code-mode`, `files`, `vault`, `relay`, `purple-team s12`), `paste`/`Ctrl+V`, or talk directly.\n")
+        print("Type `help` for v1.7 commands (`/code`, `/deep`, `/auto`, `research`, `stego`, `acoustics`, `studio`, `render3d unzip`, `purple-team s13`), `paste`/`Ctrl+V`, or talk directly.\n")
 
         session = None
         if not simple_input:
