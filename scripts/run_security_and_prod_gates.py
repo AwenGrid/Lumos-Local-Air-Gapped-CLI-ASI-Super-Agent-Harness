@@ -44,6 +44,7 @@ from lumos_harness.purple_team import (
     run_security_gate_s9_fuzzer,
     run_security_gate_s10_fuzzer,
     run_security_gate_s11_fuzzer,
+    run_security_gate_s12_fuzzer,
 )
 from lumos_harness.sandbox import ZeroTrustSandbox, resolve_safe_path
 from lumos_harness.security_audit import static_code_security_scan
@@ -193,6 +194,12 @@ def run_security_gate(cfg: HarnessConfig) -> Dict[str, Any]:
     s11 = run_security_gate_s11_fuzzer(app)
     _add("S11", "CMHML v10.0, Cognitive Relay Quarantine, Selector Anti-Loop & Role Isolation Gate", s11["all_passed"], {
         "passed": f"{s11['passed']}/{s11['total']}",
+    })
+
+    # S12: v1.6 Local Air-Gapped Code Mode AST Sandbox, Timeout & Role Isolation Gate
+    s12 = run_security_gate_s12_fuzzer(app)
+    _add("S12", "Local Air-Gapped Code Mode AST Sandbox, Timeout & Role Isolation Gate", s12["all_passed"], {
+        "passed": f"{s12['passed']}/{s12['total']}",
     })
 
     passed = sum(1 for c in checks if c["passed"])

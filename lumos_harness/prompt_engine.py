@@ -20,6 +20,11 @@ from .ure_vm import UREVM
 
 TOOL_SCHEMA_SPEC = [
     {
+        "tool_name": "code_mode",
+        "actions": ["discover", "exec"],
+        "description": "Local Air-Gapped Code Mode (v1.6): write one AST-verified read-only Python script using `import lumos` to loop/filter across memory, vaults, and sandbox files in a single turn.",
+    },
+    {
         "tool_name": "file",
         "actions": ["list", "read", "write", "patch"],
         "description": "Sandboxed multi-file project/code tools locked to sandbox_workspace/ (write/patch require CAT/PQI + Gamma_4 syntax check).",

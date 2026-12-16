@@ -78,12 +78,20 @@ Inside `LUMOS_CLI [000/370 | chill]>`:
 
 ---
 
-## 5. Running All Verification Gates
+## 5. Local Air-Gapped "Code Mode" (v1.6)
+
+`lumos_harness/code_mode.py` implements the 2-tool Code Mode pattern (`code_mode_discover` + `code_mode_execute`) 100% locally with zero network egress and zero `eval()`/`exec()` in the host process:
+- **REPL:** `/code <task>` (LLM generates & executes a read-only `import lumos` analysis script), `code-mode discover`, `code-mode run <py>`, `/auto --code-mode <task>`, and `purple-team s12`.
+- **Security Layers:** Pre-execution AST allowlist/blocklist (`audit_code_mode_script()`), stripped-env subprocess with hard timeout (`15–30s`) & `16 KiB` output cap, ephemeral per-run 256-bit loopback read-only IPC bridge enforcing `RHF_NODES` role isolation, and `CAT / PQI` gating on `code_mode.exec`.
+
+---
+
+## 6. Running All Verification Gates
 
 ```bash
-# Full Security Gate (S1-S7) + Production Gate (P1-P6) + Monograph (7/7) + Phase 5 (6/6):
+# Full Security Gate (S1-S12) + Production Gate (P1-P6) + Monograph (9/9) + Phase 5 (6/6):
 python scripts/run_security_and_prod_gates.py
 
-# Full Automated Unit & Integration Suite (13/13):
+# Full Automated Unit & Integration Suite (40/40):
 python -m unittest discover -s tests -v
 ```

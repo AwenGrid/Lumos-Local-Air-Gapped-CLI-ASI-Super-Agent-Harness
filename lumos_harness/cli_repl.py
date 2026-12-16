@@ -43,6 +43,7 @@ from .monograph_audit import (
     run_phase5_acceptance_gates,
     run_seven_test_validation_suite,
 )
+from .code_mode import CODE_MODE_SDK_DOCS, LocalCodeModeEngine
 from .cognitive_relay import CognitiveRelayQueue, NODE_STYLE_GLYPHS, SelectorAntiLoopGate, classify_step_glyph
 from .hybrid_fts import build_c1_probe_manifest, expand_cited_probe_chunks
 from .node_registry import NodeRegistry
@@ -50,7 +51,7 @@ from .obsidian_vault import ObsidianVaultEngine
 from .phase5_crypto import PQIToken
 from .phase5_proofs import TFQSScheduler
 from .pocket_sync import PocketLanSyncServer, detect_lan_ipv4, export_pocket_pack
-from .prompt_engine import PromptEngine
+from .prompt_engine import PromptEngine, compute_giza_sidereal_telemetry
 from .purple_team import (
     generate_offline_sbom,
     run_forensic_contradiction_audit,
@@ -58,6 +59,7 @@ from .purple_team import (
     run_security_gate_s9_fuzzer,
     run_security_gate_s10_fuzzer,
     run_security_gate_s11_fuzzer,
+    run_security_gate_s12_fuzzer,
 )
 from .research_ephemeris import REGULUS_EMPIRICAL_ANCHORS, ResearchEngine
 from .sandbox import ZeroTrustSandbox, resolve_safe_path
@@ -73,6 +75,7 @@ CLI_COMMANDS = [
     "/council",
     "/cite",
     "/deep",
+    "/code",
     "/auto",
     "/rollback",
     "/scratch",
@@ -91,6 +94,7 @@ CLI_COMMANDS = [
     "files",
     "relay",
     "role",
+    "code-mode",
     "model",
     "vm",
     "purple-team",
@@ -139,6 +143,7 @@ class LumosHarnessApp:
     PRIVILEGED_LLM_TOOLS = {
         ("shell", "exec"),
         ("shell", "pipeline"),
+        ("code_mode", "exec"),
         ("file", "write"),
         ("file", "patch"),
         ("memory", "add"),
@@ -191,6 +196,14 @@ class LumosHarnessApp:
         self.sandbox = ZeroTrustSandbox(self.cfg)
         self.sandbox_files = SandboxFileTools(self.sandbox.workdir)
         self.vaults = ObsidianVaultEngine(self.cfg.root_dir / "vaults")
+        self.code_mode = LocalCodeModeEngine(
+            memory=self.memory,
+            vaults=self.vaults,
+            sandbox_files=self.sandbox_files,
+            vm=self.vm,
+            ephemeris_fn=compute_giza_sidereal_telemetry,
+            work_root=self.sandbox.workdir,
+        )
         self.selector = SelectorAntiLoopGate(max_repeats=2)
         self.tfqs = TFQSScheduler()
         self.research = ResearchEngine(self.cfg)
@@ -336,10 +349,10 @@ class LumosHarnessApp:
         r_st = self.relay_queue.status()
 
         return (
-            "\n┌──(lumos_asi_Operational_Harness v1.5)-[Awen Grid]\n"
+            "\n┌──(lumos_asi_Operational_Harness v1.6)-[Awen Grid]\n"
             f"├─[⚡] RHF Memory Core v12.0 ({fts_ok} + CMHML v10.0 + Associator + Legacy Quarantine) | Conversations: {conv_cnt:,} | Knowledge: {know_cnt:,} | Private: {priv_cnt:,} (6+6 RAG)\n"
             f"├─[⚡] Obsidian Vaults | Knowledge: {v_st['knowledge_vault']['notes']} notes | Private: {v_st['private_vault']['notes']} notes | Relay Queue: {r_st['pending_count']} pending ({r_st['quarantined_count']} quarantined)\n"
-            f"├─[⚡] Nodes: {len(self.nodes.list_nodes())} lenses | Dream Keywords: {len(self.nodes.critical_keywords)} | Active Lens: {self.active_node.upper()} ({self.nodes.get_node_role(self.active_node)})\n"
+            f"├─[⚡] Local Code Mode: Ready (AST-Screened Isolated Subprocess) | Nodes: {len(self.nodes.list_nodes())} lenses | Active Lens: {self.active_node.upper()} ({self.nodes.get_node_role(self.active_node)})\n"
             f"├─[⚡] Model Swarm (LM Studio) | Online: {swarm_st['lmstudio_online']} | Default: {self.swarm.default_profile} | Models: {loaded_models}\n"
             f"├─[⚡] Hardware | {gpu_str}\n"
             f"└─[⚡] URE-VM + WITNESS + Selector | Tick: {vm_st['tick']:03d}/{vm_st['master_cycle']} (B15:{vm_st['tick_base15']}) | "
@@ -403,7 +416,18 @@ class LumosHarnessApp:
             raw_name, action = [s.strip().lower() for s in str(tool_call["name"]).split(".", 1)]
         name = raw_name
         params = tool_call.get("parameters", tool_call.get("arguments", {})) or {}
-        target = str(params.get("target", params.get("rel_path", params.get("note_path", params.get("cmd", params.get("query", ""))))))
+        target = str(
+            params.get(
+                "target",
+                params.get(
+                    "rel_path",
+                    params.get(
+                        "note_path",
+                        params.get("script", params.get("cmd", params.get("query", ""))),
+                    ),
+                ),
+            )
+        )
         args = params.get("args", []) or []
 
         is_priv = (name, action) in self.PRIVILEGED_LLM_TOOLS or name == "shell"
@@ -419,7 +443,21 @@ class LumosHarnessApp:
         t0 = time.perf_counter()
         out_str = ""
         try:
-            if name == "file":
+            if name == "code_mode":
+                if action == "discover":
+                    out_str = json.dumps(self.code_mode.discover_sdk(), indent=2)
+                elif action == "exec":
+                    script_src = str(params.get("script", target))
+                    role = self.nodes.get_node_role(self.active_node)
+                    res = self.code_mode.execute_script(
+                        script=script_src,
+                        caller_role=role,
+                        timeout_s=int(params.get("timeout_s", 15)),
+                    )
+                    out_str = json.dumps(res, indent=2)
+                else:
+                    out_str = json.dumps({"ok": False, "error": f"Unknown code_mode action: {action}"})
+            elif name == "file":
                 if action == "list":
                     res = self.sandbox_files.list_files(
                         rel_path=str(params.get("rel_path", params.get("target", "."))),
@@ -801,12 +839,86 @@ class LumosHarnessApp:
                     )
         return (modified, changed_lines)
 
+    def handle_code_mode_task(self, task: str) -> str:
+        """
+        v1.6 Local Air-Gapped Code Mode (`/code <task>`):
+          1. Sends the ~420-token `lumos` SDK spec + user task to the loaded local LLM.
+          2. Extracts ONE Python analysis/research script and runs it through `LocalCodeModeEngine`
+             (AST allowlist/blocklist + isolated subprocess + per-run loopback read-only IPC).
+          3. Feeds ONLY the compact filtered stdout back to the LLM for a crisp final synthesis
+             (1 code turn instead of 10 sequential JSON tool round trips, zero context bloat).
+        """
+        import re as _re
+
+        self._refresh_sentinel()
+        self.vm.step_tick("REC_CYC")
+        role = self.nodes.get_node_role(self.active_node)
+        gen_sys = (
+            f"{CODE_MODE_SDK_DOCS}\n"
+            "Write ONE clean Python script inside a ```python ... ``` block that uses `import lumos` "
+            "to gather, filter, loop, and aggregate the exact data needed for the user's task, then `print(...)` "
+            "a concise structured result (JSON or bullet summary). Do NOT use os, sys, open, subprocess, or network."
+        )
+        self._llm_busy = True
+        try:
+            resp1 = self.swarm.chat(gen_sys, [{"role": "user", "content": task}], stream=False)
+        finally:
+            self._llm_busy = False
+        if not resp1.get("ok"):
+            return f"[Code Mode Error] {resp1.get('content', 'LLM offline')}"
+
+        raw1 = strip_harmony_channel_tags(resp1.get("content", ""))
+        m_py = _re.search(r"```(?:python|py)?\s*(.*?)```", raw1, flags=_re.DOTALL | _re.IGNORECASE)
+        script = (m_py.group(1) if m_py else raw1).strip()
+
+        exec_res = self.code_mode.execute_script(script, caller_role=role, timeout_s=20)
+        if not exec_res.get("ok"):
+            return (
+                f"[Code Mode Blocked/Failed | role={role} | {exec_res.get('elapsed_s')}s]\n"
+                f"Reason: {exec_res.get('blocked_by', 'RUNTIME_ERROR')}\n"
+                f"Detail: {exec_res.get('stderr', '')[:800]}\n\n"
+                f"Generated Script:\n```python\n{script[:1200]}\n```"
+            )
+
+        stdout = (exec_res.get("stdout") or "").strip()
+        summary_sys = self.prompt_engine.build_system_prompt(
+            self.vm,
+            mode=self.mode,
+            include_tools=False,
+            active_node_name=self.active_node,
+            sentinel_snapshot=self.sentinel_snapshot,
+        )
+        self._llm_busy = True
+        try:
+            resp2 = self.swarm.chat(
+                summary_sys,
+                [{
+                    "role": "user",
+                    "content": (
+                        f"ORIGINAL TASK: {task}\n\n"
+                        f"LOCAL CODE MODE SANDBOX OUTPUT (rpc_calls={exec_res['rpc_calls']}, {exec_res['elapsed_s']}s):\n"
+                        f"{stdout[:6000]}\n\n"
+                        "Present a clear, grounded final answer strictly from this verified sandbox output."
+                    ),
+                }],
+                stream=False,
+            )
+        finally:
+            self._llm_busy = False
+        final_ans = strip_harmony_channel_tags(resp2.get("content", "")) if resp2.get("ok") else stdout
+        return (
+            f"[CODE MODE v1.6 | {resp1['model']} | role={role} | rpc_calls={exec_res['rpc_calls']} | {exec_res['elapsed_s']}s]\n"
+            f"{final_ans}\n\n"
+            f"--- Raw Sandbox Output ({len(stdout)} chars) ---\n{stdout[:1800]}"
+        )
+
     def handle_auto_loop(
         self,
         task: str,
         max_steps: Optional[int] = None,
         approve_writes: bool = False,
         interactive_confirm: bool = False,
+        enable_code_mode: bool = False,
     ) -> str:
         """
         v1.4 WITNESS-Verified Bounded Multi-Step Agentic Loop (`/auto [--approve-writes] [--max-steps N] <task>`):
@@ -843,7 +955,7 @@ class LumosHarnessApp:
                 ),
             }
         ]
-        log_lines: List[str] = [f"[AUTO + WITNESS + Selector v1.5] Started bounded loop (max_steps={cap} | approve_writes={approve_writes} | 4-Glyph 🜂🜄🜁🜃 + Dual-Pole + Anti-Loop active)."]
+        log_lines: List[str] = [f"[AUTO + WITNESS + Selector v1.6] Started bounded loop (max_steps={cap} | approve_writes={approve_writes} | code_mode={enable_code_mode} | 4-Glyph 🜂🜄🜁🜃 + Dual-Pole + Anti-Loop active)."]
 
         for step in range(1, cap + 1):
             t_step0 = time.perf_counter()
@@ -882,7 +994,7 @@ class LumosHarnessApp:
                     rp = t_params["rel_path"].replace("\\", "/").lstrip("./")
                     if rp.startswith("sandbox_workspace/"):
                         t_params["rel_path"] = rp[len("sandbox_workspace/"):]
-                t_target = str(t_params.get("target", t_params.get("rel_path", t_params.get("cmd", ""))))
+                t_target = str(t_params.get("target", t_params.get("rel_path", t_params.get("script", t_params.get("cmd", "")))))
                 glyph, op_label = classify_step_glyph(t_name, t_act)
 
                 dp = self.selector.dual_pole_precommit_check(
@@ -894,11 +1006,11 @@ class LumosHarnessApp:
                     halted_loop = True
                     break
 
-                if (t_name, t_act) in (("file", "write"), ("file", "patch"), ("code", "run_tests")):
-                    authorized = approve_writes
+                if (t_name, t_act) in (("file", "write"), ("file", "patch"), ("code", "run_tests"), ("code_mode", "exec")):
+                    authorized = enable_code_mode if (t_name, t_act) == ("code_mode", "exec") else approve_writes
                     if not authorized and interactive_confirm and sys.stdin.isatty():
                         try:
-                            ans = input(f"[CAT/PQI] Allow {t_name}.{t_act} on {t_target}? [y/N]: ").strip().lower()
+                            ans = input(f"[CAT/PQI] Allow {t_name}.{t_act} on {t_target[:80]}? [y/N]: ").strip().lower()
                             authorized = ans in ("y", "yes")
                         except (EOFError, KeyboardInterrupt):
                             authorized = False
@@ -1012,30 +1124,32 @@ class LumosHarnessApp:
 
         if cmd == "help":
             return (
-                "Commands (Lumos ASI Harness v1.5):\n"
+                "Commands (Lumos ASI Harness v1.6):\n"
                 "  chat <msg> | <freeform>         Hybrid 6+6 RAG chat (FTS5 + FP16 FAISS + CMHML v10.0 + Associator + Legacy Quarantine)\n"
                 "  /deep <query>                   2-Hop CMHML recursive threading retrieval + grounded chat\n"
+                "  /code <task>                    Local Code Mode (v1.6): 1-turn AST-screened Python script via `import lumos` SDK\n"
                 "  paste  (or Ctrl+V)              Read UTF-8 Windows clipboard and send directly\n"
                 "  /lens [node|list]               Switch active Awen Grid node lens (0 extra VRAM)\n"
                 "  /council [--nodes a,b,c] [--save] <q>   Zero-VRAM multi-node deliberation + private/Obsidian archival\n"
                 "  /cite <query>                   Strict inline [S1..S12] citation mode\n"
-                "  /auto [--approve-writes] [--max-steps N] <task>  WITNESS + Anti-Loop Selector + 🜂🜄🜁🜃 Dual-Pole coding loop\n"
+                "  /auto [--approve-writes] [--code-mode] [--max-steps N] <task>  WITNESS + Anti-Loop Selector + 🜂🜄🜁🜃 Dual-Pole coding loop\n"
                 "  /rollback                       Restore sandbox files from pre-`/auto` snapshot\n"
                 "  /scratch [@out_N [start] [end]] Inspect parked large tool outputs (>200 lines)\n"
                 "  /save <name> | /fork <name> | /load <name> | /sessions   Git-style conversation/VM branching\n"
+                "  code-mode [discover|run <py>]   Inspect `lumos` Code Mode SDK or run a direct AST-screened read-only script\n"
                 "  files [list [dir]|read <path> [s] [e]]  Inspect files inside sandbox_workspace/ (Gate S4)\n"
                 "  vault [status|sync-pdfs [dir]|search <q>|read <v> <note>|links <v> <note> [depth]]  Obsidian dual-vault & [[wikilink]] graph\n"
-                "  relay [status|process] | role [node]  Decoupled cognitive_relay/ queue & RHF_NODES admin/user write-lane check\n"
+                "  relay [status|process [--no-llm]] | role [node]  Decoupled cognitive_relay/ queue & RHF_NODES admin/user write-lane check\n"
                 "  !<cmd> | shell <cmd>            Zero-trust piped shell (WSL2 bwrap --unshare-net / Windows)\n"
                 "  research [corpus|monograph|ephemeris] <arg>\n"
                 "  audit [binary|scan] <path>      Read-only PE/ELF/entropy inspection & AST Python security scan\n"
                 "  refactor [ast|test|verify-sat] <arg>\n"
                 "  render3d [bench [N]|s3s7 [N] [--regime unitary|dissipative] [--auto-unload] [--export-receipt <f>]|verify-dma|gui|kernels]\n"
                 "  memory [stats|repair|compact|sync-fts|compact-private [--no-llm]|export-pocket [--profile p] [--delta-since YYYY-MM-DD] [--out d]|pocket-status|ingest-code <dir>|search <q>|search-conv <q>|search-know <q>|add <t>|add-know <t>]\n"
-                "  dream [lens] [sector] [--steps N]  Tunable Gnostic Echo Dream Cycle (2-Sensor Coherer + cognitive_relay/ + Obsidian mirror)\n"
+                "  dream [lens] [sector] [--steps N]  Tunable `knowledge`-only Dream Cycle (2-Sensor Coherer + auto LLM synthesis + Obsidian)\n"
                 "  model [status|load <nano|fast_cli|reasoning|code_security>|use <profile|auto>|mode <single|swarm>|unload|plan <p>]\n"
                 "  vm [status|witness|alias <LEGACY_OP>|provenance|step <OPCODE>|reflect]\n"
-                "  purple-team [s9|s10|s11] | sbom | forensic <topic>   RAG-poisoning, S9/S10/S11 fuzzers, SBOM, forensic audit\n"
+                "  purple-team [s9|s10|s11|s12] | sbom | forensic <topic>   RAG-poisoning & S9/S10/S11/S12 fuzzers, SBOM, forensic audit\n"
                 "  validate [phase5|m10] | mode [chill|cli|business] | status | exit\n"
                 "  Launch flags (scripts/launch_lumos.py): --dream-bg | --pocket-sync | --mcp | --sentinel <f> | --sentinel-dir <d> | --compact-private"
             )
@@ -1150,10 +1264,26 @@ class LumosHarnessApp:
                 "effective_private_lane": eff_priv,
             }, indent=2)
 
+        if cmd == "/code":
+            if not raw_rest:
+                return "Usage: /code <research or multi-step analysis task>"
+            return self.handle_code_mode_task(raw_rest)
+
+        if cmd == "code-mode":
+            sub = rest[0].lower() if rest else "discover"
+            if sub == "discover":
+                return json.dumps(self.code_mode.discover_sdk(), indent=2)
+            if sub == "run" and len(rest) > 1:
+                script_src = raw_rest[len(rest[0]):].strip()
+                role = self.nodes.get_node_role(self.active_node)
+                return json.dumps(self.code_mode.execute_script(script_src, caller_role=role), indent=2)
+            return "Usage: code-mode [discover | run <python_script>]"
+
         if cmd == "/auto":
             if not raw_rest:
-                return "Usage: /auto [--approve-writes] [--max-steps N] <task description>"
+                return "Usage: /auto [--approve-writes] [--code-mode] [--max-steps N] <task description>"
             approve_w = False
+            cm_flag = False
             m_steps: Optional[int] = None
             t_tokens: List[str] = []
             i = 0
@@ -1161,13 +1291,15 @@ class LumosHarnessApp:
                 tok = rest[i]
                 if tok == "--approve-writes":
                     approve_w = True; i += 1; continue
+                if tok == "--code-mode":
+                    cm_flag = True; i += 1; continue
                 if tok == "--max-steps" and i + 1 < len(rest) and rest[i + 1].isdigit():
                     m_steps = int(rest[i + 1]); i += 2; continue
                 t_tokens.append(tok); i += 1
             task_str = " ".join(t_tokens).strip()
             if not task_str:
-                return "Usage: /auto [--approve-writes] [--max-steps N] <task description>"
-            return self.handle_auto_loop(task_str, max_steps=m_steps, approve_writes=approve_w, interactive_confirm=True)
+                return "Usage: /auto [--approve-writes] [--code-mode] [--max-steps N] <task description>"
+            return self.handle_auto_loop(task_str, max_steps=m_steps, approve_writes=approve_w, interactive_confirm=True, enable_code_mode=cm_flag)
 
         if cmd == "files":
             sub = rest[0].lower() if rest else "list"
@@ -1252,6 +1384,8 @@ class LumosHarnessApp:
                 return json.dumps(run_security_gate_s10_fuzzer(self), indent=2)
             if rest and rest[0].lower() == "s11":
                 return json.dumps(run_security_gate_s11_fuzzer(self), indent=2)
+            if rest and rest[0].lower() == "s12":
+                return json.dumps(run_security_gate_s12_fuzzer(self), indent=2)
             return json.dumps(run_rag_poisoning_fuzzer(self), indent=2)
 
         if cmd == "sbom":
@@ -1264,7 +1398,7 @@ class LumosHarnessApp:
         if cmd == "status":
             return json.dumps(
                 {
-                    "version": "1.5.0",
+                    "version": "1.6.0",
                     "active_node": self.active_node,
                     "active_role": self.nodes.get_node_role(self.active_node),
                     "vaults": self.vaults.status(),
@@ -1542,7 +1676,7 @@ class LumosHarnessApp:
                 pass
 
         print(self.banner())
-        print("Type `help` for v1.5 commands (`/deep`, `/lens`, `/council`, `/auto`, `files`, `vault`, `relay`, `role`, `purple-team s11`), `paste`/`Ctrl+V`, or talk directly.\n")
+        print("Type `help` for v1.6 commands (`/code`, `/deep`, `/lens`, `/council`, `/auto`, `code-mode`, `files`, `vault`, `relay`, `purple-team s12`), `paste`/`Ctrl+V`, or talk directly.\n")
 
         session = None
         if not simple_input:

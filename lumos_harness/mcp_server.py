@@ -15,6 +15,7 @@ import json
 import sys
 from typing import Any, Dict, List, Optional
 
+from .code_mode import LocalCodeModeEngine
 from .cognitive_relay import CognitiveRelayQueue
 from .config import HarnessConfig
 from .hybrid_fts import build_c1_probe_manifest
@@ -22,6 +23,7 @@ from .memory_bridge import MemoryBridgeDaemon
 from .node_registry import NodeRegistry
 from .obsidian_vault import ObsidianVaultEngine
 from .pocket_sync import export_pocket_pack
+from .prompt_engine import compute_giza_sidereal_telemetry
 from .purple_team import generate_offline_sbom, run_forensic_contradiction_audit
 from .sandbox import resolve_safe_path
 from .sandbox_files import SandboxFileTools
@@ -233,6 +235,23 @@ MCP_TOOLS: List[Dict[str, Any]] = [
             "required": ["title", "body"],
         },
     },
+    {
+        "name": "code_mode_discover",
+        "description": "Cloudflare Code Mode Tool 1 (v1.6): Returns compact (~420-token) typed `lumos` Python SDK reference for single-turn sandboxed execution.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "code_mode_execute",
+        "description": "Cloudflare Code Mode Tool 2 (v1.6): Runs one AST-verified, read-only Python script (`import lumos`) in an isolated subprocess (zero network, user-role isolated from `private`).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "script": {"type": "string"},
+                "timeout_s": {"type": "integer", "default": 15},
+            },
+            "required": ["script"],
+        },
+    },
 ]
 
 
@@ -262,6 +281,14 @@ class LumosStdioMCPServer:
         self.sandbox_files = SandboxFileTools(self.cfg.resolve_path("sandbox_workdir"))
         self.vaults = ObsidianVaultEngine(self.cfg.root_dir / "vaults")
         self.relay_queue = CognitiveRelayQueue(self.cfg.resolve_path("memory_dir") / "relay")
+        self.code_mode = LocalCodeModeEngine(
+            memory=self.memory,
+            vaults=self.vaults,
+            sandbox_files=self.sandbox_files,
+            vm=self.vm,
+            ephemeris_fn=compute_giza_sidereal_telemetry,
+            work_root=self.cfg.resolve_path("sandbox_workdir"),
+        )
 
     def _handle_tool_call(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         if name == "search_shared":
@@ -365,6 +392,15 @@ class LumosStdioMCPServer:
                 lens=caller,
                 caller_role=role,
             )
+        if name == "code_mode_discover":
+            return self.code_mode.discover_sdk()
+        if name == "code_mode_execute":
+            # External MCP Code Mode callers are strictly confined to unprivileged read-only `user` role
+            return self.code_mode.execute_script(
+                script=str(args["script"]),
+                caller_role="user",
+                timeout_s=int(args.get("timeout_s", 15)),
+            )
         raise ValueError(f"Unknown MCP tool: {name}")
 
     def handle_jsonrpc_message(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -379,7 +415,7 @@ class LumosStdioMCPServer:
             if method == "initialize":
                 result = {
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "1.5.0"},
+                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "1.6.0"},
                     "capabilities": {"tools": {}},
                 }
             elif method == "tools/list":

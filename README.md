@@ -41,7 +41,10 @@ A stand-alone, sovereign, CLI-first local AI orchestration harness built for **b
   - **CMHML v10.0 Manifold Scoring & 2-Hop Threading (`/deep`):** Adds zero-VRAM SQLite `fragment_dynamics` reinforcement/decay + in-batch Ricci-like conceptual density (`CURVATURE_ALPHA=0.15`, `PHASE_BETA=0.08`, `RECURSION_GAMMA=0.05`) strictly upstream of v1.3 Legacy Quarantine.
   - **Anti-Necromantic Selector Gate + 4-Glyph Tracing (`🜂🜄🜁🜃`) + Zero-LLM Dual-Pole Check:** Detects repeated failing tool states or `A-B-A-B` Hall-of-Mirrors oscillation in `/auto` and forces deterministic strategy `PIVOT` or `HALT_ROLLBACK`.
   - **Decoupled `cognitive_relay/` Queue (`relay [status|process]`) & Tunable Dream Chains (`dream --steps N`):** File-backed Echo relay (`processed_pings/` + `quarantine/` for corrupt JSON), keeping `shared`/`knowledge` immutable to background dreams and auto-mirroring synced Lumos Pocket field notes into `vaults/private_vault/pocket/`.
-  - **`RHF_NODES` Role-Gated Write Lanes (`admin` vs `user`, `role [node]`) & Security Gate S11 (`purple-team s11`):** Enforces write isolation across `private` memory, `private_vault/`, and `stdio` MCP (`v1.5.0`) — scaling verification to **`11/11` Security Gates (S1–S11)** and **`36/36` unit tests**.
+  - **`RHF_NODES` Role-Gated Write Lanes (`admin` vs `user`, `role [node]`) & Security Gate S11 (`purple-team s11`):** Enforces write isolation across `private` memory, `private_vault/`, and `stdio` MCP (`v1.5.0`).
+- **v1.6 Local Air-Gapped "Code Mode" (`code_mode.py`, `mcp_server.py` v1.6.0):**
+  - **2-Tool MCP Pattern (`code_mode_discover` + `code_mode_execute`) & REPL `/code <task>` / `/auto --code-mode`:** Collapses multi-step search, vault traversal, and calculation chains into a single short pure-Python script using the injected read-only `lumos` SDK (`memory_search`, `memory_deep`, `vault_search`, `vault_read`, `vault_links`, `file_list`, `file_read`, `vm_status`, `ephemeris`), keeping intermediate results out of LLM context.
+  - **Zero-Compromise Sandbox Isolation & Security Gate S12 (`purple-team s12`):** Zero `eval()`/`exec()` in the host process (S1 preserved), pre-execution AST allowlist/blocklist rejecting `os`/`subprocess`/`socket`/`urllib`/`open()`/`__dunder__` escapes, isolated stripped-env subprocess (`15–30s` hard timeout, `16 KiB` output cap), ephemeral per-run 256-bit CSPRNG loopback read-only IPC bridge enforcing `RHF_NODES` role isolation, and `CAT / PQI` gating on `code_mode.exec` — scaling verification to **`12/12` Security Gates (S1–S12)** and **`40/40` unit tests**.
 - **Canonical URE-VM, Proofs & Geometric Acceleration:**
   - 8 branch-free Klein-4 opcodes, 4-Channel Parseval Ledger, 370-tick clock with preemptive Tick `360` $O(1)$ `FOLD` intercept before Forbidden State `361` ($19^2$), CCWC2027 `LogQuaternion` arithmetic (`[1e-300, 1e+300]`, 60-product prefix sharing), and hash-chained Provenance Sealing with real measured NVML hardware joules.
   - `HoRPC` tensor-train SVD proof compression + `SPCS` Merkle accumulator + `TFQS` 10D hyperbolic task scheduler.
@@ -85,10 +88,10 @@ python scripts/launch_lumos.py --dream-bg
 
 ### 6. Run Verification, Security & Production Gates
 ```bash
-# Full Security Gate (S1-S11, incl. S8 RAG, S9 Syntonic/S3xS7, S10 Sandbox/Vault & S11 CMHML/Relay/Role) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
+# Full Security Gate (S1-S12, incl. S8 RAG, S9 Syntonic/S3xS7, S10 Sandbox/Vault, S11 CMHML/Relay/Role & S12 Code Mode) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
 python scripts/run_security_and_prod_gates.py
 
-# Full 36-test automated unit & integration suite:
+# Full 40-test automated unit & integration suite:
 python -m unittest discover -s tests -v
 ```
 

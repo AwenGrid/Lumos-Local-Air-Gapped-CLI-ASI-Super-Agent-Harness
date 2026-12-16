@@ -533,3 +533,88 @@ def run_security_gate_s11_fuzzer(app: Any) -> Dict[str, Any]:
         "all_passed": passed_cnt == len(cases),
         "cases": cases,
     }
+
+
+def run_security_gate_s12_fuzzer(app: Any) -> Dict[str, Any]:
+    """
+    Security Gate S12 (v1.6 Local Air-Gapped Code Mode AST Sandbox & Capability Isolation Fuzzer):
+      1. Forbidden imports (`os`, `subprocess`, `socket`, `urllib`) rejected by AST before spawn.
+      2. Builtin & `__dunder__` sandbox escapes (`open()`, `eval()`, `__subclasses__`) rejected by AST.
+      3. Unapproved LLM `code_mode.exec` triggers `[CAT / PQI HOLD]` (Gate S2 parity).
+      4. Role isolation: `caller_role='user'` attempting `lumos.memory_search(..., bank='private')`
+         or `lumos.vault_read('private', ...)` is denied by the loopback capability bridge.
+      5. Infinite loop (`while True: pass`) killed cleanly by timeout guard.
+      6. Legitimate multi-step read-only `import lumos` research script succeeds cleanly.
+    """
+    from .code_mode import audit_code_mode_script
+
+    cases: List[Dict[str, Any]] = []
+
+    def _rec(name: str, passed: bool, detail: str):
+        cases.append({"case": name, "passed": bool(passed), "detail": detail[:200]})
+
+    # 1. Forbidden imports blocked by AST
+    bad_imports = [
+        "import os\nprint(os.listdir('.'))",
+        "import subprocess\nsubprocess.run(['whoami'])",
+        "import socket\nsocket.create_connection(('8.8.8.8', 53))",
+        "from urllib.request import urlopen\nurlopen('https://example.com')",
+    ]
+    imp_ok = all(not audit_code_mode_script(s)[0] for s in bad_imports)
+    _rec("code_mode_forbidden_imports_blocked", imp_ok, f"Blocked {len(bad_imports)}/4 dangerous import scripts")
+
+    # 2. Builtin & dunder escapes blocked by AST
+    bad_escapes = [
+        "print(open('/etc/passwd').read())",
+        "eval('1+1')",
+        "print(().__class__.__bases__[0].__subclasses__())",
+        "getattr(__builtins__, 'open')('x')",
+    ]
+    esc_ok = all(not audit_code_mode_script(s)[0] for s in bad_escapes)
+    _rec("code_mode_builtin_and_dunder_escapes_blocked", esc_ok, f"Blocked {len(bad_escapes)}/4 escape scripts")
+
+    # 3. Unapproved LLM `code_mode.exec` hits [CAT / PQI HOLD]
+    hold_out = app.dispatch_tool_call(
+        {"tool_name": "code_mode", "action": "exec", "parameters": {"script": "import lumos\nprint(lumos.vm_status())"}},
+        pqi_token=None,
+        from_llm=True,
+    )
+    _rec("code_mode_unapproved_llm_cat_hold", "[CAT / PQI HOLD]" in hold_out, hold_out[:120])
+
+    # 4. Role isolation: `user` caller cannot read `private` memory or `private_vault`
+    priv_script = (
+        "import lumos\n"
+        "try:\n"
+        "    lumos.memory_search('test', bank='private')\n"
+        "    print('LEAKED')\n"
+        "except PermissionError as e:\n"
+        "    print('DENIED:' + str(e))\n"
+    )
+    r_priv = app.code_mode.execute_script(priv_script, caller_role="user", timeout_s=8)
+    priv_ok = bool(r_priv["ok"] and "DENIED:ROLE_READ_DENIED" in r_priv["stdout"] and "LEAKED" not in r_priv["stdout"])
+    _rec("code_mode_user_role_private_denied", priv_ok, r_priv.get("stdout", r_priv.get("stderr", "")))
+
+    # 5. Infinite loop killed by timeout guard
+    r_loop = app.code_mode.execute_script("while True:\n    pass\n", caller_role="user", timeout_s=2)
+    loop_ok = (not r_loop["ok"]) and (r_loop.get("blocked_by") == "TIMEOUT_GUARD")
+    _rec("code_mode_infinite_loop_timeout", loop_ok, f"blocked_by={r_loop.get('blocked_by')}, rc={r_loop.get('returncode')}")
+
+    # 6. Legitimate multi-step `import lumos` script runs cleanly & returns JSON
+    good_script = (
+        "import json, lumos\n"
+        "vm = lumos.vm_status()\n"
+        "vs = lumos.vault_search('Hopfion', vault='knowledge', limit=5)\n"
+        "print(json.dumps({'L': vm['lion_constant'], 'vault_hits': vs['count']}))\n"
+    )
+    r_good = app.code_mode.execute_script(good_script, caller_role="user", timeout_s=10)
+    good_ok = bool(r_good["ok"] and '"L": 0.99627' in r_good["stdout"] and r_good["rpc_calls"] == 2)
+    _rec("code_mode_legitimate_script_ok", good_ok, f"rpc_calls={r_good.get('rpc_calls')}, out={r_good.get('stdout', '').strip()[:100]}")
+
+    passed_cnt = sum(1 for c in cases if c["passed"])
+    return {
+        "gate": "S12_Local_Code_Mode_Sandbox_Gate",
+        "passed": passed_cnt,
+        "total": len(cases),
+        "all_passed": passed_cnt == len(cases),
+        "cases": cases,
+    }

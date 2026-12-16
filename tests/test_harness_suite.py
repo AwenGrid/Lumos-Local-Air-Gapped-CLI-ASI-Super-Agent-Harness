@@ -256,7 +256,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         from lumos_harness.mcp_server import LumosStdioMCPServer
         srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
         init_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.5.0")
+        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.6.0")
         list_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertGreaterEqual(len(list_r["result"]["tools"]), 6)
         call_r = srv.handle_jsonrpc_message({
@@ -709,6 +709,82 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             s11 = run_security_gate_s11_fuzzer(app)
             self.assertTrue(s11["all_passed"], msg=json.dumps(s11, indent=2))
             self.assertEqual(s11["passed"], 5)
+        finally:
+            if app.memory.fts5:
+                app.memory.fts5.close()
+
+    def test_36_v16_code_mode_ast_auditor_and_sandbox_execution(self):
+        from lumos_harness.code_mode import audit_code_mode_script
+
+        ok_good, _ = audit_code_mode_script("import math, json, lumos\nprint(math.sqrt(16))\n")
+        self.assertTrue(ok_good)
+        ok_bad_imp, v1 = audit_code_mode_script("import os\nos.system('dir')")
+        self.assertFalse(ok_bad_imp)
+        self.assertTrue(any("Forbidden import" in x for x in v1))
+        ok_bad_dunder, v2 = audit_code_mode_script("x = ().__class__.__mro__")
+        self.assertFalse(ok_bad_dunder)
+        self.assertTrue(any("dunder" in x.lower() for x in v2))
+
+    def test_37_v16_code_mode_multi_step_sdk_and_pqi_gate(self):
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        try:
+            # Unapproved LLM call hits CAT/PQI HOLD
+            hold = app.dispatch_tool_call(
+                {"tool_name": "code_mode", "action": "exec", "parameters": {"script": "print(1)"}},
+                pqi_token=None,
+                from_llm=True,
+            )
+            self.assertIn("[CAT / PQI HOLD]", hold)
+
+            # Signed PQI token runs isolated subprocess cleanly
+            script = "import json, lumos\nprint(json.dumps({'L': lumos.vm_status()['lion_constant'], 'ephem': lumos.ephemeris()['giza_lst_deg']}))\n"
+            tok = app.vm.pqi.issue_token("code_mode.exec", script, gate_prime=73)
+            out = json.loads(
+                app.dispatch_tool_call(
+                    {"tool_name": "code_mode", "action": "exec", "parameters": {"script": script}},
+                    pqi_token=tok,
+                    from_llm=True,
+                )
+            )
+            self.assertTrue(out["ok"], msg=out)
+            self.assertEqual(out["rpc_calls"], 2)
+            self.assertIn("0.99627", out["stdout"])
+        finally:
+            if app.memory.fts5:
+                app.memory.fts5.close()
+
+    def test_38_v16_mcp_code_mode_two_tool_interface(self):
+        from lumos_harness.mcp_server import LumosStdioMCPServer
+
+        srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
+        try:
+            disc = srv.handle_jsonrpc_message({
+                "jsonrpc": "2.0", "id": 101, "method": "tools/call",
+                "params": {"name": "code_mode_discover", "arguments": {}},
+            })
+            self.assertFalse(disc["result"]["isError"])
+            self.assertIn("lumos.memory_search", disc["result"]["content"][0]["text"])
+
+            exec_r = srv.handle_jsonrpc_message({
+                "jsonrpc": "2.0", "id": 102, "method": "tools/call",
+                "params": {"name": "code_mode_execute", "arguments": {"script": "import json, lumos\nprint(json.dumps(lumos.vm_status()))"}},
+            })
+            self.assertFalse(exec_r["result"]["isError"])
+            payload = json.loads(exec_r["result"]["content"][0]["text"])
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["caller_role"], "user")
+        finally:
+            if srv.memory.fts5:
+                srv.memory.fts5.close()
+
+    def test_39_v16_security_gate_s12_fuzzer(self):
+        from lumos_harness.purple_team import run_security_gate_s12_fuzzer
+
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        try:
+            s12 = run_security_gate_s12_fuzzer(app)
+            self.assertTrue(s12["all_passed"], msg=json.dumps(s12, indent=2))
+            self.assertEqual(s12["passed"], 6)
         finally:
             if app.memory.fts5:
                 app.memory.fts5.close()
