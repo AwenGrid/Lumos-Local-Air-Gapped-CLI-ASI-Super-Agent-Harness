@@ -66,6 +66,45 @@
         "temperature": 0.15,
         "top_p": 0.9,
         "gpu_assignment": "Secondary GPU / SysRAM Offload"
+      },
+      "bonsai": {
+        "role": "Ultra-Compact 27B Single-GPU Reasoning & Speed Model (PrismML Bonsai 27B Qwen3.6)",
+        "lmstudio_id": "prism-ml/bonsai-27b",
+        "gguf_hint": "Bonsai-27B",
+        "ollama_id": "bonsai-27b",
+        "quantization": "Q1_0/Ternary",
+        "vram_mb": 5800,
+        "kv_cache_mb": 2048,
+        "num_ctx": 35000,
+        "temperature": 0.2,
+        "top_p": 0.9,
+        "gpu_assignment": "Single GPU (Low-VRAM High-Headroom)"
+      },
+      "gemma4_12b": {
+        "role": "Single-GPU Unified Multimodal, Reasoning & Tool Model (Gemma 4 12B)",
+        "lmstudio_id": "google/gemma-4-12b",
+        "gguf_hint": "gemma-4-12b",
+        "ollama_id": "gemma4:12b",
+        "quantization": "Q4_K_M/QAT",
+        "vram_mb": 7600,
+        "kv_cache_mb": 2048,
+        "num_ctx": 35000,
+        "temperature": 0.2,
+        "top_p": 0.9,
+        "gpu_assignment": "Single GPU VRAM"
+      },
+      "gemma4_26b": {
+        "role": "Fast Dual-GPU MoE Reasoning & Coding Model (Gemma 4 26B A4B QAT — 4B Active)",
+        "lmstudio_id": "google/gemma-4-26b-a4b-qat",
+        "gguf_hint": "gemma-4-26b-a4b-qat",
+        "ollama_id": "gemma4:26b",
+        "quantization": "Q4_QAT",
+        "vram_mb": 15600,
+        "kv_cache_mb": 2048,
+        "num_ctx": 35000,
+        "temperature": 0.2,
+        "top_p": 0.9,
+        "gpu_assignment": "Dual-GPU / GPU + SysRAM Split"
       }
     }
   },

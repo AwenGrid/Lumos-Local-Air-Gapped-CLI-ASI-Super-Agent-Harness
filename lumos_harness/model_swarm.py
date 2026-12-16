@@ -92,6 +92,10 @@ class ModelSwarmRouter:
 
     # --- LM Studio CLI & Server Discovery ---
 
+    def _lmstudio_origin(self) -> str:
+        """Returns the LM Studio scheme://host:port origin without trailing /v1."""
+        return re.sub(r"/v1/?$", "", self.lmstudio_url.rstrip("/"))
+
     def _http_json(self, url: str, payload: Optional[Dict[str, Any]] = None, timeout: Optional[int] = None) -> Dict[str, Any]:
         req_timeout = timeout or self.timeout_s
         if payload is not None:
@@ -104,15 +108,46 @@ class ModelSwarmRouter:
             )
         else:
             req = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(req, timeout=req_timeout) as resp:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=req_timeout) as resp:
             return json.loads(resp.read().decode("utf-8", errors="replace"))
 
-    def list_lmstudio_loaded_models(self) -> List[str]:
+    def list_lmstudio_available_models(self) -> List[str]:
+        """Returns all downloaded/available model IDs advertised by OpenAI-compatible /v1/models."""
         try:
             res = self._http_json(f"{self.lmstudio_url}/models", timeout=3)
             return [m["id"] for m in res.get("data", []) if "id" in m]
         except Exception:
             return []
+
+    def list_lmstudio_loaded_models(self) -> List[str]:
+        """
+        Returns ONLY chat/VLM models currently loaded in VRAM.
+
+        Modern LM Studio `/v1/models` lists every downloaded model on disk (for JIT auto-loading).
+        Querying `/api/v0/models` lets us inspect `state == "loaded"` so we never accidentally
+        trigger LM Studio to JIT-load a second model (e.g. gpt-oss-20b) on top of the model the
+        operator actually loaded (e.g. prism-ml/bonsai-27b). Falls back to `/v1/models` only for
+        non-LM-Studio OpenAI-compatible servers that lack `/api/v0/models`.
+        """
+        try:
+            res = self._http_json(f"{self._lmstudio_origin()}/api/v0/models", timeout=3)
+            data = res.get("data")
+            if isinstance(data, list):
+                loaded_chat = [
+                    m["id"]
+                    for m in data
+                    if isinstance(m, dict)
+                    and "id" in m
+                    and str(m.get("state", "")).lower() == "loaded"
+                    and str(m.get("type", "")).lower() != "embeddings"
+                    and "embed" not in str(m["id"]).lower()
+                    and "bge-" not in str(m["id"]).lower()
+                ]
+                return loaded_chat
+        except Exception:
+            pass
+        return self.list_lmstudio_available_models()
 
     def list_ollama_models(self) -> List[str]:
         try:
@@ -146,21 +181,36 @@ class ModelSwarmRouter:
             return False
 
     def resolve_loaded_model_id(self, profile: str) -> Optional[str]:
-        """Matches configured swarm profile to a currently loaded LM Studio model ID."""
+        """
+        Matches configured swarm profile to a currently LOADED LM Studio model in VRAM.
+        Never sends an unloaded downloaded model ID when another chat/VLM model is already loaded,
+        preventing LM Studio JIT auto-load from stacking a second model into VRAM.
+        """
         loaded = self.list_lmstudio_loaded_models()
-        if not loaded:
-            return None
         target_cfg = self.models_cfg[profile]
         want = target_cfg["lmstudio_id"].lower()
         hint = target_cfg.get("gguf_hint", "").lower().replace(".gguf", "")
-        # Exact or substring match
-        for mid in loaded:
+
+        if loaded:
+            # 1. Prefer matching profile ONLY among models currently loaded in VRAM
+            for mid in loaded:
+                low = mid.lower()
+                if want in low or (hint and hint in low):
+                    return mid
+            # 2. Otherwise honor whatever chat/VLM model the operator loaded into VRAM
+            chat_models = [m for m in loaded if "embed" not in m.lower() and "bge-" not in m.lower()]
+            return chat_models[0] if chat_models else loaded[0]
+
+        # 3. Nothing loaded in VRAM yet -> allow JIT fallback from downloaded /v1/models
+        available = self.list_lmstudio_available_models()
+        if not available:
+            return None
+        for mid in available:
             low = mid.lower()
             if want in low or (hint and hint in low):
                 return mid
-        # Filter out embedding models when falling back to first loaded chat model
-        chat_models = [m for m in loaded if "embed" not in m.lower() and "bge-" not in m.lower()]
-        return chat_models[0] if chat_models else loaded[0]
+        chat_avail = [m for m in available if "embed" not in m.lower() and "bge-" not in m.lower()]
+        return chat_avail[0] if chat_avail else available[0]
 
     def lms_load_profile(self, profile: str, unload_others: bool = True) -> Tuple[bool, str]:
         """Uses `lms` CLI for VRAM-aware model hot-swapping in LM Studio."""
@@ -298,7 +348,8 @@ class ModelSwarmRouter:
             content_parts: List[str] = []
             thinking_count = 0
             finish_reason = None
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(req, timeout=self.timeout_s) as resp:
                 for raw_line in resp:
                     line = raw_line.decode("utf-8", errors="replace").strip()
                     if not line or not line.startswith("data:"):
