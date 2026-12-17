@@ -441,6 +441,8 @@ class SovereignMediaStudio:
         stage: str = "all",
         unload_llm_fn: Optional[Callable[[], str]] = None,
         safety_check_fn: Optional[Callable[[], tuple[bool, List[str]]]] = None,
+        vertical: bool = False,
+        image_style: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Executes VRAM-safe sequential rendering via local ComfyUI for a storyboard project."""
         proj_dir = self._safe_studio_path(project_slug)
@@ -448,6 +450,8 @@ class SovereignMediaStudio:
         if not sb_path.exists():
             return {"ok": False, "error": f"No storyboard.json found for project '{project_slug}'."}
         sb = json.loads(sb_path.read_text(encoding="utf-8"))
+        use_vertical = bool(vertical or sb.get("aspect_ratio") == "9:16")
+        eff_style = (image_style or str(sb.get("image_style", "default"))).strip().lower()
 
         want_stages = {"images", "video", "audio", "voice"} if stage == "all" else {stage}
         scenes = sb.get("scenes", [])
@@ -467,6 +471,8 @@ class SovereignMediaStudio:
         results: Dict[str, Any] = {
             "ok": True,
             "project": project_slug,
+            "aspect_ratio": "9:16" if use_vertical else "16:9",
+            "image_style": eff_style,
             "comfyui_url": comfy_url,
             "llm_unload": unload_note,
             "rendered_images": [],
@@ -484,26 +490,49 @@ class SovereignMediaStudio:
                 results["warnings"].extend(warns)
             return ok_hw
 
+        def _apply_aspect(wf_dict: Dict[str, Any]) -> Dict[str, Any]:
+            if not use_vertical:
+                return wf_dict
+            for node in wf_dict.values():
+                if not isinstance(node, dict):
+                    continue
+                ctype = node.get("class_type", "")
+                inp = node.get("inputs", {})
+                if ctype in ("EmptyLatentImage", "EmptySD3LatentImage") and isinstance(inp, dict):
+                    inp["width"] = 768
+                    inp["height"] = 1344
+                elif ctype == "Wan22ImageToVideoLatent" and isinstance(inp, dict):
+                    inp["width"] = 480
+                    inp["height"] = 832
+            return wf_dict
+
         if "images" in want_stages and comfy_url:
-            wf_path = self.workflows_dir / "image_api.json"
+            style_wf = self.workflows_dir / f"image_{eff_style}_api.json"
+            wf_path = style_wf if (eff_style not in ("", "default", "zimage") and style_wf.exists()) else (self.workflows_dir / "image_api.json")
             if not wf_path.exists():
-                results["warnings"].append("Missing workflows/image_api.json.")
+                results["warnings"].append(f"Missing {wf_path.name}.")
             else:
                 base_wf = json.loads(wf_path.read_text(encoding="utf-8"))
+                total_sc = len(scenes)
                 for sc in scenes:
                     if not _check_hw():
                         results["warnings"].append("Paused image stage due to QTESafetyGuard thermal/RAM threshold.")
                         break
-                    wf = self._inject_workflow_vars(
-                        copy.deepcopy(base_wf),
-                        {
-                            "PROMPT": sc["image_prompt"],
-                            "NEGATIVE_PROMPT": sc.get("negative_prompt", ""),
-                            "SEED": 1000 + int(sc["scene_id"]),
-                        },
+                    t_sc = time.perf_counter()
+                    print(f"[Studio] Rendering image {sc['scene_id']}/{total_sc} ({wf_path.stem}, {'9:16' if use_vertical else '16:9'})...", flush=True)
+                    wf = _apply_aspect(
+                        self._inject_workflow_vars(
+                            copy.deepcopy(base_wf),
+                            {
+                                "PROMPT": sc["image_prompt"],
+                                "NEGATIVE_PROMPT": sc.get("negative_prompt", ""),
+                                "SEED": 1000 + int(sc["scene_id"]),
+                            },
+                        )
                     )
                     out_p = proj_dir / sc["image_file"]
                     r = self._run_comfy_prompt(comfy_url, wf, out_p)
+                    print(f"[Studio]   -> {'OK' if r.get('ok') else 'ERR'} ({time.perf_counter() - t_sc:.1f}s): {sc['image_file']}", flush=True)
                     results["rendered_images"].append({"scene_id": sc["scene_id"], **r})
                 self.comfy_free_vram(comfy_url)
 
@@ -513,6 +542,7 @@ class SovereignMediaStudio:
                 results["warnings"].append("Missing workflows/video_i2v_api.json.")
             else:
                 base_wf = json.loads(wf_path.read_text(encoding="utf-8"))
+                total_sc = len(scenes)
                 for sc in scenes:
                     if not _check_hw():
                         results["warnings"].append("Paused video stage due to QTESafetyGuard thermal/RAM threshold.")
@@ -521,19 +551,24 @@ class SovereignMediaStudio:
                     if not img_p.exists():
                         results["warnings"].append(f"Skipped video scene {sc['scene_id']}: missing keyframe {sc['image_file']}.")
                         continue
+                    t_sc = time.perf_counter()
+                    print(f"[Studio] Rendering Wan 2.2 video {sc['scene_id']}/{total_sc} ({'9:16' if use_vertical else '16:9'})...", flush=True)
                     uploaded_name = self.upload_image_to_comfy(comfy_url, img_p)
-                    wf = self._inject_workflow_vars(
-                        copy.deepcopy(base_wf),
-                        {
-                            "PROMPT": sc["motion_prompt"],
-                            "NEGATIVE_PROMPT": sc.get("negative_prompt", ""),
-                            "INPUT_IMAGE": uploaded_name,
-                            "SEED": 2000 + int(sc["scene_id"]),
-                            "SECONDS": sc.get("clip_seconds", 6),
-                        },
+                    wf = _apply_aspect(
+                        self._inject_workflow_vars(
+                            copy.deepcopy(base_wf),
+                            {
+                                "PROMPT": sc["motion_prompt"],
+                                "NEGATIVE_PROMPT": sc.get("negative_prompt", ""),
+                                "INPUT_IMAGE": uploaded_name,
+                                "SEED": 2000 + int(sc["scene_id"]),
+                                "SECONDS": sc.get("clip_seconds", 6),
+                            },
+                        )
                     )
                     out_p = proj_dir / sc["clip_file"]
                     r = self._run_comfy_prompt(comfy_url, wf, out_p, poll_timeout_s=600)
+                    print(f"[Studio]   -> {'OK' if r.get('ok') else 'ERR'} ({time.perf_counter() - t_sc:.1f}s): {sc['clip_file']}", flush=True)
                     results["rendered_clips"].append({"scene_id": sc["scene_id"], **r})
                 self.comfy_free_vram(comfy_url)
 
@@ -542,14 +577,21 @@ class SovereignMediaStudio:
             if not wf_path.exists():
                 results["warnings"].append("Missing workflows/audio_acestep_api.json.")
             else:
+                t_au = time.perf_counter()
+                print(f"[Studio] Rendering ACE-Step 1.5 soundtrack ({sb.get('estimated_total_seconds', 36)}s)...", flush=True)
                 base_wf = json.loads(wf_path.read_text(encoding="utf-8"))
-                cue = "; ".join(sc.get("music_cue", "") for sc in scenes[:4] if sc.get("music_cue")) or sb.get("idea", "")
+                cue = (
+                    str(sb.get("music_prompt", "")).strip()
+                    or "; ".join(sc.get("music_cue", "") for sc in scenes[:4] if sc.get("music_cue"))
+                    or sb.get("idea", "")
+                )
                 wf = self._inject_workflow_vars(
                     copy.deepcopy(base_wf),
                     {"PROMPT": cue, "SECONDS": sb.get("estimated_total_seconds", 36), "SEED": 3001},
                 )
                 out_p = proj_dir / "audio" / "music.wav"
                 r = self._run_comfy_prompt(comfy_url, wf, out_p, poll_timeout_s=300)
+                print(f"[Studio]   -> {'OK' if r.get('ok') else 'ERR'} ({time.perf_counter() - t_au:.1f}s): audio/music.wav", flush=True)
                 results["rendered_audio"].append(r)
                 self.comfy_free_vram(comfy_url)
 

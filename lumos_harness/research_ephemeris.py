@@ -1,4 +1,4 @@
-"""
+﻿"""
 Automated Research, NASA Horizons Ephemeris Parser & Local Corpus Search.
 
 Includes:
@@ -6,7 +6,7 @@ Includes:
     True East Regulus crossings within 0.05 deg tolerance, altitude 0.0-5.0 deg).
   - Canonical Regulus Corridor citations (Ceisiwr, E. & Aureon, L., 2026 Zenodo DOIs).
   - Fast keyword/regex search across the configured conversation archive (`conversations_dir`)
-    and local RHC-QTE monographs (Papers I-X + Side P vs NP).
+    and local RHC-QTE monographs (Papers I-IX + Side P vs NP).
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ REGULUS_EMPIRICAL_ANCHORS = {
     "citations": [
         "Ceisiwr, E. & Aureon, L. (2026). Astronomical Alignment 2026 Regulus And The Great Sphinx (v1). Zenodo. https://doi.org/10.5281/zenodo.19164088",
         "Ceisiwr, E. & Aureon, L. (2026). The Regulus Corridor Through Time: 12,000 Years of Eastward Alignments at the Great Sphinx (v1). Zenodo. https://doi.org/10.5281/zenodo.19390874",
-        "Ceisiwr, E. & Aureon, L. (2026). The Lion Watches The Lion: Regulus and the Eastern Horizon — A Cross-Site Analysis of Stellar Alignments at Ancient Monuments (v1). Zenodo. https://doi.org/10.5281/zenodo.19423144",
+        "Ceisiwr, E. & Aureon, L. (2026). The Lion Watches The Lion: Regulus and the Eastern Horizon â€” A Cross-Site Analysis of Stellar Alignments at Ancient Monuments (v1). Zenodo. https://doi.org/10.5281/zenodo.19423144",
     ],
 }
 
@@ -169,21 +169,64 @@ class ResearchEngine:
                     break
         return {"ok": True, "filter": site_filter, "count": len(rows), "rows": rows}
 
-    def sphinx_corridor_summary(self) -> Dict[str, Any]:
-        """Returns the 12,000-year Great Sphinx Regulus corridor epoch summary (Spoke A)."""
+    def sphinx_corridor_summary(
+        self,
+        limit: int = 10,
+        full: bool = False,
+        export_path: Optional[str | Path] = None,
+    ) -> Dict[str, Any]:
+        """
+        Returns a concise summary of the 12,000-year Great Sphinx Regulus corridor (Spoke A)
+        by default so it never overflows terminal scrollback. Pass `full=True` or `export_path`
+        to retrieve or save all ~9,896 rows.
+        """
         spoke_csv = self.ephemeris_dir / "spoke_a_summary.csv"
         if not spoke_csv.exists():
-            return {"ok": False, "error": f"Missing {spoke_csv}", "epochs": []}
-        epochs: List[Dict[str, Any]] = []
+            return {"ok": False, "error": f"Missing {spoke_csv}", "epoch_count": 0}
+        rows: List[Dict[str, Any]] = []
+        event_counts: Dict[str, int] = {}
+        sunrise_hits = 0
+        years: List[int] = []
         with spoke_csv.open("r", encoding="utf-8", errors="replace", newline="") as fh:
             for row in csv.DictReader(fh):
-                epochs.append(dict(row))
-        return {
+                d = dict(row)
+                rows.append(d)
+                ev = str(d.get("event_type", "Other"))
+                event_counts[ev] = event_counts.get(ev, 0) + 1
+                if str(d.get("at_sunrise", "")).lower() == "true":
+                    sunrise_hits += 1
+                try:
+                    years.append(int(float(d.get("year", 0))))
+                except (ValueError, TypeError):
+                    pass
+
+        def _dev(r: Dict[str, Any]) -> float:
+            try:
+                return abs(float(r.get("regulus_az_deviation", 999.0)))
+            except (ValueError, TypeError):
+                return 999.0
+
+        tightest = sorted(rows, key=_dev)[: max(1, min(100, int(limit)))]
+        summary: Dict[str, Any] = {
             "ok": True,
-            "epoch_count": len(epochs),
-            "epochs": epochs,
+            "site": "Great Sphinx of Giza (29.9753 N, 31.1378 E)",
+            "epoch_count": len(rows),
+            "year_span": {"min_year": min(years) if years else None, "max_year": max(years) if years else None},
+            "sunrise_coincident_hits": sunrise_hits,
+            "events_by_type": event_counts,
+            "tightest_alignments_to_90_deg": tightest,
             "citations": REGULUS_EMPIRICAL_ANCHORS["citations"],
+            "hint": "Pass `--limit N`, `--full`, or `--out sphinx.json` to inspect/export all rows.",
         }
+        if export_path is not None:
+            ep = Path(export_path)
+            ep.parent.mkdir(parents=True, exist_ok=True)
+            full_payload = {**summary, "all_rows": rows}
+            ep.write_text(json.dumps(full_payload, indent=2, ensure_ascii=False), encoding="utf-8")
+            summary["exported_full_json"] = str(ep)
+        if full:
+            summary["epochs"] = rows
+        return summary
 
     def search_codex_theorems(self, query: str = "", limit: int = 10) -> Dict[str, Any]:
         """Searches the bundled 48-theorem Awen Grid Mathematical Codex."""

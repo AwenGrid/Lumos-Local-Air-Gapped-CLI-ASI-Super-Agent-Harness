@@ -1548,7 +1548,27 @@ class LumosHarnessApp:
                 if esub == "overlap":
                     return json.dumps(self.research.query_epoch_overlaps(" ".join(rest[2:])), indent=2)
                 if esub == "sphinx":
-                    return json.dumps(self.research.sphinx_corridor_summary(), indent=2)
+                    lim = 10
+                    full_flag = "--full" in rest
+                    out_file: Optional[Path] = None
+                    i = 2
+                    while i < len(rest):
+                        if rest[i] == "--limit" and i + 1 < len(rest) and rest[i + 1].isdigit():
+                            lim = int(rest[i + 1]); i += 2; continue
+                        if rest[i] == "--out" and i + 1 < len(rest):
+                            exp_dir = self.sandbox.workdir / "exports"
+                            exp_dir.mkdir(parents=True, exist_ok=True)
+                            out_file = resolve_safe_path(exp_dir / Path(rest[i + 1]).name, [self.sandbox.workdir])
+                            i += 2; continue
+                        i += 1
+                    if full_flag and out_file is None:
+                        exp_dir = self.sandbox.workdir / "exports"
+                        exp_dir.mkdir(parents=True, exist_ok=True)
+                        out_file = exp_dir / "ephemeris_sphinx_full.json"
+                    return json.dumps(
+                        self.research.sphinx_corridor_summary(limit=lim, full=full_flag, export_path=out_file),
+                        indent=2,
+                    )
                 if Path(arg).exists():
                     return json.dumps(self.research.audit_horizons_file(arg), indent=2)
                 return json.dumps(self.research.query_ephemeris_site(arg), indent=2)
@@ -1629,13 +1649,26 @@ class LumosHarnessApp:
                         llm_cb = _plan_llm
                     return json.dumps(self.studio.create_storyboard_plan(idea_str, scenes=n_sc, clip_seconds=c_sec, llm_fn=llm_cb), indent=2)
                 if sub == "render" and len(rest) > 1:
-                    stg = rest[2].lower() if len(rest) > 2 else "all"
+                    is_vert = "--vertical" in rest or "--9:16" in rest
+                    style_arg: Optional[str] = None
+                    pos: List[str] = []
+                    i = 1
+                    while i < len(rest):
+                        if rest[i] in ("--vertical", "--9:16"):
+                            i += 1; continue
+                        if rest[i] == "--style" and i + 1 < len(rest):
+                            style_arg = rest[i + 1]; i += 2; continue
+                        pos.append(rest[i]); i += 1
+                    proj_arg = pos[0]
+                    stg = pos[1].lower() if len(pos) > 1 else "all"
                     return json.dumps(
                         self.studio.render_project(
-                            rest[1],
+                            proj_arg,
                             stage=stg,
                             unload_llm_fn=self.swarm.unload_all_vram,
                             safety_check_fn=self.hw.check_safety_gates,
+                            vertical=is_vert,
+                            image_style=style_arg,
                         ),
                         indent=2,
                     )
@@ -1868,6 +1901,37 @@ class LumosHarnessApp:
 
         return self.handle_chat(line)
 
+    def _format_repl_display(self, user_input: str, output: str, max_lines: int = 120, max_chars: int = 8500) -> str:
+        """
+        Prevents giant JSON/list outputs from blowing out terminal scrollback:
+        automatically exports the full untruncated output to `sandbox_workspace/exports/`
+        and parks it in `@out_N`, while displaying a clean head+tail preview in the terminal.
+        """
+        lines = output.splitlines()
+        if len(lines) <= max_lines and len(output) <= max_chars:
+            return output
+        import re as _re
+        slug = _re.sub(r"[^a-zA-Z0-9]+", "_", user_input.strip().lower()).strip("_")[:40] or "output"
+        ext = ".json" if output.lstrip().startswith(("{", "[")) else ".txt"
+        exp_dir = self.sandbox.workdir / "exports"
+        exp_dir.mkdir(parents=True, exist_ok=True)
+        ts = time.strftime("%Y%m%d_%H%M%S")
+        out_path = exp_dir / f"{slug}_{ts}{ext}"
+        out_path.write_text(output, encoding="utf-8")
+        self._scratch_seq += 1
+        key = f"@out_{self._scratch_seq}"
+        self.scratchpad[key] = output
+        head = "\n".join(lines[:55])
+        tail = "\n".join(lines[-12:])
+        omitted = max(0, len(lines) - 67)
+        rel = str(out_path.relative_to(self.cfg.root_dir)).replace("\\", "/")
+        return (
+            f"{head}\n"
+            f"\n... [{omitted:,} lines omitted from terminal to protect scrollback] ...\n\n"
+            f"{tail}\n\n"
+            f"[Exported Full Output ({len(lines):,} lines / {len(output):,} chars) -> {rel} | parked in {key} (use `/scratch {key} 1 80`)]"
+        )
+
     def run_repl(self, simple_input: bool = False) -> None:
         for stream in (sys.stdout, sys.stderr, sys.stdin):
             try:
@@ -1920,7 +1984,7 @@ class LumosHarnessApp:
                     continue
                 output = self.execute_command(user_input)
                 if output:
-                    print(output)
+                    print(self._format_repl_display(user_input, output))
                     print()
         finally:
             self.dream_engine.stop_background()
