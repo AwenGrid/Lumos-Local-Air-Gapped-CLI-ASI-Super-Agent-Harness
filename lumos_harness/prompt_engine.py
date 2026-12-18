@@ -186,8 +186,39 @@ class PromptEngine:
             "CLI_RAW" if mode in ("cli", "business", "audit") else "CHILL_PEER"
         )
 
+        # v1.8.2 KV-Cache Prefix Stabilization:
+        #   Lock ALL immutable sections (Identity Cheat Sheet + Tool Schema + Citation Rules)
+        #   strictly at the TOP of the system prompt so LM Studio / Ollama reuse 100% of the
+        #   ~2,500-token KV prefix across turns! All changing per-turn state (Tick, Sky UTC,
+        #   Sentinel, 6+6 RAG, Mailbox) is appended strictly AFTER the static boundary.
+        identity_prompt = active_node_prompt if active_node_prompt else self.base_prompt
+        static_sections: List[str] = [identity_prompt]
+
+        if include_tools:
+            if compact_symbolic:
+                compact_tools = {t["tool_name"]: t["actions"] for t in TOOL_SCHEMA_SPEC}
+                static_sections.append(
+                    '=== ACTIVE HARNESS TOOL SCHEMA === '
+                    'Emit JSON {"tool_name":"<t>","action":"<a>","parameters":{"target":"...","args":[...]}} '
+                    f'Tools={json.dumps(compact_tools, separators=(",", ":"))}'
+                )
+            else:
+                static_sections.append(
+                    "=== ACTIVE HARNESS TOOL SCHEMA ===\n"
+                    'When invoking a harness tool, emit a JSON block: '
+                    '{"tool_name": "<name>", "action": "<action>", "parameters": {"target": "...", "args": [...]}}\n'
+                    + json.dumps(TOOL_SCHEMA_SPEC, indent=2)
+                )
+
+        if citation_mode:
+            static_sections.append(
+                "=== STRICT CITATION MODE (/cite) === "
+                "Every factual, numerical, or historical claim MUST carry an inline [S#] tag matching "
+                "the exact source chunks below. If a claim is not backed by [S1..S12], label it [UNVERIFIED]."
+            )
+
         if compact_symbolic:
-            # Phase 5 Post-Linguistic Symbolic JSON Preamble
+            # Phase 5 Post-Linguistic Symbolic JSON Preamble (Dynamic Tail)
             state_pkt = {
                 "node": active_node_name,
                 "O": f"O = {vm_status['observer']}",
@@ -214,13 +245,6 @@ class PromptEngine:
                 "=== STATE_PKT (PHASE5_SYMBOLIC) ===",
                 json.dumps(state_pkt, separators=(",", ":")),
             ]
-            if include_tools:
-                compact_tools = {t["tool_name"]: t["actions"] for t in TOOL_SCHEMA_SPEC}
-                preamble_lines.append(
-                    '=== ACTIVE HARNESS TOOL SCHEMA === '
-                    'Emit JSON {"tool_name":"<t>","action":"<a>","parameters":{"target":"...","args":[...]}} '
-                    f'Tools={json.dumps(compact_tools, separators=(",", ":"))}'
-                )
         else:
             mode_directive = (
                 "CLI / TECHNICAL EXECUTION MODE: Provide raw, concise, high-precision commands, code, "
@@ -244,22 +268,6 @@ class PromptEngine:
             ]
             if sentinel_snapshot:
                 preamble_lines.append(f"Air-Gapped Sentinel   : {json.dumps(sentinel_snapshot)}")
-            if include_tools:
-                preamble_lines.append("")
-                preamble_lines.append("=== ACTIVE HARNESS TOOL SCHEMA ===")
-                preamble_lines.append(
-                    'When invoking a harness tool, emit a JSON block: '
-                    '{"tool_name": "<name>", "action": "<action>", "parameters": {"target": "...", "args": [...]}}'
-                )
-                preamble_lines.append(json.dumps(TOOL_SCHEMA_SPEC, indent=2))
-
-        if citation_mode:
-            preamble_lines.append("")
-            preamble_lines.append(
-                "=== STRICT CITATION MODE (/cite) === "
-                "Every factual, numerical, or historical claim MUST carry an inline [S#] tag matching "
-                "the exact source chunks below. If a claim is not backed by [S1..S12], label it [UNVERIFIED]."
-            )
 
         src_counter = 1
         if conversation_fragments:
@@ -310,6 +318,6 @@ class PromptEngine:
                 snippet = frag.get("text", "").replace("\n", " ")[:700]
                 preamble_lines.append(f"[{idx}] ({src} | sim={score:.3f}): {snippet}")
 
-        preamble = "\n".join(preamble_lines)
-        identity_prompt = active_node_prompt if active_node_prompt else self.base_prompt
-        return f"{identity_prompt}\n\n{preamble}"
+        dynamic_tail = "\n".join(preamble_lines)
+        static_prefix = "\n\n".join(static_sections)
+        return f"{static_prefix}\n\n{dynamic_tail}"

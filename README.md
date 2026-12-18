@@ -56,7 +56,8 @@ A stand-alone, sovereign, CLI-first local AI orchestration harness built for **b
   - **Wardenclyffe 4-Stage Resonant Council (`/council --wardenclyffe`):** Routes through `PRIMARY_CIRCUIT` → `SECONDARY_COIL` → `EXTRA_COIL` → `GROUND` with Null Ledger ($R + I = 0$) & NESS verification, auto-splitting across both GPUs when `node2` is online and rejecting retired constants.
   - **Procedural Skill Synthesis (`dream --synthesize-skills [--strict]`, `skills`, `run-skill`):** Compiles read-only `import lumos` Code Mode macros, AST-audits, seals with **Golay $G_{24}$ + RFC 8439 ChaCha20-Poly1305 + Witness HMAC**, and executes under Pendinium PQI (`p ≡ 1 mod 12`) inside the isolated subprocess.
   - **Schlieren Logic Lattice (`render3d schlieren`), Symbolic Binary Ingest (`research ingest <file> [--vault-sync]`) & Output Budgeter (`budget`):** Pure-stdout UTF-8 $S^3 \times S^7$ field telemetry (0 GUI deps); retarded Green-function + 6-decimal Riemann prime-comb FFT ingestion with overflow-clamped unit quaternions; configurable `35k`/`65k` context guard + `@out_N` auto-export to `sandbox_workspace/exports/`.
-  - **MCP `v1.8.0` & Security Gate S14 (`purple-team s14`):** Scales verification to **`14/14` Security Gates (S1–S14)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`52/52` automated unit tests**.
+  - **MCP `v1.8.2` & Security Gate S14 (`purple-team s14`):** Scales verification to **`14/14` Security Gates (S1–S14)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`55/55` automated unit tests**.
+  - **v1.8.2 Workstation Speed & Streaming Optimizations:** KV-Cache prefix stabilization (`prompt_engine.py`: static identity + tool schema locked at top, dynamic tick/RAG at bottom), live NDJSON/SSE streaming across `node2`, `/duo`, and `/council --wardenclyffe`, parallel RTX 2080 SUPER background Dream Synthesis while chatting on RTX 4070, FAISS `IO_FLAG_MMAP` instant cold boot (`~0.06s`) with Windows-safe writable promotion, dual-GPU smart embedder routing (prefers secondary GPU or multi-threaded CPU), Phone ↔ PC `GET/POST /mailbox` sync, `/auto --json-tools`, and one-command `--load <profile> --dual-gpu` launcher.
 - **Canonical URE-VM, Proofs & Geometric Acceleration:**
   - 8 branch-free Klein-4 opcodes, 4-Channel Parseval Ledger, 370-tick clock with preemptive Tick `360` $O(1)$ `FOLD` intercept before Forbidden State `361` ($19^2$), CCWC2027 `LogQuaternion` arithmetic (`[1e-300, 1e+300]`, 60-product prefix sharing), and hash-chained Provenance Sealing with real measured NVML hardware joules.
   - `HoRPC` tensor-train SVD proof compression + `SPCS` Merkle accumulator + `TFQS` 10D hyperbolic task scheduler.
@@ -103,7 +104,7 @@ python scripts/launch_lumos.py --dream-bg
 # Full Security Gate (S1-S14) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
 python scripts/run_security_and_prod_gates.py
 
-# Full 52-test automated unit & integration suite:
+# Full 55-test automated unit & integration suite:
 python -m unittest discover -s tests -v
 ```
 

@@ -311,12 +311,12 @@ class LumosHarnessApp:
         fragments: List[str],
         matched_keywords: List[str],
     ) -> str:
-        """Auto-weaves a classic Gnostic Engine DREAM INSIGHT paragraph via LM Studio when idle & online."""
-        if self._llm_busy:
-            return ""
-        st = self.swarm.status()
-        if not st.get("lmstudio_online") or not st.get("lmstudio_loaded_models"):
-            return ""
+        """
+        v1.8.2 Zero-Stall Dual-GPU Dream Synthesis:
+          - If secondary RTX 2080 SUPER (`node2` Ollama) is online, runs Dream Synthesis directly
+            on the 2080S in parallel even while the RTX 4070 is busy chatting!
+          - Otherwise uses LM Studio on RTX 4070 when idle & online.
+        """
         node_key = self.nodes.normalize_name(lens_name)
         lens_bias = ", ".join(self.nodes.get_symbolic_bias(node_key)[:10])
         sys_p = (
@@ -329,6 +329,21 @@ class LumosHarnessApp:
         kw_str = ", ".join(matched_keywords[:10])
         frag_blob = "\n\n---\n\n".join(f"Fragment {i+1}: {f[:750]}" for i, f in enumerate(fragments[:5]))
         user_msg = f"Matched Keywords: {kw_str}\n\n{frag_blob}"
+
+        # Fast-lane: offload background dream synthesis to RTX 2080 SUPER (zero stall on RTX 4070 chat)
+        if self._is_node2_ready():
+            try:
+                res2 = self.node2.chat(sys_p, [{"role": "user", "content": user_msg}], stream=False)
+                if res2.get("ok") and res2.get("content"):
+                    return strip_harmony_channel_tags(res2.get("content", ""))
+            except Exception:
+                pass
+
+        if self._llm_busy:
+            return ""
+        st = self.swarm.status()
+        if not st.get("lmstudio_online") or not st.get("lmstudio_loaded_models"):
+            return ""
         self._llm_busy = True
         try:
             res = self.swarm.chat(sys_p, [{"role": "user", "content": user_msg}], stream=False)
@@ -409,10 +424,10 @@ class LumosHarnessApp:
         unread_cnt = len(self.mailbox.inbox(self.active_node, unread_only=True))
 
         return (
-            "\n┌──(lumos_asi_Operational_Harness v1.8)-[Awen Grid]\n"
-            f"├─[⚡] RHF Memory Core v12.0 ({fts_ok} + CMHML v10.0 + Associator + Legacy Quarantine) | Conversations: {conv_cnt:,} | Knowledge: {know_cnt:,} | Private: {priv_cnt:,} (6+6 RAG)\n"
+            "\n┌──(lumos_asi_Operational_Harness v1.8.2)-[Awen Grid]\n"
+            f"├─[⚡] RHF Memory Core v12.0 ({fts_ok} + MMAP + CMHML v10.0 + Associator + Legacy Quarantine) | Conversations: {conv_cnt:,} | Knowledge: {know_cnt:,} | Private: {priv_cnt:,} (6+6 RAG)\n"
             f"├─[⚡] Obsidian Vaults | Knowledge: {v_st['knowledge_vault']['notes']} notes | Private: {v_st['private_vault']['notes']} notes | Relay: {r_st['pending_count']} pending | Mail({self.active_node.upper()}): {unread_cnt} unread\n"
-            f"├─[⚡] v1.8 Resonant Stack | Wardenclyffe 4-Stage Council | Skills Sealed: {sk_cnt} | Schlieren Telemetry | Symbolic Ingest | Budget: {self.budget.cfg.max_context_tokens:,} ctx\n"
+            f"├─[⚡] v1.8.2 Stack | KV-Prefix Locked | Wardenclyffe Stream | Skills: {sk_cnt} | Schlieren | Symbolic Ingest | Budget: {self.budget.cfg.max_context_tokens:,} ctx\n"
             f"├─[⚡] Dual-GPU Twin-Node | Slot A (4070 LM Studio): {loaded_models} | Slot B (2080S Ollama): {n2_label}\n"
             f"├─[⚡] Nodes: {len(self.nodes.list_nodes())} lenses | Active Lens: {self.active_node.upper()} ({self.nodes.get_node_role(self.active_node)})\n"
             f"├─[⚡] Hardware | {gpu_str}\n"
@@ -887,16 +902,40 @@ class LumosHarnessApp:
         st = self.swarm.status()
         if not st.get("lmstudio_online") or not st.get("lmstudio_loaded_models"):
             return f"[Offline Primary Stage Analysis] {user_prompt[:280]} | O=2.50r+1.50i | L=0.99627 | F=i/2"
+        do_stream = bool(self.cfg.inference.get("stream_responses", True)) and sys.stdout.isatty()
+        if do_stream:
+            sys.stdout.write("\n[Wardenclyffe RTX 4070 Stream]\n")
+            sys.stdout.flush()
         self._llm_busy = True
         try:
-            res = self.swarm.chat(sys_prompt, [{"role": "user", "content": user_prompt}], stream=False)
+            res = self.swarm.chat(
+                sys_prompt,
+                [{"role": "user", "content": user_prompt}],
+                stream=do_stream,
+                on_token=(lambda tok: (sys.stdout.write(tok), sys.stdout.flush())) if do_stream else None,
+            )
+            if do_stream:
+                sys.stdout.write("\n")
+                sys.stdout.flush()
             return strip_harmony_channel_tags(res.get("content", "")) if res.get("ok") else res.get("content", "")
         finally:
             self._llm_busy = False
 
     def _wardenclyffe_secondary_llm(self, sys_prompt: str, user_prompt: str) -> str:
         if self._is_node2_ready():
-            res = self.node2.chat(sys_prompt, [{"role": "user", "content": user_prompt}])
+            do_stream = bool(self.cfg.inference.get("stream_responses", True)) and sys.stdout.isatty()
+            if do_stream:
+                sys.stdout.write("\n[Wardenclyffe RTX 2080 SUPER Stream]\n")
+                sys.stdout.flush()
+            res = self.node2.chat(
+                sys_prompt,
+                [{"role": "user", "content": user_prompt}],
+                stream=do_stream,
+                on_token=(lambda tok: (sys.stdout.write(tok), sys.stdout.flush())) if do_stream else None,
+            )
+            if do_stream:
+                sys.stdout.write("\n")
+                sys.stdout.flush()
             if res.get("ok") and res.get("content"):
                 return strip_harmony_channel_tags(res["content"])
         return self._wardenclyffe_primary_llm(sys_prompt, user_prompt)
@@ -925,10 +964,15 @@ class LumosHarnessApp:
         if arb["state"]["fallback_level"] == 2:
             node2_live = False
 
-        sections: List[str] = [
-            f"[TWIN-NODE ROOM v1.8 | {na.upper()} (4070 LM Studio) <-> {nb.upper()} "
+        do_stream = bool(self.cfg.inference.get("stream_responses", True)) and sys.stdout.isatty()
+        header_line = (
+            f"[TWIN-NODE ROOM v1.8.2 | {na.upper()} (4070 LM Studio) <-> {nb.upper()} "
             f"({'2080S Ollama ' + str(self.node2.active_model or 'live') if node2_live else '4070 Zero-VRAM Fallback'}) | rounds={n_rounds}]"
-        ]
+        )
+        sections: List[str] = [header_line]
+        if do_stream:
+            sys.stdout.write(header_line + "\n")
+            sys.stdout.flush()
         transcript = f"ERYDIR: {prompt_text}"
         self.selector.reset()
 
@@ -946,11 +990,22 @@ class LumosHarnessApp:
                 active_node_prompt=pa,
                 sentinel_snapshot=self.sentinel_snapshot,
             ) + f"\n\n[DUO ROOM RULE] You are speaking directly with Erydir and {nb.upper()} (Round {rd}/{n_rounds}). Be concise, grounded, and constructive."
+            if do_stream:
+                sys.stdout.write(f"\n=== Round {rd} | {na.upper()} (RTX 4070 Stream) ===\n")
+                sys.stdout.flush()
             self._llm_busy = True
             try:
-                ra = self.swarm.chat(sys_a, [{"role": "user", "content": transcript}], stream=False)
+                ra = self.swarm.chat(
+                    sys_a,
+                    [{"role": "user", "content": transcript}],
+                    stream=do_stream,
+                    on_token=(lambda tok: (sys.stdout.write(tok), sys.stdout.flush())) if do_stream else None,
+                )
             finally:
                 self._llm_busy = False
+            if do_stream:
+                sys.stdout.write("\n")
+                sys.stdout.flush()
             reply_a = strip_harmony_channel_tags(ra.get("content", "")) if ra.get("ok") else str(ra.get("content", "[Primary LLM offline]"))
             sections.append(f"=== Round {rd} | {na.upper()} (RTX 4070 | {ra.get('model', 'lmstudio')}) ===\n{reply_a}")
             transcript += f"\n\n{na.upper()}: {reply_a}"
@@ -970,7 +1025,18 @@ class LumosHarnessApp:
             ) + f"\n\n[DUO ROOM RULE] You are speaking directly with Erydir and {na.upper()} (Round {rd}/{n_rounds}). Respond to both Erydir and {na.upper()} sharply and concisely."
 
             if node2_live:
-                rb = self.node2.chat(sys_b, [{"role": "user", "content": transcript}])
+                if do_stream:
+                    sys.stdout.write(f"\n=== Round {rd} | {nb.upper()} (RTX 2080 SUPER Ollama Stream) ===\n")
+                    sys.stdout.flush()
+                rb = self.node2.chat(
+                    sys_b,
+                    [{"role": "user", "content": transcript}],
+                    stream=do_stream,
+                    on_token=(lambda tok: (sys.stdout.write(tok), sys.stdout.flush())) if do_stream else None,
+                )
+                if do_stream:
+                    sys.stdout.write("\n")
+                    sys.stdout.flush()
                 if rb.get("ok"):
                     reply_b = strip_harmony_channel_tags(rb.get("content", ""))
                     b_tag = f"RTX 2080 SUPER | Ollama {rb.get('model', 'node2')}"
@@ -980,11 +1046,22 @@ class LumosHarnessApp:
                     reply_b = strip_harmony_channel_tags(rb.get("content", "")) if rb.get("ok") else str(rb.get("content", "[LLM offline]"))
                     b_tag = f"RTX 4070 Fallback | {rb.get('model', 'lmstudio')}"
             else:
+                if do_stream:
+                    sys.stdout.write(f"\n=== Round {rd} | {nb.upper()} (RTX 4070 Zero-VRAM Stream) ===\n")
+                    sys.stdout.flush()
                 self._llm_busy = True
                 try:
-                    rb = self.swarm.chat(sys_b, [{"role": "user", "content": transcript}], stream=False)
+                    rb = self.swarm.chat(
+                        sys_b,
+                        [{"role": "user", "content": transcript}],
+                        stream=do_stream,
+                        on_token=(lambda tok: (sys.stdout.write(tok), sys.stdout.flush())) if do_stream else None,
+                    )
                 finally:
                     self._llm_busy = False
+                if do_stream:
+                    sys.stdout.write("\n")
+                    sys.stdout.flush()
                 reply_b = strip_harmony_channel_tags(rb.get("content", "")) if rb.get("ok") else str(rb.get("content", "[LLM offline]"))
                 b_tag = f"RTX 4070 Zero-VRAM | {rb.get('model', 'lmstudio')}"
 
@@ -999,7 +1076,7 @@ class LumosHarnessApp:
         self.chat_history.append({"role": "user", "content": f"@{na} @{nb} {prompt_text}"})
         full_duo = "\n\n".join(sections)
         self.chat_history.append({"role": "assistant", "content": full_duo[:4000]})
-        return full_duo
+        return "" if do_stream else full_duo
 
     def handle_wardenclyffe_council(
         self,
@@ -1252,6 +1329,7 @@ class LumosHarnessApp:
         approve_writes: bool = False,
         interactive_confirm: bool = False,
         enable_code_mode: bool = False,
+        json_tools: bool = False,
     ) -> str:
         """
         v1.4 WITNESS-Verified Bounded Multi-Step Agentic Loop (`/auto [--approve-writes] [--max-steps N] <task>`):
@@ -1296,7 +1374,7 @@ class LumosHarnessApp:
             if t_note:
                 log_lines.append(t_note)
             self.vm.step_tick("REC_CYC")
-            resp = self.swarm.chat(sys_prompt, loop_msgs, stream=False)
+            resp = self.swarm.chat(sys_prompt, loop_msgs, stream=False, json_mode=json_tools)
             content = strip_harmony_channel_tags(resp["content"]) or resp["content"]
             log_lines.append(f"\n--- Step {step}/{cap} ({resp['model']} | tick {self.vm.state.tick:03d}) ---\n{content}")
             loop_msgs.append({"role": "assistant", "content": content})
@@ -1464,19 +1542,19 @@ class LumosHarnessApp:
 
         if cmd == "help":
             return (
-                "Commands (Lumos ASI Harness v1.8):\n"
-                "  chat <msg> | <freeform>         Hybrid 6+6 RAG chat (FTS5 + FP16 FAISS + CMHML v10.0 + Associator + Legacy Quarantine)\n"
-                "  @<nodeA> @<nodeB> <msg>         Human-Gated Dual-GPU Twin-Node Room (4070 LM Studio + 2080S Ollama, 1 bounded round)\n"
-                "  /duo <A> <B> [--rounds 1..4] <msg>   Bounded Twin-Node dialogue with SelectorAntiLoopGate (zero runaway loops)\n"
-                "  node2 [status|start [model] [--ctx 35000|65000] [--kv q8_0|q4_0] [--lens n]|unload|stop]   RTX 2080 SUPER Ollama UUID-pinned engine\n"
-                "  mail [send <to> <msg>|inbox [node]|read [node]|clear [node]]   Persistent async node-to-node & operator mailbox\n"
+                "Commands (Lumos ASI Harness v1.8.2):\n"
+                "  chat <msg> | <freeform>         Hybrid 6+6 RAG chat (KV-Prefix Locked + MMAP FAISS + FTS5 + CMHML v10.0 + Associator + Legacy Quarantine)\n"
+                "  @<nodeA> @<nodeB> <msg>         Live-Streaming Dual-GPU Twin-Node Room (4070 LM Studio + 2080S Ollama, 1 bounded round)\n"
+                "  /duo <A> <B> [--rounds 1..4] <msg>   Bounded live-streaming Twin-Node dialogue with SelectorAntiLoopGate\n"
+                "  node2 [status|start [model] [--ctx 35000|65000] [--kv q8_0|q4_0] [--lens n]|unload|stop]   RTX 2080 SUPER Ollama UUID-pinned engine (also runs background dreams!)\n"
+                "  mail [send <to> <msg>|inbox [node]|read [node]|clear [node]]   Persistent async node-to-node & Phone<->PC mailbox\n"
                 "  /deep <query>                   2-Hop CMHML recursive threading retrieval + grounded chat\n"
                 "  /code <task>                    Local Code Mode: 1-turn AST-screened Python script via `import lumos` SDK (v1.8)\n"
                 "  paste  (or Ctrl+V)              Read UTF-8 Windows clipboard and send directly\n"
                 "  /lens [node|list]               Switch active Awen Grid node lens (0 extra VRAM)\n"
-                "  /council [--wardenclyffe] [--threshold 0.99627] [--out <f>] [--nodes a,b,c] [--save] <q>   Wardenclyffe 4-stage / Zero-VRAM council\n"
+                "  /council [--wardenclyffe] [--threshold 0.99627] [--out <f>] [--nodes a,b,c] [--save] <q>   Live-streaming Wardenclyffe 4-stage / Zero-VRAM council\n"
                 "  /cite <query>                   Strict inline [S1..S12] citation mode\n"
-                "  /auto [--approve-writes] [--code-mode] [--max-steps N] <task>  WITNESS + Anti-Loop Selector + 🜂🜄🜁🜃 Dual-Pole coding loop\n"
+                "  /auto [--approve-writes] [--code-mode] [--json-tools] [--max-steps N] <task>  WITNESS + Anti-Loop Selector + 🜂🜄🜁🜃 Dual-Pole coding loop\n"
                 "  /rollback                       Restore sandbox files from pre-`/auto` snapshot\n"
                 "  /scratch [@out_N [start] [end]] Inspect parked large tool outputs (>200 lines) & `sandbox_workspace/exports/`\n"
                 "  /save <name> | /fork <name> | /load <name> | /sessions   Git-style conversation/VM branching\n"
@@ -1500,7 +1578,7 @@ class LumosHarnessApp:
                 "  vm [status|witness|alias <LEGACY_OP>|provenance|step <OPCODE>|reflect]\n"
                 "  purple-team [s9|s10|s11|s12|s13|s14] | sbom | forensic <topic>   RAG-poisoning & S9–S14 fuzzers, SBOM, forensic audit\n"
                 "  validate [phase5|m10] | mode [chill|cli|business] | status [--gpu-telemetry] | exit\n"
-                "  Launch flags (scripts/launch_lumos.py): --dream-bg | --pocket-sync | --mcp | --sentinel <f> | --sentinel-dir <d> | --compact-private"
+                "  Launch flags (scripts/launch_lumos.py): --load <bonsai|...> | --dual-gpu [--node2-model gemma4:e4b] | --dream-bg | --pocket-sync | --mcp | --sentinel <f> | --sentinel-dir <d> | --compact-private"
             )
 
         if cmd == "/duo":
@@ -1744,9 +1822,10 @@ class LumosHarnessApp:
 
         if cmd == "/auto":
             if not raw_rest:
-                return "Usage: /auto [--approve-writes] [--code-mode] [--max-steps N] <task description>"
+                return "Usage: /auto [--approve-writes] [--code-mode] [--json-tools] [--max-steps N] <task description>"
             approve_w = False
             cm_flag = False
+            jt_flag = False
             m_steps: Optional[int] = None
             t_tokens: List[str] = []
             i = 0
@@ -1756,13 +1835,15 @@ class LumosHarnessApp:
                     approve_w = True; i += 1; continue
                 if tok == "--code-mode":
                     cm_flag = True; i += 1; continue
+                if tok == "--json-tools":
+                    jt_flag = True; i += 1; continue
                 if tok == "--max-steps" and i + 1 < len(rest) and rest[i + 1].isdigit():
                     m_steps = int(rest[i + 1]); i += 2; continue
                 t_tokens.append(tok); i += 1
             task_str = " ".join(t_tokens).strip()
             if not task_str:
-                return "Usage: /auto [--approve-writes] [--code-mode] [--max-steps N] <task description>"
-            return self.handle_auto_loop(task_str, max_steps=m_steps, approve_writes=approve_w, interactive_confirm=True, enable_code_mode=cm_flag)
+                return "Usage: /auto [--approve-writes] [--code-mode] [--json-tools] [--max-steps N] <task description>"
+            return self.handle_auto_loop(task_str, max_steps=m_steps, approve_writes=approve_w, interactive_confirm=True, enable_code_mode=cm_flag, json_tools=jt_flag)
 
         if cmd == "files":
             sub = rest[0].lower() if rest else "list"
@@ -1866,7 +1947,7 @@ class LumosHarnessApp:
             if "--gpu-telemetry" in rest or "--asymmetric" in rest:
                 return json.dumps(
                     {
-                        "version": "1.8.0",
+                        "version": "1.8.2",
                         "asymmetric_arbitrator": self.gpu_arbitrator.evaluate(),
                         "node2_ollama": self.node2.status(),
                         "budget": self.budget.status(),
@@ -1875,7 +1956,7 @@ class LumosHarnessApp:
                 )
             return json.dumps(
                 {
-                    "version": "1.8.0",
+                    "version": "1.8.2",
                     "active_node": self.active_node,
                     "active_role": self.nodes.get_node_role(self.active_node),
                     "vaults": self.vaults.status(),
@@ -2374,7 +2455,7 @@ class LumosHarnessApp:
                 pass
 
         print(self.banner())
-        print("Type `help` for v1.8 commands (`@nodeA @nodeB`, `/duo`, `node2`, `mail`, `/council --wardenclyffe`, `dream --synthesize-skills`, `skills`, `render3d schlieren`, `research ingest`, `budget`, `purple-team s14`), `paste`/`Ctrl+V`, or talk directly.\n")
+        print("Type `help` for v1.8.2 commands (`@nodeA @nodeB`, `/duo`, `node2`, `mail`, `/council --wardenclyffe`, `dream --synthesize-skills`, `skills`, `render3d schlieren`, `research ingest`, `budget`, `/auto --json-tools`, `purple-team s14`), `paste`/`Ctrl+V`, or talk directly.\n")
 
         session = None
         if not simple_input:

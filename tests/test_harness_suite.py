@@ -256,7 +256,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         from lumos_harness.mcp_server import LumosStdioMCPServer
         srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
         init_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.8.0")
+        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.8.2")
         list_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertGreaterEqual(len(list_r["result"]["tools"]), 6)
         call_r = srv.handle_jsonrpc_message({
@@ -1037,16 +1037,93 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             s14 = run_security_gate_s14_fuzzer(app)
             self.assertTrue(s14["all_passed"], msg=json.dumps(s14, indent=2))
             self.assertEqual(s14["passed"], 6)
-            self.assertIn("v1.8", app.banner())
+            self.assertIn("v1.8.2", app.banner())
             help_txt = app.execute_command("help")
-            self.assertIn("Lumos ASI Harness v1.8", help_txt)
+            self.assertIn("Lumos ASI Harness v1.8.2", help_txt)
             self.assertIn("node2", help_txt)
             self.assertIn("--wardenclyffe", help_txt)
+            self.assertIn("--json-tools", help_txt)
             self.assertIn("render3d", help_txt)
             self.assertIn("purple-team", help_txt)
         finally:
             if app.memory.fts5:
                 app.memory.fts5.close()
+
+    def test_52_v182_kv_cache_prefix_stability_across_ticks(self):
+        pe = PromptEngine(self.cfg)
+        vm = UREVM()
+        p1 = pe.build_system_prompt(vm, mode="chill", include_tools=True)
+        vm.step_tick("FOLD")
+        vm.step_tick("OBS_EVAL")
+        p2 = pe.build_system_prompt(
+            vm,
+            mode="chill",
+            include_tools=True,
+            knowledge_fragments=[{"text": "Different RAG chunk on turn 2", "score": 0.91, "metadata": {"file": "paper.pdf"}}],
+        )
+        marker = "=== STATE_PKT (PHASE5_SYMBOLIC) ==="
+        self.assertIn(marker, p1)
+        self.assertIn(marker, p2)
+        prefix1 = p1.split(marker, 1)[0]
+        prefix2 = p2.split(marker, 1)[0]
+        # Static prefix (Cheat Sheet + Tool Schema) MUST be byte-for-byte identical across turns for KV-cache reuse!
+        self.assertEqual(prefix1, prefix2)
+        self.assertIn("ACTIVE HARNESS TOOL SCHEMA", prefix1)
+
+    def test_53_v182_faiss_mmap_fast_boot_and_safe_write_promotion(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = MemoryBridgeDaemon(td, sectors=["private", "shared"], use_fallback_encoder=True, lazy_encoder=False, enable_fts5=True)
+            b.append_entry("shared", "Mmap verification entry 1", {"src": "t53"}, flush_now=True)
+            st = b.stats()
+            self.assertEqual(st["encoder_device"], "fallback_hash_cpu")
+            self.assertIn("mmap_sectors", st)
+            # Simulate mmap sector promotion on write without losing data
+            b._mmap_sectors.add("shared")
+            b.append_entry("shared", "Mmap promoted entry 2", {"src": "t53"}, flush_now=True)
+            self.assertNotIn("shared", b._mmap_sectors)
+            self.assertEqual(b.stats()["sectors"]["shared"]["faiss_vectors"], 2)
+            b.close()
+
+    def test_54_v182_pocket_sync_mailbox_roundtrip_and_node2_stream_signature(self):
+        import inspect
+        import urllib.request
+        from lumos_harness.dual_gpu_nodes import NodeMailbox, SecondaryOllamaNode
+        from lumos_harness.pocket_sync import PocketLanSyncServer
+
+        sig = inspect.signature(SecondaryOllamaNode.chat)
+        self.assertIn("stream", sig.parameters)
+        self.assertIn("on_token", sig.parameters)
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            mem = MemoryBridgeDaemon(p / "mem", use_fallback_encoder=True, lazy_encoder=True)
+            mb = NodeMailbox(p / "mailbox.jsonl")
+            srv = PocketLanSyncServer(mem, p / "exp", bind_host="127.0.0.1", port=0, psk_token="v182_tok", mailbox=mb)
+            info = srv.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                req_post = urllib.request.Request(
+                    f"{info['url']}/mailbox",
+                    data=json.dumps({"from": "pocket", "to": "tesla", "body": "v1.8.2 mailbox check"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Lumos-Sync-Token": "v182_tok"},
+                    method="POST",
+                )
+                with opener.open(req_post, timeout=5) as r:
+                    d1 = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(d1["ok"])
+                req_get = urllib.request.Request(
+                    f"{info['url']}/mailbox?to=tesla",
+                    headers={"X-Lumos-Sync-Token": "v182_tok"},
+                    method="GET",
+                )
+                with opener.open(req_get, timeout=5) as r:
+                    d2 = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(d2["ok"])
+                self.assertEqual(d2["count"], 1)
+                self.assertEqual(d2["messages"][0]["body"], "v1.8.2 mailbox check")
+            finally:
+                srv.stop()
+                mem.close()
 
 
 if __name__ == "__main__":

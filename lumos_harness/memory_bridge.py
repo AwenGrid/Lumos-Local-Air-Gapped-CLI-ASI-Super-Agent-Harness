@@ -208,6 +208,8 @@ class MemoryBridgeDaemon:
 
         self._lock = threading.RLock()
         self._encoder: Optional[Any] = None
+        self.encoder_device: str = "uninitialized"
+        self._mmap_sectors: set[str] = set()
         self._dirty_counts: Dict[str, int] = {s: 0 for s in self.sectors}
         self.indices: Dict[str, Any] = {}
         self.ledgers: Dict[str, List[Dict[str, Any]]] = {}
@@ -227,6 +229,7 @@ class MemoryBridgeDaemon:
             return self._encoder
         if self.use_fallback_encoder:
             self._encoder = _DeterministicFallbackEncoder(self.dim)
+            self.encoder_device = "fallback_hash_cpu"
             return self._encoder
         try:
             import torch  # type: ignore
@@ -234,21 +237,45 @@ class MemoryBridgeDaemon:
 
             chosen_dev = self.device
             if chosen_dev is None and torch.cuda.is_available():
-                # Preserves VRAM Auto-Guard: only place bge-large on CUDA if >= 1.5 GiB free
+                # v1.8.2 Dual-GPU Smart Embedder Routing:
+                #   Prefer secondary GPU (e.g. RTX 2080 SUPER) with >= 1.5 GiB free so bge-large (~670 MB FP16)
+                #   never competes with the primary RTX 4070's LLM KV cache! Fall back to primary GPU if >= 2.5 GiB
+                #   free, otherwise fast multi-threaded 5800X3D CPU.
                 try:
-                    free_b, _ = torch.cuda.mem_get_info(0)
-                    chosen_dev = "cuda:0" if free_b >= int(1.5 * (1024 ** 3)) else "cpu"
+                    n_gpus = torch.cuda.device_count()
+                    candidates: List[Tuple[int, int, str]] = []
+                    for dev_i in range(n_gpus):
+                        free_b, _ = torch.cuda.mem_get_info(dev_i)
+                        dname = torch.cuda.get_device_name(dev_i).upper()
+                        # Priority 0 = secondary GPU (2080 / non-4070), Priority 1 = primary 4070
+                        prio = 1 if ("4070" in dname and n_gpus > 1) else 0
+                        min_req = int((2.5 if prio == 1 else 1.5) * (1024 ** 3))
+                        if free_b >= min_req:
+                            candidates.append((prio, -free_b, f"cuda:{dev_i}"))
+                    if candidates:
+                        candidates.sort()
+                        chosen_dev = candidates[0][2]
+                    else:
+                        chosen_dev = "cpu"
                 except Exception:
                     chosen_dev = "cpu"
-            model_kwargs = {"torch_dtype": torch.float16} if (chosen_dev and chosen_dev.startswith("cuda")) else {}
+            if not chosen_dev or chosen_dev == "cpu":
+                chosen_dev = "cpu"
+                try:
+                    torch.set_num_threads(min(8, os.cpu_count() or 8))
+                except Exception:
+                    pass
+            model_kwargs = {"torch_dtype": torch.float16} if chosen_dev.startswith("cuda") else {}
             self._encoder = SentenceTransformer(
                 self.embedding_model_name,
-                device=chosen_dev or "cpu",
+                device=chosen_dev,
                 model_kwargs=model_kwargs,
             )
+            self.encoder_device = chosen_dev
         except Exception as exc:
             print(f"[MemoryBridge Warning] Could not load '{self.embedding_model_name}' ({exc}); using deterministic 1024d fallback.")
             self._encoder = _DeterministicFallbackEncoder(self.dim)
+            self.encoder_device = "fallback_hash_cpu"
         return self._encoder
 
     def _jsonl_path(self, sector: str) -> Path:
@@ -275,6 +302,20 @@ class MemoryBridgeDaemon:
             arr = arr.reshape(1, -1)
         return arr
 
+    def _ensure_writable_index(self, sector: str) -> None:
+        """Promotes a read-only IO_FLAG_MMAP FAISS index to writable RAM before mutation (Windows lock-safe)."""
+        if faiss is None or sector not in self._mmap_sectors:
+            return
+        import gc
+        ipath = self._index_path(sector)
+        self.indices[sector] = None
+        self._mmap_sectors.discard(sector)
+        gc.collect()
+        if ipath.exists():
+            self.indices[sector] = faiss.read_index(str(ipath))
+        else:
+            self.indices[sector] = _create_faiss_index(self.dim, use_fp16=self.use_fp16_index)
+
     def _load_and_repair_sectors(self) -> Dict[str, Dict[str, int]]:
         report: Dict[str, Dict[str, int]] = {}
         with self._lock:
@@ -297,14 +338,34 @@ class MemoryBridgeDaemon:
                 jsonl_count = len(entries)
 
                 if faiss is not None:
+                    use_mmap = (
+                        ipath.exists()
+                        and sector != "private"
+                        and ipath.stat().st_size >= 4 * 1024 * 1024
+                        and hasattr(faiss, "IO_FLAG_MMAP")
+                    )
                     if ipath.exists():
-                        index = faiss.read_index(str(ipath))
+                        if use_mmap:
+                            try:
+                                index = faiss.read_index(str(ipath), faiss.IO_FLAG_MMAP | faiss.IO_FLAG_READ_ONLY)
+                                self._mmap_sectors.add(sector)
+                            except Exception:
+                                index = faiss.read_index(str(ipath))
+                                self._mmap_sectors.discard(sector)
+                        else:
+                            index = faiss.read_index(str(ipath))
+                            self._mmap_sectors.discard(sector)
                     else:
                         index = _create_faiss_index(self.dim, use_fp16=self.use_fp16_index)
+                        self._mmap_sectors.discard(sector)
                     faiss_count = int(index.ntotal)
 
                     repaired = 0
                     if faiss_count < jsonl_count:
+                        if sector in self._mmap_sectors:
+                            self.indices[sector] = index
+                            self._ensure_writable_index(sector)
+                            index = self.indices[sector]
                         lag = jsonl_count - faiss_count
                         print(f"[Repair] '{sector}': FAISS behind JSONL ({faiss_count} < {jsonl_count}). Patching {lag} embeddings...")
                         missing_texts = [e.get("text", "") for e in entries[faiss_count:]]
@@ -313,6 +374,11 @@ class MemoryBridgeDaemon:
                         self._write_index_atomic(index, ipath)
                         repaired = lag
                     elif faiss_count > jsonl_count:
+                        if sector in self._mmap_sectors:
+                            import gc
+                            del index
+                            self._mmap_sectors.discard(sector)
+                            gc.collect()
                         index = _create_faiss_index(self.dim, use_fp16=self.use_fp16_index)
                         if jsonl_count > 0:
                             all_vecs = self._encode_batch([e.get("text", "") for e in entries])
@@ -362,6 +428,8 @@ class MemoryBridgeDaemon:
                     "vectors": n,
                     "size_mb": round(old_bytes / (1024 * 1024), 2),
                 }
+            self._ensure_writable_index(sector)
+            idx = self.indices.get(sector)
             new_idx = _create_faiss_index(self.dim, use_fp16=True)
             if n > 0:
                 # Reconstruct in streaming 8192-vector chunks to keep temporary RAM tiny (~32 MB)
@@ -425,6 +493,7 @@ class MemoryBridgeDaemon:
                 self.fts5.append_one(sector, new_idx, text, meta)
 
             if faiss is not None and self.indices[sector] is not None:
+                self._ensure_writable_index(sector)
                 self.indices[sector].add(vec)
                 self._dirty_counts[sector] = self._dirty_counts.get(sector, 0) + 1
                 if flush_now or self._dirty_counts[sector] >= self.flush_interval:
@@ -458,6 +527,7 @@ class MemoryBridgeDaemon:
                     self.ledgers[sector].append(entry)
 
             if faiss is not None and self.indices[sector] is not None:
+                self._ensure_writable_index(sector)
                 self.indices[sector].add(vecs)
                 self.flush(sector)
             else:
@@ -769,14 +839,19 @@ class MemoryBridgeDaemon:
         with self._lock:
             targets = [sector] if sector else list(self.sectors)
             for s in targets:
+                if s in self._mmap_sectors:
+                    continue
                 idx = self.indices.get(s)
-                if idx is not None:
+                if idx is not None and (self._dirty_counts.get(s, 0) > 0 or not self._index_path(s).exists()):
                     self._write_index_atomic(idx, self._index_path(s))
                     self._dirty_counts[s] = 0
 
     def close(self) -> None:
-        """Flushes FAISS indices and closes SQLite FTS5 handle cleanly (Windows lock-safe)."""
+        """Flushes dirty FAISS indices and releases mmap + SQLite FTS5 handles cleanly."""
         self.flush()
+        with self._lock:
+            self.indices.clear()
+            self._mmap_sectors.clear()
         if self.fts5 is not None:
             self.fts5.close()
 
@@ -826,6 +901,8 @@ class MemoryBridgeDaemon:
             out: Dict[str, Any] = {
                 "base_dir": str(self.base_dir),
                 "embedding_model": self.embedding_model_name,
+                "encoder_device": self.encoder_device,
+                "mmap_sectors": sorted(self._mmap_sectors),
                 "dim": self.dim,
                 "faiss_available": faiss is not None,
                 "fp16_storage_default": self.use_fp16_index,

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """
-Main CLI Entry Point for the Awen Grid Lumos ASI All-Purpose Super-Agent Harness (v1.2).
+Main CLI Entry Point for the Awen Grid Lumos ASI All-Purpose Super-Agent Harness (v1.8.2).
 
 Usage:
+  py -3.11 scripts/launch_lumos.py --load bonsai --dual-gpu --dream-bg
+  py -3.11 scripts/launch_lumos.py --load bonsai --pocket-sync
   py -3.11 scripts/launch_lumos.py --dream-bg
   py -3.11 scripts/launch_lumos.py --mcp
   py -3.11 scripts/launch_lumos.py --compact-private [--no-llm] [--compact-profile nano]
@@ -28,9 +30,13 @@ from lumos_harness.config import HarnessConfig
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Launch the Awen Grid Lumos ASI Super-Agent Harness (v1.2).")
+    parser = argparse.ArgumentParser(description="Launch the Awen Grid Lumos ASI Super-Agent Harness (v1.8.2).")
     parser.add_argument("--config", type=str, default=None, help="Optional custom swarm_config.json path.")
     parser.add_argument("--cmd", type=str, default=None, help="Run a single non-interactive command and exit.")
+    parser.add_argument("--load", type=str, default=None, help="One-command startup: auto-start LM Studio & load profile (e.g. bonsai, gemma4_12b, code_security).")
+    parser.add_argument("--dual-gpu", action="store_true", help="Auto-start UUID-pinned secondary Ollama node2 on RTX 2080 SUPER.")
+    parser.add_argument("--node2-model", type=str, default="gemma4:e4b", help="Secondary GPU Ollama model for --dual-gpu (default gemma4:e4b).")
+    parser.add_argument("--node2-ctx", type=int, default=35000, help="Secondary GPU context window for --dual-gpu (default 35000).")
     parser.add_argument("--dream-bg", action="store_true", help="Enable background Autonomous Dream Cycle thread.")
     parser.add_argument("--fallback-encoder", action="store_true", help="Use offline 1024d hash encoder instead of bge-large.")
     parser.add_argument("--simple-input", action="store_true", help="Use native terminal input() for unrestricted copy/paste.")
@@ -67,6 +73,20 @@ def main() -> int:
     if app.pocket_sync_server is not None:
         info = app.pocket_sync_server.pairing_info()
         print(f"[Pocket Sync Active] URL: {info['url']} | Pairing Token: {info['pairing_token']} (RFC 1918 LAN only)")
+
+    if args.load:
+        prof = args.load.strip().lower()
+        if prof in app.swarm.models_cfg:
+            print(f"[Auto-Load] Starting LM Studio & loading profile `{prof}`...")
+            ok_l, msg_l = app.swarm.lms_load_profile(prof)
+            print(f"[Auto-Load {'OK' if ok_l else 'WARN'}] {msg_l}")
+        else:
+            print(f"[Auto-Load WARN] Unknown profile `{prof}`. Available: {list(app.swarm.models_cfg.keys())}")
+
+    if args.dual_gpu:
+        print(f"[Dual-GPU] Starting UUID-pinned secondary Ollama node2 (`{args.node2_model}` @ {args.node2_ctx:,} ctx)...")
+        n2_res = app.node2.start(model=args.node2_model, num_ctx=args.node2_ctx)
+        print(f"[Dual-GPU {'OK' if n2_res.get('ok') else 'WARN'}] {n2_res.get('model') or n2_res.get('error')}")
 
     try:
         if args.compact_private:

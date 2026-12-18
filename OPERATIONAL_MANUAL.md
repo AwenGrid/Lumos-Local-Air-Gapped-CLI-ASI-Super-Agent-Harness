@@ -102,7 +102,8 @@ Inside `LUMOS_CLI [000/370 | chill]>`:
 - **Wardenclyffe 4-Stage Resonant Council (`wardenclyffe_council.py`):** `/council --wardenclyffe [--threshold 0.99627] [--out report.json] [--save] <query>` runs `PRIMARY_CIRCUIT` → `SECONDARY_COIL` → `EXTRA_COIL` → `GROUND` with Null Ledger ($R + I = 0$) verification and automatic dual-GPU split when `node2` is online.
 - **Procedural Skill Synthesis (`skill_compiler.py`):** `dream --synthesize-skills [--strict] [--threshold 0.85]` compiles AST-verified read-only `import lumos` macros sealed with Golay $G_{24}$ + RFC 8439 ChaCha20-Poly1305 + Witness HMAC inside `sandbox_workspace/skills/`; execute via `skills` / `run-skill <name>` under Pendinium PQI (`p ≡ 1 mod 12`).
 - **Schlieren Telemetry (`schlieren_telemetry.py`) & Symbolic Ingestion (`symbolic_ingest.py`):** `render3d schlieren [--frames N] [--width 48]` renders pure-stdout UTF-8 $S^3 \times S^7$ field cross-sections (zero GUI deps); `research ingest <sandbox_file> [--vault-sync]` runs retarded Green-function + 6-decimal Riemann prime-comb FFT ingestion with overflow-clamped unit quaternions.
-- **Output Budgeting (`output_budget.py`) & Gate S14 (`purple-team s14`):** `budget status` / `budget set --max-context-tokens 65000 --auto-summary-trigger 0.85` protects scrollback and context windows via automatic `sandbox_workspace/exports/` + `@out_N` parking; `mcp_server.py` bumps to `1.8.0`.
+- **Output Budgeting (`output_budget.py`) & Gate S14 (`purple-team s14`):** `budget status` / `budget set --max-context-tokens 65000 --auto-summary-trigger 0.85` protects scrollback and context windows via automatic `sandbox_workspace/exports/` + `@out_N` parking; `mcp_server.py` bumps to `1.8.2`.
+- **v1.8.2 Cutting-Edge Workstation Optimizations:** KV-cache prefix stabilization (immutable identity + tool schema locked at top for 3×–5× lower turn-2+ TTFT), live NDJSON/SSE streaming for `node2`/`/duo`/`/council --wardenclyffe`, zero-stall parallel background dreaming on secondary GPU, FAISS `IO_FLAG_MMAP` instant cold boot with safe writable promotion, smart secondary-GPU / multi-threaded CPU embedder routing, Phone ↔ PC `GET/POST /mailbox` sync, `/auto --json-tools`, and one-command `launch_lumos.py --load bonsai --dual-gpu`.
 
 ---
 
@@ -112,6 +113,6 @@ Inside `LUMOS_CLI [000/370 | chill]>`:
 # Full Security Gate (S1-S14) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6):
 python scripts/run_security_and_prod_gates.py
 
-# Full Automated Unit & Integration Suite (52/52):
+# Full Automated Unit & Integration Suite (55/55):
 python -m unittest discover -s tests -v
 ```

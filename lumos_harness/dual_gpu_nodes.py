@@ -355,8 +355,10 @@ class SecondaryOllamaNode:
         messages: List[Dict[str, str]],
         temperature: float = 0.25,
         timeout: int = 180,
+        stream: bool = False,
+        on_token: Optional[Any] = None,
     ) -> Dict[str, Any]:
-        """Sends a chat turn to the secondary GPU Ollama node."""
+        """Sends a chat turn to the secondary GPU Ollama node (supports live NDJSON token streaming)."""
         if not self.is_online():
             return {"ok": False, "error": "Secondary Ollama node offline."}
         running = self.running_models()
@@ -368,23 +370,46 @@ class SecondaryOllamaNode:
             return {"ok": False, "error": "No model loaded on secondary Ollama node."}
 
         full_msgs = [{"role": "system", "content": system_prompt}] + messages
+        payload = {
+            "model": model_id,
+            "messages": full_msgs,
+            "stream": bool(stream),
+            "keep_alive": "30m",
+            "options": {
+                "temperature": temperature,
+                "num_ctx": self.num_ctx,
+            },
+        }
         try:
-            res = self._http(
-                "/api/chat",
-                payload={
-                    "model": model_id,
-                    "messages": full_msgs,
-                    "stream": False,
-                    "keep_alive": "30m",
-                    "options": {
-                        "temperature": temperature,
-                        "num_ctx": self.num_ctx,
-                    },
-                },
-                timeout=timeout,
+            if not stream:
+                res = self._http("/api/chat", payload=payload, timeout=timeout)
+                content = str(res.get("message", {}).get("content", "")).strip()
+                return {"ok": True, "backend": "ollama_node2", "model": model_id, "content": content}
+
+            req = urllib.request.Request(
+                f"{self.ollama_url}/api/chat",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
             )
-            content = str(res.get("message", {}).get("content", "")).strip()
-            return {"ok": True, "backend": "ollama_node2", "model": model_id, "content": content}
+            parts: List[str] = []
+            with self._opener().open(req, timeout=timeout) as resp:
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line:
+                        continue
+                    try:
+                        chunk = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    tok = str(chunk.get("message", {}).get("content", ""))
+                    if tok:
+                        parts.append(tok)
+                        if on_token is not None:
+                            on_token(tok)
+                    if chunk.get("done"):
+                        break
+            return {"ok": True, "backend": "ollama_node2", "model": model_id, "content": "".join(parts).strip()}
         except Exception as exc:
             return {"ok": False, "backend": "ollama_node2", "model": model_id, "error": str(exc)}
 

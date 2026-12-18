@@ -262,6 +262,7 @@ class ModelSwarmRouter:
         stream: Optional[bool] = None,
         on_token: Optional[Any] = None,
         on_thinking: Optional[Any] = None,
+        json_mode: bool = False,
     ) -> Dict[str, Any]:
         last_user = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
         selected_profile = self.classify_profile(last_user, explicit_profile=profile)
@@ -279,6 +280,7 @@ class ModelSwarmRouter:
                 stream=bool(eff_stream),
                 on_token=on_token,
                 on_thinking=on_thinking,
+                json_mode=json_mode,
             )
         return self._chat_ollama(selected_profile, m_cfg, system_prompt, messages)
 
@@ -292,6 +294,7 @@ class ModelSwarmRouter:
         stream: bool = False,
         on_token: Optional[Any] = None,
         on_thinking: Optional[Any] = None,
+        json_mode: bool = False,
     ) -> Dict[str, Any]:
         model_id = self.resolve_loaded_model_id(profile)
         if not model_id:
@@ -311,7 +314,7 @@ class ModelSwarmRouter:
                 }
 
         full_messages = [{"role": "system", "content": system_prompt}] + messages
-        payload = {
+        payload: Dict[str, Any] = {
             "model": model_id,
             "messages": full_messages,
             "temperature": m_cfg.get("temperature", 0.2),
@@ -319,6 +322,8 @@ class ModelSwarmRouter:
             "max_tokens": max_tokens,
             "stream": stream,
         }
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
         try:
             if not stream:
                 res = self._http_json(f"{self.lmstudio_url}/chat/completions", payload=payload)
