@@ -235,10 +235,10 @@ class LumosHarnessApp:
         self.gpu_arbitrator = AsymmetricGPUArbitrator(self.hw)
         sec_model_cfg = self.cfg.inference.get("models", {}).get("gemma4_e4b", {})
         self.node2 = SecondaryOllamaNode(
-            ollama_url=str(self.cfg.inference.get("ollama_base_url", "http://127.0.0.1:11434")),
+            ollama_url=str(self.cfg.inference.get("node2_ollama_url", "http://127.0.0.1:11435")),
             default_model=str(sec_model_cfg.get("ollama_id", "gemma4:e4b")),
             default_ctx=int(sec_model_cfg.get("num_ctx", 35000)),
-            kv_cache_type=str(sec_model_cfg.get("kv_cache_type", "q8_0")),
+            kv_cache_type=str(sec_model_cfg.get("kv_cache_type", "q4_0")),
         )
         self.mailbox = NodeMailbox(self.cfg.resolve_path("memory_dir") / "mailbox.jsonl")
         self.skill_compiler = ProceduralSkillCompiler(self.sandbox.workdir / "skills")

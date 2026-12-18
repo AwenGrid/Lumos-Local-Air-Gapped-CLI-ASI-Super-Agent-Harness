@@ -179,10 +179,10 @@ class SecondaryOllamaNode:
 
     def __init__(
         self,
-        ollama_url: str = "http://127.0.0.1:11434",
+        ollama_url: str = "http://127.0.0.1:11435",
         default_model: str = "gemma4:e4b",
         default_ctx: int = 35_000,
-        kv_cache_type: str = "q8_0",
+        kv_cache_type: str = "q4_0",
         preferred_gpu_substr: str = "2080",
     ):
         self.ollama_url = validate_sovereign_endpoint(ollama_url, allow_remote=False)
@@ -249,16 +249,22 @@ class SecondaryOllamaNode:
             self.num_ctx = max(4_096, min(65_536, int(num_ctx)))
         if kv_cache_type in ("q8_0", "q4_0", "f16"):
             self.kv_cache_type = kv_cache_type
+        elif self.num_ctx >= 32_000:
+            # Keep 35k-65k KV cache cleanly inside 8 GB secondary GPU VRAM
+            self.kv_cache_type = "q4_0"
         if lens:
             self.bound_lens = lens.strip().lower()
 
         gpu_info = select_secondary_gpu_uuid(self.preferred_gpu_substr)
         started_daemon = False
         if not self.is_online():
+            from urllib.parse import urlparse
+            parsed_u = urlparse(self.ollama_url)
+            host_port = f"{parsed_u.hostname or '127.0.0.1'}:{parsed_u.port or 11435}"
             env = os.environ.copy()
             if gpu_info:
                 env["CUDA_VISIBLE_DEVICES"] = gpu_info["uuid"]
-            env["OLLAMA_HOST"] = "127.0.0.1:11434"
+            env["OLLAMA_HOST"] = host_port
             env["OLLAMA_FLASH_ATTENTION"] = "1"
             env["OLLAMA_KV_CACHE_TYPE"] = self.kv_cache_type
             env["OLLAMA_MAX_LOADED_MODELS"] = "1"
@@ -278,7 +284,7 @@ class SecondaryOllamaNode:
                     break
                 time.sleep(0.5)
             if not self.is_online():
-                return {"ok": False, "error": "Headless `ollama serve` did not become ready on 127.0.0.1:11434."}
+                return {"ok": False, "error": f"Headless `ollama serve` did not become ready on {host_port}."}
 
         installed = self.list_models()
         if installed and not any(target_model in m for m in installed):

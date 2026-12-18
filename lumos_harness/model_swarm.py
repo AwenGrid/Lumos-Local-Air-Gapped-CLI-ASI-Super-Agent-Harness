@@ -166,7 +166,14 @@ class ModelSwarmRouter:
         if not lms_bin:
             return (False, "LM Studio server offline and `lms` CLI not found on PATH.")
         try:
-            proc = subprocess.run([lms_bin, "server", "start"], capture_output=True, text=True, timeout=15)
+            proc = subprocess.run(
+                [lms_bin, "server", "start"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=15,
+            )
             if proc.returncode == 0:
                 return (True, f"Started LM Studio server via `lms server start` ({self.lmstudio_url})")
             return (False, f"`lms server start` failed: {proc.stderr.strip() or proc.stdout.strip()}")
@@ -222,7 +229,14 @@ class ModelSwarmRouter:
             return (False, msg)
 
         if unload_others:
-            subprocess.run([lms_bin, "unload", "--all"], capture_output=True, text=True, timeout=20)
+            subprocess.run(
+                [lms_bin, "unload", "--all"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=20,
+            )
 
         target_cfg = self.models_cfg[profile]
         model_hint = target_cfg["lmstudio_id"]
@@ -232,6 +246,8 @@ class ModelSwarmRouter:
                 [lms_bin, "load", model_hint, "--context-length", num_ctx, "-y"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=90,
             )
             if proc.returncode == 0:
@@ -246,7 +262,14 @@ class ModelSwarmRouter:
         if not lms_bin:
             return "lms CLI unavailable; nothing unloaded."
         try:
-            proc = subprocess.run([lms_bin, "unload", "--all"], capture_output=True, text=True, timeout=20)
+            proc = subprocess.run(
+                [lms_bin, "unload", "--all"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=20,
+            )
             return proc.stdout.strip() or "Unloaded all LM Studio models from VRAM."
         except Exception as e:
             return f"Unload warning: {e}"
