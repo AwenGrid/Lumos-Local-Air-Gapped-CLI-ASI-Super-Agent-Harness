@@ -264,6 +264,9 @@ class SecondaryOllamaNode:
             env = os.environ.copy()
             if gpu_info:
                 env["CUDA_VISIBLE_DEVICES"] = gpu_info["uuid"]
+            # Ollama 0.32+ enables Vulkan by default on Windows, and Vulkan ignores CUDA_VISIBLE_DEVICES
+            # (causing Ollama to grab Vulkan0 = RTX 4070!). Disabling Vulkan forces pure CUDA UUID pinning.
+            env["OLLAMA_VULKAN"] = "0"
             env["OLLAMA_HOST"] = host_port
             env["OLLAMA_FLASH_ATTENTION"] = "1"
             env["OLLAMA_KV_CACHE_TYPE"] = self.kv_cache_type
