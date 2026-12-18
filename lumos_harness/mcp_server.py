@@ -424,7 +424,7 @@ class LumosStdioMCPServer:
             if method == "initialize":
                 result = {
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "1.7.0"},
+                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "1.8.0"},
                     "capabilities": {"tools": {}},
                 }
             elif method == "tools/list":

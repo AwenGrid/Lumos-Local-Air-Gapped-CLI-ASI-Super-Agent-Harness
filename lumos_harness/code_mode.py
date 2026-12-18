@@ -111,6 +111,10 @@ Available `lumos` functions:
     Quaternionic Kerr binary-fracture cosmology & JWST JADES branch asymmetry.
 - `lumos.codex_lookup(query: str = "") -> dict`
     Instant lookup across the 48-theorem Awen Grid Mathematical Codex.
+- `lumos.skills_list() -> dict`
+    Lists Golay G24 + ChaCha20-Poly1305 sealed procedural skills inside `sandbox_workspace/skills/`.
+- `lumos.gpu_telemetry() -> dict`
+    Reads dual-GPU QTESafetyGuard asymmetric arbitration state (RTX 4070 + RTX 2080 SUPER).
 """
 
 
@@ -244,6 +248,12 @@ def kerr_unzip(kerr_aM=0.33, depth=6):
 
 def codex_lookup(query=""):
     return _rpc("codex_lookup", {{"query": query}})
+
+def skills_list():
+    return _rpc("skills_list")
+
+def gpu_telemetry():
+    return _rpc("gpu_telemetry")
 '''
 
 
@@ -265,6 +275,8 @@ class LocalCodeModeEngine:
         research: Any = None,
         topology: Any = None,
         stego: Any = None,
+        skill_compiler: Any = None,
+        gpu_arbitrator: Any = None,
     ):
         self.memory = memory
         self.vaults = vaults
@@ -276,11 +288,13 @@ class LocalCodeModeEngine:
         self.research = research
         self.topology = topology
         self.stego = stego
+        self.skill_compiler = skill_compiler
+        self.gpu_arbitrator = gpu_arbitrator
 
     def discover_sdk(self) -> Dict[str, Any]:
         return {
             "ok": True,
-            "mode": "local_code_mode_v1.7",
+            "mode": "local_code_mode_v1.8",
             "read_only": True,
             "allowed_imports": sorted(ALLOWED_IMPORTS),
             "sdk_reference": CODE_MODE_SDK_DOCS,
@@ -372,6 +386,10 @@ class LocalCodeModeEngine:
         if method == "kerr_unzip":
             from .kerr_horizon import analyze_kerr_unzip
             return analyze_kerr_unzip(kerr_aM=float(params.get("kerr_aM", 0.33)), depth=int(params.get("depth", 6)))
+        if method == "skills_list":
+            return self.skill_compiler.list_skills() if self.skill_compiler else {"ok": False, "error": "SkillCompiler unavailable"}
+        if method == "gpu_telemetry":
+            return self.gpu_arbitrator.evaluate() if self.gpu_arbitrator else {"ok": False, "error": "GPUArbitrator unavailable"}
         raise PermissionError(f"Unknown or non-read-only Code Mode RPC method: {method!r}")
 
     def execute_script(

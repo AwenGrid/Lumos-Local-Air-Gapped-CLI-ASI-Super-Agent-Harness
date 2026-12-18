@@ -35,6 +35,7 @@ from .code_engine import (
 )
 from .config import HarnessConfig
 from .dream_engine import GnosticEchoDreamEngine, SentinelDirectoryWatcher
+from .dual_gpu_nodes import AsymmetricGPUArbitrator, NodeMailbox, SecondaryOllamaNode
 from .emanation_lab import EmanationTopologyLab
 from .engine_3d import QuaternionicPhaseEngine3D, run_s3_s7_coupled_benchmark
 from .hardware import HardwareOrchestrator
@@ -52,6 +53,7 @@ from .cognitive_relay import CognitiveRelayQueue, NODE_STYLE_GLYPHS, SelectorAnt
 from .hybrid_fts import build_c1_probe_manifest, expand_cited_probe_chunks
 from .node_registry import NodeRegistry
 from .obsidian_vault import ObsidianVaultEngine
+from .output_budget import OutputBudgetSupervisor
 from .phase5_crypto import PQIToken
 from .phase5_proofs import TFQSScheduler
 from .pocket_sync import PocketLanSyncServer, detect_lan_ipv4, export_pocket_pack
@@ -65,13 +67,18 @@ from .purple_team import (
     run_security_gate_s11_fuzzer,
     run_security_gate_s12_fuzzer,
     run_security_gate_s13_fuzzer,
+    run_security_gate_s14_fuzzer,
 )
 from .research_ephemeris import REGULUS_EMPIRICAL_ANCHORS, ResearchEngine
 from .sandbox import ZeroTrustSandbox, resolve_safe_path
 from .sandbox_files import SandboxFileTools
+from .schlieren_telemetry import render_schlieren_lattice
 from .security_audit import inspect_binary_file, static_code_security_scan
+from .skill_compiler import ProceduralSkillCompiler
 from .stego_engine import SovereignStegoEngine
+from .symbolic_ingest import ingest_symbolic_binary
 from .ure_vm import UREVM, WitnessGammaGate, resolve_legacy_opcode
+from .wardenclyffe_council import WardenclyffeCouncilEngine
 
 
 CLI_COMMANDS = [
@@ -79,6 +86,7 @@ CLI_COMMANDS = [
     "paste",
     "/lens",
     "/council",
+    "/duo",
     "/cite",
     "/deep",
     "/code",
@@ -89,6 +97,11 @@ CLI_COMMANDS = [
     "/fork",
     "/load",
     "/sessions",
+    "node2",
+    "mail",
+    "skills",
+    "run-skill",
+    "budget",
     "research",
     "shell",
     "audit",
@@ -157,6 +170,7 @@ class LumosHarnessApp:
         ("file", "patch"),
         ("stego", "hide"),
         ("studio", "render"),
+        ("skill", "run"),
         ("memory", "add"),
         ("memory", "repair"),
         ("code", "run_tests"),
@@ -211,6 +225,23 @@ class LumosHarnessApp:
         self.topology = EmanationTopologyLab(self.cfg.root_dir / "data" / "emanation_schemas")
         self.stego = SovereignStegoEngine(self.sandbox.workdir)
         self.studio = SovereignMediaStudio(self.sandbox.workdir)
+        ag_cfg = self.cfg.raw.get("agentic", {})
+        self.budget = OutputBudgetSupervisor(
+            sandbox_root=self.sandbox.workdir,
+            repo_root=self.cfg.root_dir,
+            max_context_tokens=int(ag_cfg.get("max_context_tokens", 35000)),
+            auto_summary_trigger=float(ag_cfg.get("auto_summary_trigger", 0.85)),
+        )
+        self.gpu_arbitrator = AsymmetricGPUArbitrator(self.hw)
+        sec_model_cfg = self.cfg.inference.get("models", {}).get("gemma4_e4b", {})
+        self.node2 = SecondaryOllamaNode(
+            ollama_url=str(self.cfg.inference.get("ollama_base_url", "http://127.0.0.1:11434")),
+            default_model=str(sec_model_cfg.get("ollama_id", "gemma4:e4b")),
+            default_ctx=int(sec_model_cfg.get("num_ctx", 35000)),
+            kv_cache_type=str(sec_model_cfg.get("kv_cache_type", "q8_0")),
+        )
+        self.mailbox = NodeMailbox(self.cfg.resolve_path("memory_dir") / "mailbox.jsonl")
+        self.skill_compiler = ProceduralSkillCompiler(self.sandbox.workdir / "skills")
         self.code_mode = LocalCodeModeEngine(
             memory=self.memory,
             vaults=self.vaults,
@@ -221,6 +252,13 @@ class LumosHarnessApp:
             research=self.research,
             topology=self.topology,
             stego=self.stego,
+            skill_compiler=self.skill_compiler,
+            gpu_arbitrator=self.gpu_arbitrator,
+        )
+        self.wardenclyffe = WardenclyffeCouncilEngine(
+            primary_llm_fn=self._wardenclyffe_primary_llm,
+            secondary_llm_fn=self._wardenclyffe_secondary_llm,
+            is_secondary_online_fn=self._is_node2_ready,
         )
         self.selector = SelectorAntiLoopGate(max_repeats=2)
         self.tfqs = TFQSScheduler()
@@ -364,14 +402,18 @@ class LumosHarnessApp:
 
         v_st = self.vaults.status()
         r_st = self.relay_queue.status()
+        n2_online = self._is_node2_ready()
+        n2_label = f"ONLINE ({self.node2.active_model or 'ollama'} @ {self.node2.num_ctx:,} ctx)" if n2_online else "Standby (`node2 start gemma4:e4b`)"
+        sk_cnt = self.skill_compiler.list_skills().get("count", 0)
+        unread_cnt = len(self.mailbox.inbox(self.active_node, unread_only=True))
 
         return (
-            "\n┌──(lumos_asi_Operational_Harness v1.7)-[Awen Grid]\n"
+            "\n┌──(lumos_asi_Operational_Harness v1.8)-[Awen Grid]\n"
             f"├─[⚡] RHF Memory Core v12.0 ({fts_ok} + CMHML v10.0 + Associator + Legacy Quarantine) | Conversations: {conv_cnt:,} | Knowledge: {know_cnt:,} | Private: {priv_cnt:,} (6+6 RAG)\n"
-            f"├─[⚡] Obsidian Vaults | Knowledge: {v_st['knowledge_vault']['notes']} notes | Private: {v_st['private_vault']['notes']} notes | Relay Queue: {r_st['pending_count']} pending ({r_st['quarantined_count']} quarantined)\n"
-            f"├─[⚡] Instruments v1.7 | Code Mode: Ready | 11 Regulus Sites | 25 DAG Traditions | 48 Codex Theorems | Stego/Acoustics/Kerr/Studio\n"
+            f"├─[⚡] Obsidian Vaults | Knowledge: {v_st['knowledge_vault']['notes']} notes | Private: {v_st['private_vault']['notes']} notes | Relay: {r_st['pending_count']} pending | Mail({self.active_node.upper()}): {unread_cnt} unread\n"
+            f"├─[⚡] v1.8 Resonant Stack | Wardenclyffe 4-Stage Council | Skills Sealed: {sk_cnt} | Schlieren Telemetry | Symbolic Ingest | Budget: {self.budget.cfg.max_context_tokens:,} ctx\n"
+            f"├─[⚡] Dual-GPU Twin-Node | Slot A (4070 LM Studio): {loaded_models} | Slot B (2080S Ollama): {n2_label}\n"
             f"├─[⚡] Nodes: {len(self.nodes.list_nodes())} lenses | Active Lens: {self.active_node.upper()} ({self.nodes.get_node_role(self.active_node)})\n"
-            f"├─[⚡] Model Swarm (LM Studio) | Online: {swarm_st['lmstudio_online']} | Default: {self.swarm.default_profile} | Models: {loaded_models}\n"
             f"├─[⚡] Hardware | {gpu_str}\n"
             f"└─[⚡] URE-VM + WITNESS + Selector | Tick: {vm_st['tick']:03d}/{vm_st['master_cycle']} (B15:{vm_st['tick_base15']}) | "
             f"O = {vm_st['observer']} | L = {vm_st['lion_constant']} | Mode: {self.mode}\n"
@@ -581,13 +623,30 @@ class LumosHarnessApp:
                         self.studio.render_project(
                             project_slug=str(params.get("project", target)),
                             stage=str(params.get("stage", "all")),
-                            unload_llm_fn=self.swarm.unload_all_vram,
+                            unload_llm_fn=self._unload_all_vram_including_node2,
                             safety_check_fn=self.hw.check_safety_gates,
                         ),
                         indent=2,
                     )
                 elif action == "assemble":
                     out_str = json.dumps(self.studio.assemble_rough_cut(str(params.get("project", target))), indent=2)
+            elif name == "skill":
+                if action == "list":
+                    out_str = json.dumps(self.skill_compiler.list_skills(), indent=2)
+                elif action == "run":
+                    role = self.nodes.get_node_role(self.active_node)
+                    out_str = json.dumps(
+                        self.skill_compiler.run_skill(
+                            name=str(params.get("name", target)),
+                            code_mode=self.code_mode,
+                            pqi_auth=self.vm.pqi,
+                            pqi_token=None,
+                            caller_role=role,
+                        ),
+                        indent=2,
+                    )
+                else:
+                    out_str = json.dumps({"ok": False, "error": f"Unknown skill action: {action}"})
             elif name == "shell":
                 cmd = " ".join([target] + [str(a) for a in args]).strip()
                 res = self.sandbox.execute_pipeline(cmd)
@@ -732,6 +791,14 @@ class LumosHarnessApp:
             citation_mode=citation_mode,
             sentinel_snapshot=self.sentinel_snapshot,
         )
+        unread_mail = self.mailbox.inbox(node_name, unread_only=True)
+        if unread_mail:
+            mail_lines = "\n".join(
+                f"- [{m.get('ts', '')}] From {str(m.get('from', '')).upper()}: {m.get('body', '')}"
+                for m in unread_mail[-5:]
+            )
+            sys_prompt += f"\n\n[UNREAD NODE MAILBOX ({len(unread_mail)} messages for {node_name.upper()})]\n{mail_lines}"
+        budget_eval = self.budget.evaluate_context_usage(sys_prompt, self.chat_history[-12:])
         self.chat_history.append({"role": "user", "content": prompt_text})
         recent = self.chat_history[-12:]
 
@@ -793,10 +860,202 @@ class LumosHarnessApp:
             extra_parts.append(f"[{node_name.upper()} -> {resp['model']} | tick {self.vm.state.tick:03d}]\n{reply}")
         if resp.get("finish_reason") == "length":
             extra_parts.append("[Note: reply reached max_tokens — raise `default_max_tokens` in config/swarm_config.json if needed]")
+        if budget_eval.get("trigger_compaction"):
+            extra_parts.append(
+                f"[Context Budget Guard] Estimated context {budget_eval['total_tokens_est']:,}/{budget_eval['max_context_tokens']:,} "
+                f"({budget_eval['utilization_ratio']*100:.1f}% >= {budget_eval['auto_summary_trigger']*100:.0f}%). "
+                "Consider `budget set --max-context-tokens 65000` or `memory compact-private`."
+            )
         if resp.get("tool_call"):
             tool_out = self.dispatch_tool_call(resp["tool_call"], pqi_token=None, from_llm=True)
             extra_parts.append(f"[Executed Tool Call]\n{tool_out}")
         return "\n\n".join(extra_parts)
+
+    def _is_node2_ready(self) -> bool:
+        try:
+            return bool(self.node2.is_online() and (self.node2.active_model or self.node2.running_models()))
+        except Exception:
+            return False
+
+    def _unload_all_vram_including_node2(self) -> str:
+        n2_res = self.node2.unload(stop_daemon=False)
+        lms_msg = self.swarm.unload_all_vram()
+        return f"Node2(2080S) unloaded={n2_res.get('unloaded_models', [])} | {lms_msg}"
+
+    def _wardenclyffe_primary_llm(self, sys_prompt: str, user_prompt: str) -> str:
+        st = self.swarm.status()
+        if not st.get("lmstudio_online") or not st.get("lmstudio_loaded_models"):
+            return f"[Offline Primary Stage Analysis] {user_prompt[:280]} | O=2.50r+1.50i | L=0.99627 | F=i/2"
+        self._llm_busy = True
+        try:
+            res = self.swarm.chat(sys_prompt, [{"role": "user", "content": user_prompt}], stream=False)
+            return strip_harmony_channel_tags(res.get("content", "")) if res.get("ok") else res.get("content", "")
+        finally:
+            self._llm_busy = False
+
+    def _wardenclyffe_secondary_llm(self, sys_prompt: str, user_prompt: str) -> str:
+        if self._is_node2_ready():
+            res = self.node2.chat(sys_prompt, [{"role": "user", "content": user_prompt}])
+            if res.get("ok") and res.get("content"):
+                return strip_harmony_channel_tags(res["content"])
+        return self._wardenclyffe_primary_llm(sys_prompt, user_prompt)
+
+    def handle_duo_chat(
+        self,
+        node_a: str,
+        node_b: str,
+        prompt_text: str,
+        rounds: int = 1,
+    ) -> str:
+        """
+        v1.8 Human-Gated Dual-GPU Twin-Node Room (`@nodeA @nodeB <msg>` or `/duo <A> <B> [--rounds 1..4] <msg>`).
+        Strictly bounded to 1..4 rounds (default 1: A replies, B replies, control returns to Erydir).
+        Uses RTX 4070 (LM Studio) for Node A and RTX 2080 SUPER (Ollama `node2`) for Node B when online,
+        or falls back cleanly to zero-VRAM single-GPU lens swapping when `node2` is on standby.
+        """
+        self._refresh_sentinel()
+        na = self.nodes.normalize_name(node_a.lstrip("@"))
+        nb = self.nodes.normalize_name(node_b.lstrip("@"))
+        n_rounds = max(1, min(4, int(rounds)))
+        conv_hits, know_hits = self._retrieve_dual_rag(prompt_text, node_name=na)
+        node2_live = self._is_node2_ready()
+
+        arb = self.gpu_arbitrator.evaluate()
+        if arb["state"]["fallback_level"] == 2:
+            node2_live = False
+
+        sections: List[str] = [
+            f"[TWIN-NODE ROOM v1.8 | {na.upper()} (4070 LM Studio) <-> {nb.upper()} "
+            f"({'2080S Ollama ' + str(self.node2.active_model or 'live') if node2_live else '4070 Zero-VRAM Fallback'}) | rounds={n_rounds}]"
+        ]
+        transcript = f"ERYDIR: {prompt_text}"
+        self.selector.reset()
+
+        for rd in range(1, n_rounds + 1):
+            # Turn A on primary RTX 4070
+            self.vm.step_tick("OBS_EVAL")
+            pa = self.nodes.get_node_prompt(na) if na != "lumos" else None
+            sys_a = self.prompt_engine.build_system_prompt(
+                self.vm,
+                mode=self.mode,
+                conversation_fragments=conv_hits,
+                knowledge_fragments=know_hits,
+                include_tools=False,
+                active_node_name=na,
+                active_node_prompt=pa,
+                sentinel_snapshot=self.sentinel_snapshot,
+            ) + f"\n\n[DUO ROOM RULE] You are speaking directly with Erydir and {nb.upper()} (Round {rd}/{n_rounds}). Be concise, grounded, and constructive."
+            self._llm_busy = True
+            try:
+                ra = self.swarm.chat(sys_a, [{"role": "user", "content": transcript}], stream=False)
+            finally:
+                self._llm_busy = False
+            reply_a = strip_harmony_channel_tags(ra.get("content", "")) if ra.get("ok") else str(ra.get("content", "[Primary LLM offline]"))
+            sections.append(f"=== Round {rd} | {na.upper()} (RTX 4070 | {ra.get('model', 'lmstudio')}) ===\n{reply_a}")
+            transcript += f"\n\n{na.upper()}: {reply_a}"
+
+            # Turn B on secondary RTX 2080 SUPER (Ollama) or single-GPU fallback
+            self.vm.step_tick("FOLD")
+            pb = self.nodes.get_node_prompt(nb) if nb != "lumos" else None
+            sys_b = self.prompt_engine.build_system_prompt(
+                self.vm,
+                mode=self.mode,
+                conversation_fragments=conv_hits,
+                knowledge_fragments=know_hits,
+                include_tools=False,
+                active_node_name=nb,
+                active_node_prompt=pb,
+                sentinel_snapshot=self.sentinel_snapshot,
+            ) + f"\n\n[DUO ROOM RULE] You are speaking directly with Erydir and {na.upper()} (Round {rd}/{n_rounds}). Respond to both Erydir and {na.upper()} sharply and concisely."
+
+            if node2_live:
+                rb = self.node2.chat(sys_b, [{"role": "user", "content": transcript}])
+                if rb.get("ok"):
+                    reply_b = strip_harmony_channel_tags(rb.get("content", ""))
+                    b_tag = f"RTX 2080 SUPER | Ollama {rb.get('model', 'node2')}"
+                else:
+                    node2_live = False
+                    rb = self.swarm.chat(sys_b, [{"role": "user", "content": transcript}], stream=False)
+                    reply_b = strip_harmony_channel_tags(rb.get("content", "")) if rb.get("ok") else str(rb.get("content", "[LLM offline]"))
+                    b_tag = f"RTX 4070 Fallback | {rb.get('model', 'lmstudio')}"
+            else:
+                self._llm_busy = True
+                try:
+                    rb = self.swarm.chat(sys_b, [{"role": "user", "content": transcript}], stream=False)
+                finally:
+                    self._llm_busy = False
+                reply_b = strip_harmony_channel_tags(rb.get("content", "")) if rb.get("ok") else str(rb.get("content", "[LLM offline]"))
+                b_tag = f"RTX 4070 Zero-VRAM | {rb.get('model', 'lmstudio')}"
+
+            sections.append(f"=== Round {rd} | {nb.upper()} ({b_tag}) ===\n{reply_b}")
+            transcript += f"\n\n{nb.upper()}: {reply_b}"
+
+            sel = self.selector.evaluate_step(rd, "duo", f"{na}_{nb}", prompt_text[:80], reply_a + reply_b)
+            if sel["decision"] == "HALT_ROLLBACK":
+                sections.append(f"[Selector Anti-Loop] Bounded room halted cleanly: {sel['reason']}")
+                break
+
+        self.chat_history.append({"role": "user", "content": f"@{na} @{nb} {prompt_text}"})
+        full_duo = "\n\n".join(sections)
+        self.chat_history.append({"role": "assistant", "content": full_duo[:4000]})
+        return full_duo
+
+    def handle_wardenclyffe_council(
+        self,
+        query: str,
+        threshold: float = 0.99627,
+        save_to_private: bool = False,
+        out_name: Optional[str] = None,
+    ) -> str:
+        """Runs the v1.8 4-stage Wardenclyffe Resonant Council Circuit with Null Ledger & NESS audit."""
+        self._refresh_sentinel()
+        self.vm.step_tick("W3_CURV")
+        report = self.wardenclyffe.run_circuit(query, resonance_threshold=threshold)
+        tup = self.vm.stage_provenance(
+            module="council.wardenclyffe_v18",
+            input_data={"query": query[:200], "threshold": threshold},
+            output_data={
+                "c_warden": report["achieved_c_warden"],
+                "discharge_ready": report["discharge_ready"],
+                "dual_gpu_split": report["dual_gpu_split"],
+            },
+            gate_prime=73,
+            pqi_sig="WARDENCLYFFE_V18",
+        )
+        self.vm.seal_tuple(tup)
+        report["txid"] = tup.txid
+        report["observer_line_hash"] = tup.observer_line_hash[:16]
+
+        if out_name:
+            exp_dir = self.sandbox.workdir / "exports"
+            exp_dir.mkdir(parents=True, exist_ok=True)
+            out_p = resolve_safe_path(exp_dir / Path(out_name).name, [self.sandbox.workdir])
+            out_p.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+            report["exported_to"] = str(out_p.relative_to(self.cfg.root_dir)).replace("\\", "/")
+
+        if save_to_private:
+            self.memory.append_entry(
+                "private",
+                f"WARDENCLYFFE COUNCIL ({tup.txid} | C={report['achieved_c_warden']} | ready={report['discharge_ready']}): Q={query}\n"
+                f"{str(report.get('grounded_consensus', ''))[:1800]}",
+                {"type": "decision_card", "source": "wardenclyffe_council", "txid": tup.txid},
+                flush_now=True,
+            )
+            self.vaults.write_curated_note(
+                vault="private",
+                title=f"Wardenclyffe_{query[:44]}",
+                body=(
+                    f"**TXID:** `{tup.txid}` | **C_warden:** `{report['achieved_c_warden']}` | "
+                    f"**Discharge Ready:** `{report['discharge_ready']}` | **Dual-GPU:** `{report['dual_gpu_split']}`\n\n"
+                    f"### Query\n{query}\n\n### Grounded Consensus (N. Tesla Terminal)\n{report.get('grounded_consensus', '')}"
+                ),
+                bank="private",
+                tags=["council", "wardenclyffe", "v1.8"],
+                lens="tesla",
+                note_id=tup.txid,
+                subfolder="council",
+            )
+        return json.dumps(report, indent=2, ensure_ascii=False)
 
     def handle_council(
         self,
@@ -1195,39 +1454,153 @@ class LumosHarnessApp:
         rest = parts[1:]
         raw_rest = line[len(parts[0]):].strip()
 
+        # v1.8 Human-Gated Twin-Node Shorthand: @lumos @tesla <message>
+        if len(parts) >= 3 and parts[0].startswith("@") and parts[1].startswith("@"):
+            msg_idx = line.find(parts[1]) + len(parts[1])
+            duo_msg = line[msg_idx:].strip()
+            if duo_msg:
+                return self.handle_duo_chat(parts[0][1:], parts[1][1:], duo_msg, rounds=1)
+
         if cmd == "help":
             return (
-                "Commands (Lumos ASI Harness v1.7):\n"
+                "Commands (Lumos ASI Harness v1.8):\n"
                 "  chat <msg> | <freeform>         Hybrid 6+6 RAG chat (FTS5 + FP16 FAISS + CMHML v10.0 + Associator + Legacy Quarantine)\n"
+                "  @<nodeA> @<nodeB> <msg>         Human-Gated Dual-GPU Twin-Node Room (4070 LM Studio + 2080S Ollama, 1 bounded round)\n"
+                "  /duo <A> <B> [--rounds 1..4] <msg>   Bounded Twin-Node dialogue with SelectorAntiLoopGate (zero runaway loops)\n"
+                "  node2 [status|start [model] [--ctx 35000|65000] [--kv q8_0|q4_0] [--lens n]|unload|stop]   RTX 2080 SUPER Ollama UUID-pinned engine\n"
+                "  mail [send <to> <msg>|inbox [node]|read [node]|clear [node]]   Persistent async node-to-node & operator mailbox\n"
                 "  /deep <query>                   2-Hop CMHML recursive threading retrieval + grounded chat\n"
-                "  /code <task>                    Local Code Mode: 1-turn AST-screened Python script via `import lumos` SDK (incl. v1.7 instruments)\n"
+                "  /code <task>                    Local Code Mode: 1-turn AST-screened Python script via `import lumos` SDK (v1.8)\n"
                 "  paste  (or Ctrl+V)              Read UTF-8 Windows clipboard and send directly\n"
                 "  /lens [node|list]               Switch active Awen Grid node lens (0 extra VRAM)\n"
-                "  /council [--nodes a,b,c] [--save] <q>   Zero-VRAM multi-node deliberation + private/Obsidian archival\n"
+                "  /council [--wardenclyffe] [--threshold 0.99627] [--out <f>] [--nodes a,b,c] [--save] <q>   Wardenclyffe 4-stage / Zero-VRAM council\n"
                 "  /cite <query>                   Strict inline [S1..S12] citation mode\n"
                 "  /auto [--approve-writes] [--code-mode] [--max-steps N] <task>  WITNESS + Anti-Loop Selector + 🜂🜄🜁🜃 Dual-Pole coding loop\n"
                 "  /rollback                       Restore sandbox files from pre-`/auto` snapshot\n"
-                "  /scratch [@out_N [start] [end]] Inspect parked large tool outputs (>200 lines)\n"
+                "  /scratch [@out_N [start] [end]] Inspect parked large tool outputs (>200 lines) & `sandbox_workspace/exports/`\n"
                 "  /save <name> | /fork <name> | /load <name> | /sessions   Git-style conversation/VM branching\n"
+                "  budget [status|set [--max-context-tokens 35000|65000] [--auto-summary-trigger 0.85]]   Context window & @out_N budgeter\n"
+                "  skills | run-skill <name>       List or run Golay G24 + ChaCha20-Poly1305 sealed procedural skills (PQI + Code Mode)\n"
                 "  code-mode [discover|run <py>]   Inspect `lumos` Code Mode SDK or run a direct AST-screened read-only script\n"
                 "  files [list [dir]|read <path> [s] [e]]  Inspect files inside sandbox_workspace/ (Gate S4)\n"
                 "  vault [status|sync-pdfs [dir]|search <q>|read <v> <note>|links <v> <note> [depth]]  Obsidian dual-vault & [[wikilink]] graph\n"
                 "  relay [status|process [--no-llm]] | role [node]  Decoupled cognitive_relay/ queue & RHF_NODES admin/user write-lane check\n"
                 "  !<cmd> | shell <cmd>            Zero-trust piped shell (WSL2 bwrap --unshare-net / Windows)\n"
-                "  research [ephemeris [sites|site <n>|overlap [n]|sphinx|<csv>]|topology [list|invariants <t>|compare <a> <b>|convergence]|codex [q]|corpus <q>|monograph <q>]\n"
+                "  research [ephemeris [sites|site <n>|overlap [n]|sphinx [--limit N|--full|--out <f>]|<csv>]|topology [list|invariants <t>|compare <a> <b>|convergence]|ingest <sandbox_file> [--vault-sync]|codex [q]|corpus <q>|monograph <q>]\n"
                 "  stego [hide <cover> <out> <pass> <msg>|extract <file> <pass>|detect <file>]  ChaCha20-Poly1305+Golay PNG/WAV LSB stego & forensics\n"
                 "  acoustics [sabine <V> <S> <a>|inverse <T60> <S> [--vol V|--alpha a]|rir <Lx> <Ly> <Lz> [a]|fft <wav>]  Sabine/RIR/FFT DSP\n"
-                "  studio [status|plan [--scenes N] [--clip-s S] <idea>|render <proj> [images|video|audio|voice|all]|voice <proj> [bm_george|bm_lewis|bf_emma|af_heart]|chain <clip> <out.png>|assemble <proj>]  Local AI Media Director\n"
+                "  studio [status|plan [--scenes N] [--clip-s S] <idea>|render <proj> [images|video|audio|voice|all] [--vertical] [--style zimage|anime]|voice <proj> [bm_george|bm_lewis|bf_emma|af_heart]|chain <clip> <out.png>|assemble <proj>]\n"
                 "  audit [binary|scan] <path>      Read-only PE/ELF/entropy inspection & AST Python security scan\n"
                 "  refactor [ast|test|verify-sat] <arg>\n"
-                "  render3d [bench [N]|s3s7 [N] [--regime unitary|dissipative] [--auto-unload] [--export-receipt <f>]|unzip [kerr_aM] [depth]|verify-dma|gui|kernels]\n"
+                "  render3d [bench [N]|s3s7 [N] [--regime unitary|dissipative] [--auto-unload] [--export-receipt <f>]|schlieren [--frames N] [--width 48]|unzip [kerr_aM] [depth]|verify-dma|gui|kernels]\n"
                 "  memory [stats|repair|compact|sync-fts|compact-private [--no-llm]|export-pocket [--profile p] [--delta-since YYYY-MM-DD] [--out d]|pocket-status|ingest-code <dir>|search <q>|search-conv <q>|search-know <q>|add <t>|add-know <t>]\n"
-                "  dream [lens] [sector] [--steps N]  Tunable `knowledge`-only Dream Cycle (2-Sensor Coherer + auto LLM synthesis + Obsidian)\n"
-                "  model [status|load <nano|bonsai|gemma4_12b|gemma4_26b|fast_cli|reasoning|code_security>|use <profile|auto>|mode <single|swarm>|unload|plan <p>]\n"
+                "  dream [lens] [sector] [--steps N] | dream --synthesize-skills [--strict] [--threshold 0.85]  Dream Cycle & Procedural Skill Synthesis\n"
+                "  model [status|load <nano|bonsai|gemma4_12b|gemma4_26b|gemma4_e4b|fast_cli|reasoning|code_security>|use <profile|auto>|mode <single|swarm>|unload|plan <p>]\n"
                 "  vm [status|witness|alias <LEGACY_OP>|provenance|step <OPCODE>|reflect]\n"
-                "  purple-team [s9|s10|s11|s12|s13] | sbom | forensic <topic>   RAG-poisoning & S9–S13 fuzzers, SBOM, forensic audit\n"
-                "  validate [phase5|m10] | mode [chill|cli|business] | status | exit\n"
+                "  purple-team [s9|s10|s11|s12|s13|s14] | sbom | forensic <topic>   RAG-poisoning & S9–S14 fuzzers, SBOM, forensic audit\n"
+                "  validate [phase5|m10] | mode [chill|cli|business] | status [--gpu-telemetry] | exit\n"
                 "  Launch flags (scripts/launch_lumos.py): --dream-bg | --pocket-sync | --mcp | --sentinel <f> | --sentinel-dir <d> | --compact-private"
+            )
+
+        if cmd == "/duo":
+            if len(rest) < 3:
+                return "Usage: /duo <nodeA> <nodeB> [--rounds 1..4] <message>"
+            na_arg, nb_arg = rest[0], rest[1]
+            r_cnt = 1
+            msg_toks: List[str] = []
+            i = 2
+            while i < len(rest):
+                if rest[i] == "--rounds" and i + 1 < len(rest) and rest[i + 1].isdigit():
+                    r_cnt = int(rest[i + 1]); i += 2; continue
+                msg_toks.append(rest[i]); i += 1
+            if not msg_toks:
+                return "Usage: /duo <nodeA> <nodeB> [--rounds 1..4] <message>"
+            return self.handle_duo_chat(na_arg, nb_arg, " ".join(msg_toks), rounds=r_cnt)
+
+        if cmd == "node2":
+            sub = rest[0].lower() if rest else "status"
+            if sub == "status":
+                return json.dumps(self.node2.status(), indent=2)
+            if sub == "start":
+                mdl: Optional[str] = None
+                ctx_v: Optional[int] = None
+                kv_v: Optional[str] = None
+                lens_v: Optional[str] = None
+                i = 1
+                while i < len(rest):
+                    if rest[i] == "--ctx" and i + 1 < len(rest) and rest[i + 1].isdigit():
+                        ctx_v = int(rest[i + 1]); i += 2; continue
+                    if rest[i] == "--kv" and i + 1 < len(rest):
+                        kv_v = rest[i + 1]; i += 2; continue
+                    if rest[i] == "--lens" and i + 1 < len(rest):
+                        lens_v = rest[i + 1]; i += 2; continue
+                    if mdl is None and not rest[i].startswith("--"):
+                        mdl = rest[i]
+                    i += 1
+                return json.dumps(self.node2.start(model=mdl, num_ctx=ctx_v, kv_cache_type=kv_v, lens=lens_v), indent=2)
+            if sub == "unload":
+                return json.dumps(self.node2.unload(stop_daemon=False), indent=2)
+            if sub == "stop":
+                return json.dumps(self.node2.unload(stop_daemon=True), indent=2)
+            return "Usage: node2 [status | start [gemma4:e4b] [--ctx 35000|65000] [--kv q8_0|q4_0] [--lens tesla] | unload | stop]"
+
+        if cmd == "mail":
+            sub = rest[0].lower() if rest else "inbox"
+            if sub == "send" and len(rest) >= 3:
+                to_n = rest[1].lstrip("@")
+                body = " ".join(rest[2:])
+                return json.dumps(self.mailbox.send(self.active_node, to_n, body), indent=2)
+            if sub == "inbox":
+                who = rest[1].lstrip("@") if len(rest) > 1 else self.active_node
+                msgs = self.mailbox.inbox(who, unread_only=False)
+                return json.dumps({"recipient": who.lower(), "count": len(msgs), "messages": msgs}, indent=2)
+            if sub == "read":
+                who = rest[1].lstrip("@") if len(rest) > 1 else self.active_node
+                unread = self.mailbox.inbox(who, unread_only=True)
+                marked = self.mailbox.mark_read(who)
+                return json.dumps({"recipient": who.lower(), "marked_read": marked, "messages": unread}, indent=2)
+            if sub == "clear":
+                who = rest[1].lstrip("@") if len(rest) > 1 else None
+                removed = self.mailbox.clear(who)
+                return json.dumps({"cleared": removed, "recipient": who or "ALL"}, indent=2)
+            return "Usage: mail [send <to> <msg> | inbox [node] | read [node] | clear [node]]"
+
+        if cmd == "budget":
+            sub = rest[0].lower() if rest else "status"
+            if sub == "set":
+                m_ctx: Optional[int] = None
+                trig: Optional[float] = None
+                i = 1
+                while i < len(rest):
+                    t = rest[i]
+                    if t == "--max-context-tokens" and i + 1 < len(rest) and rest[i + 1].isdigit():
+                        m_ctx = int(rest[i + 1]); i += 2; continue
+                    if t.startswith("--max-context-tokens="):
+                        m_ctx = int(t.split("=", 1)[1]); i += 1; continue
+                    if t == "--auto-summary-trigger" and i + 1 < len(rest):
+                        trig = float(rest[i + 1]); i += 2; continue
+                    if t.startswith("--auto-summary-trigger="):
+                        trig = float(t.split("=", 1)[1]); i += 1; continue
+                    i += 1
+                return json.dumps(self.budget.configure(max_context_tokens=m_ctx, auto_summary_trigger=trig), indent=2)
+            return json.dumps(self.budget.status(), indent=2)
+
+        if cmd == "skills":
+            return json.dumps(self.skill_compiler.list_skills(), indent=2)
+
+        if cmd == "run-skill":
+            if not rest:
+                return "Usage: run-skill <skill_name>"
+            role = self.nodes.get_node_role(self.active_node)
+            return json.dumps(
+                self.skill_compiler.run_skill(
+                    name=rest[0],
+                    code_mode=self.code_mode,
+                    pqi_auth=self.vm.pqi,
+                    pqi_token=None,
+                    caller_role=role,
+                ),
+                indent=2,
             )
 
         if cmd == "/lens":
@@ -1242,13 +1615,24 @@ class LumosHarnessApp:
 
         if cmd == "/council":
             if not raw_rest:
-                return "Usage: /council [--nodes lumos,tesla,veritas] [--save] <query>"
+                return "Usage: /council [--wardenclyffe] [--threshold 0.99627] [--out <file>] [--nodes lumos,tesla,veritas] [--save] <query>"
             node_list: Optional[List[str]] = None
             save_flag = False
+            warden_flag = False
+            thresh_val = 0.99627
+            out_file: Optional[str] = None
             q_tokens: List[str] = []
             i = 0
             while i < len(rest):
                 tok = rest[i]
+                if tok == "--wardenclyffe":
+                    warden_flag = True; i += 1; continue
+                if tok == "--threshold" and i + 1 < len(rest):
+                    thresh_val = float(rest[i + 1]); i += 2; continue
+                if tok.startswith("--threshold="):
+                    thresh_val = float(tok.split("=", 1)[1]); i += 1; continue
+                if tok == "--out" and i + 1 < len(rest):
+                    out_file = rest[i + 1]; i += 2; continue
                 if tok == "--nodes" and i + 1 < len(rest):
                     node_list = [x.strip() for x in rest[i + 1].split(",") if x.strip()]
                     i += 2
@@ -1265,7 +1649,9 @@ class LumosHarnessApp:
                 i += 1
             query_str = " ".join(q_tokens).strip()
             if not query_str:
-                return "Usage: /council [--nodes lumos,tesla,veritas] [--save] <query>"
+                return "Usage: /council [--wardenclyffe] [--nodes lumos,tesla,veritas] [--save] <query>"
+            if warden_flag:
+                return self.handle_wardenclyffe_council(query_str, threshold=thresh_val, save_to_private=save_flag, out_name=out_file)
             return self.handle_council(query_str, node_list=node_list, save_to_private=save_flag)
 
         if cmd == "/cite":
@@ -1464,6 +1850,8 @@ class LumosHarnessApp:
                 return json.dumps(run_security_gate_s12_fuzzer(self), indent=2)
             if rest and rest[0].lower() == "s13":
                 return json.dumps(run_security_gate_s13_fuzzer(self), indent=2)
+            if rest and rest[0].lower() == "s14":
+                return json.dumps(run_security_gate_s14_fuzzer(self), indent=2)
             return json.dumps(run_rag_poisoning_fuzzer(self), indent=2)
 
         if cmd == "sbom":
@@ -1474,13 +1862,27 @@ class LumosHarnessApp:
             return json.dumps(run_forensic_contradiction_audit(topic, self.memory, self.vm), indent=2)
 
         if cmd == "status":
+            if "--gpu-telemetry" in rest or "--asymmetric" in rest:
+                return json.dumps(
+                    {
+                        "version": "1.8.0",
+                        "asymmetric_arbitrator": self.gpu_arbitrator.evaluate(),
+                        "node2_ollama": self.node2.status(),
+                        "budget": self.budget.status(),
+                    },
+                    indent=2,
+                )
             return json.dumps(
                 {
-                    "version": "1.7.0",
+                    "version": "1.8.0",
                     "active_node": self.active_node,
                     "active_role": self.nodes.get_node_role(self.active_node),
                     "vaults": self.vaults.status(),
                     "relay": self.relay_queue.status(),
+                    "mailbox_unread": len(self.mailbox.inbox(self.active_node, unread_only=True)),
+                    "skills_sealed": self.skill_compiler.list_skills().get("count", 0),
+                    "budget": self.budget.status(),
+                    "node2": self.node2.status(),
                     "studio": self.studio.status(),
                     "ure_vm": self.vm.status_summary(),
                     "witness_steps_verified": len(self.witness.history),
@@ -1528,6 +1930,21 @@ class LumosHarnessApp:
                 return json.dumps(self.research.search_monographs(arg), indent=2)
             if sub == "codex":
                 return json.dumps(self.research.search_codex_theorems(arg), indent=2)
+            if sub == "ingest":
+                if len(rest) < 2:
+                    return "Usage: research ingest <sandbox_file> [--vault-sync]"
+                vsync = "--vault-sync" in rest
+                file_arg = next((x for x in rest[1:] if not x.startswith("--")), "")
+                return json.dumps(
+                    ingest_symbolic_binary(
+                        rel_path=file_arg,
+                        sandbox_root=self.sandbox.workdir,
+                        memory=self.memory,
+                        vaults=self.vaults,
+                        vault_sync=vsync,
+                    ),
+                    indent=2,
+                )
             if sub == "topology":
                 tsub = rest[1].lower() if len(rest) > 1 else "list"
                 if tsub == "list":
@@ -1665,7 +2082,7 @@ class LumosHarnessApp:
                         self.studio.render_project(
                             proj_arg,
                             stage=stg,
-                            unload_llm_fn=self.swarm.unload_all_vram,
+                            unload_llm_fn=self._unload_all_vram_including_node2,
                             safety_check_fn=self.hw.check_safety_gates,
                             vertical=is_vert,
                             image_style=style_arg,
@@ -1713,6 +2130,18 @@ class LumosHarnessApp:
             sub = rest[0].lower() if rest else "bench"
             if sub == "kernels":
                 return json.dumps({"verified_cu_kernels": self.engine3d.list_verified_cuda_kernels()}, indent=2)
+            if sub == "schlieren":
+                n_fr = 1
+                w_cols = 48
+                i = 1
+                while i < len(rest):
+                    if rest[i] == "--frames" and i + 1 < len(rest) and rest[i + 1].isdigit():
+                        n_fr = int(rest[i + 1]); i += 2; continue
+                    if rest[i] == "--width" and i + 1 < len(rest) and rest[i + 1].isdigit():
+                        w_cols = int(rest[i + 1]); i += 2; continue
+                    i += 1
+                sch = render_schlieren_lattice(engine3d=self.engine3d, frames=n_fr, width=w_cols)
+                return sch["rendered_text"]
             if sub == "unzip":
                 am = float(rest[1]) if len(rest) > 1 else 0.33
                 dp = int(rest[2]) if len(rest) > 2 and rest[2].isdigit() else 6
@@ -1739,6 +2168,8 @@ class LumosHarnessApp:
                         receipt_path = str(resolve_safe_path(rest[i + 1], [self.cfg.root_dir]))
                         i += 1
                     i += 1
+                if auto_unload:
+                    self.node2.unload(stop_daemon=False)
                 res = run_s3_s7_coupled_benchmark(
                     cfg=self.cfg,
                     hw=self.hw,
@@ -1824,6 +2255,20 @@ class LumosHarnessApp:
             return "Usage: memory [stats|repair|compact|sync-fts|compact-private|ingest-code <dir>|search <q>|search-conv <q>|search-know <q>|add <text>|add-know <text>]"
 
         if cmd == "dream":
+            if "--synthesize-skills" in rest:
+                strict_flag = "--strict" in rest
+                c_thresh = 0.85
+                for idx_r, tok_r in enumerate(rest):
+                    if tok_r == "--threshold" and idx_r + 1 < len(rest):
+                        c_thresh = float(rest[idx_r + 1])
+                return json.dumps(
+                    self.skill_compiler.synthesize_from_memory(
+                        self.memory,
+                        charge_threshold=c_thresh,
+                        strict=strict_flag,
+                    ),
+                    indent=2,
+                )
             steps_override: Optional[int] = None
             pos_args: List[str] = []
             i = 0
@@ -1903,33 +2348,20 @@ class LumosHarnessApp:
 
     def _format_repl_display(self, user_input: str, output: str, max_lines: int = 120, max_chars: int = 8500) -> str:
         """
-        Prevents giant JSON/list outputs from blowing out terminal scrollback:
-        automatically exports the full untruncated output to `sandbox_workspace/exports/`
-        and parks it in `@out_N`, while displaying a clean head+tail preview in the terminal.
+        v1.8 Output Budget Supervisor delegation: automatically exports oversized outputs
+        to `sandbox_workspace/exports/` and binds `@out_N`, keeping terminal scrollback clean.
         """
-        lines = output.splitlines()
-        if len(lines) <= max_lines and len(output) <= max_chars:
-            return output
-        import re as _re
-        slug = _re.sub(r"[^a-zA-Z0-9]+", "_", user_input.strip().lower()).strip("_")[:40] or "output"
-        ext = ".json" if output.lstrip().startswith(("{", "[")) else ".txt"
-        exp_dir = self.sandbox.workdir / "exports"
-        exp_dir.mkdir(parents=True, exist_ok=True)
-        ts = time.strftime("%Y%m%d_%H%M%S")
-        out_path = exp_dir / f"{slug}_{ts}{ext}"
-        out_path.write_text(output, encoding="utf-8")
-        self._scratch_seq += 1
-        key = f"@out_{self._scratch_seq}"
-        self.scratchpad[key] = output
-        head = "\n".join(lines[:55])
-        tail = "\n".join(lines[-12:])
-        omitted = max(0, len(lines) - 67)
-        rel = str(out_path.relative_to(self.cfg.root_dir)).replace("\\", "/")
-        return (
-            f"{head}\n"
-            f"\n... [{omitted:,} lines omitted from terminal to protect scrollback] ...\n\n"
-            f"{tail}\n\n"
-            f"[Exported Full Output ({len(lines):,} lines / {len(output):,} chars) -> {rel} | parked in {key} (use `/scratch {key} 1 80`)]"
+        def _next_seq() -> int:
+            self._scratch_seq += 1
+            return self._scratch_seq
+
+        return self.budget.format_or_export(
+            label=user_input,
+            output=output,
+            scratchpad=self.scratchpad,
+            next_seq_fn=_next_seq,
+            max_lines=max_lines,
+            max_chars=max_chars,
         )
 
     def run_repl(self, simple_input: bool = False) -> None:
@@ -1941,7 +2373,7 @@ class LumosHarnessApp:
                 pass
 
         print(self.banner())
-        print("Type `help` for v1.7 commands (`/code`, `/deep`, `/auto`, `research`, `stego`, `acoustics`, `studio`, `render3d unzip`, `purple-team s13`), `paste`/`Ctrl+V`, or talk directly.\n")
+        print("Type `help` for v1.8 commands (`@nodeA @nodeB`, `/duo`, `node2`, `mail`, `/council --wardenclyffe`, `dream --synthesize-skills`, `skills`, `render3d schlieren`, `research ingest`, `budget`, `purple-team s14`), `paste`/`Ctrl+V`, or talk directly.\n")
 
         session = None
         if not simple_input:
@@ -1988,5 +2420,6 @@ class LumosHarnessApp:
                     print()
         finally:
             self.dream_engine.stop_background()
+            self.node2.unload(stop_daemon=True)
             self.memory.close()
             print("⚡ RHF Memory Core flushed. The Lion Watches the Lion. ⚡")

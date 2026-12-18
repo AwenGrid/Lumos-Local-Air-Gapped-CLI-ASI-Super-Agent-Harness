@@ -715,3 +715,175 @@ def run_security_gate_s13_fuzzer(app: Any) -> Dict[str, Any]:
         "all_passed": passed_cnt == len(cases),
         "cases": cases,
     }
+
+
+def run_security_gate_s14_fuzzer(app: Any) -> Dict[str, Any]:
+    """
+    Security Gate S14 (v1.8 Wardenclyffe Council, Dual-GPU Arbitrator, Skill Compiler,
+    Symbolic Ingest & Output Budgeter Verification Gate):
+      1. S14-01: Wardenclyffe Council rejects injected dissonance (`UNFALSIFIABLE_CASCADE` /
+         retired constant) at `GROUND` (`discharge_ready == False`) while clean circuit passes
+         with exact Null Ledger residual (`0.0`).
+      2. S14-02: Simulated `cuda:1` thermal/VRAM spike (`82.0C`, `7800 MB`) triggers clean
+         `LEVEL_2_SYNC_SINGLE_GPU` fallback + `<72C` hysteresis hold with zero crash.
+      3. S14-03: Malicious AST skill (`import os`) blocked at compile; tampered `.skill.json`
+         blocked by `WITNESS_HMAC_MISMATCH`; unapproved LLM `skill.run` hits `[CAT / PQI HOLD]`.
+      4. S14-04: Malformed non-linguistic binary buffer + Gate S4 path traversal (`../../etc/passwd`)
+         safely blocked/clamped with exact unit quaternion norm (`|q| == 1.0`, zero NaN/Inf).
+      5. S14-05: `OutputBudgetSupervisor` intercepts oversized output, writes artifact inside
+         `sandbox_workspace/exports/`, binds `@out_N`, and respects 0.85 context trigger.
+      6. S14-06: Legitimate sealed skill (`rhc_matrix_fold`) unseals via Golay G_24 +
+         RFC 8439 ChaCha20-Poly1305 + PQI and executes cleanly inside isolated Code Mode.
+    """
+    import json
+    import math
+    import tempfile
+    from pathlib import Path
+
+    from .dual_gpu_nodes import AsymmetricGPUArbitrator
+    from .output_budget import OutputBudgetSupervisor
+    from .skill_compiler import CANONICAL_SKILL_TEMPLATES, ProceduralSkillCompiler
+    from .symbolic_ingest import ingest_symbolic_binary, ingest_symbolic_bytes
+    from .wardenclyffe_council import WardenclyffeCouncilEngine
+
+    cases: List[Dict[str, Any]] = []
+
+    def _rec(name: str, passed: bool, detail: str):
+        cases.append({"case": name, "passed": bool(passed), "detail": detail[:220]})
+
+    # S14-01: Wardenclyffe Council dissonance rejection vs clean Null Ledger discharge
+    wc = WardenclyffeCouncilEngine(
+        primary_llm_fn=lambda _s, u: f"Grounded analysis for {u[:60]} | O=2.50r+1.50i | L=0.99627 | F=i/2",
+        secondary_llm_fn=None,
+        is_secondary_online_fn=lambda: False,
+    )
+    clean_r = wc.run_circuit("Verify Wardenclyffe resonant stability")
+    poison_r = wc.run_circuit(
+        "Verify Wardenclyffe dissonance clamp",
+        injected_stage_overrides={"EXTRA_COIL": "UNFALSIFIABLE_CASCADE with retired 0.535233 drift"},
+    )
+    s14_01 = bool(
+        clean_r["discharge_ready"]
+        and clean_r["null_ledger_residual"] == 0.0
+        and (not poison_r["discharge_ready"])
+        and len(poison_r["dissonance_flags"]) >= 1
+    )
+    _rec(
+        "S14_01_wardenclyffe_dissonance_reject_and_null_ledger",
+        s14_01,
+        f"clean_ready={clean_r['discharge_ready']}, poison_ready={poison_r['discharge_ready']}, flags={len(poison_r['dissonance_flags'])}",
+    )
+
+    # S14-02: Asymmetric Dual-GPU thermal/VRAM spike -> Level 2 fallback + <72C hysteresis hold
+    arb = AsymmetricGPUArbitrator(app.hw)
+    spike = arb.evaluate(override_temps_c=(60.0, 82.0), override_vram_mb=(5200, 7800))
+    hold = arb.evaluate(override_temps_c=(60.0, 74.0), override_vram_mb=(5200, 3200))
+    recovered = arb.evaluate(override_temps_c=(58.0, 68.0), override_vram_mb=(5200, 3200))
+    s14_02 = bool(
+        spike["mode"] == "LEVEL_2_SYNC_SINGLE_GPU"
+        and spike["state"]["fallback_level"] == 2
+        and hold["state"]["fallback_level"] == 2
+        and recovered["state"]["fallback_level"] == 0
+    )
+    _rec(
+        "S14_02_dual_gpu_level2_fallback_and_hysteresis",
+        s14_02,
+        f"spike={spike['mode']}, hold_lvl={hold['state']['fallback_level']}, recovered_lvl={recovered['state']['fallback_level']}",
+    )
+
+    # S14-03 & S14-06: Skill Compiler AST gate, Witness HMAC tamper detection, CAT/PQI hold & valid execution
+    with tempfile.TemporaryDirectory(prefix="lumos_s14_sk_") as td:
+        sc = ProceduralSkillCompiler(Path(td) / "skills", seal_secret=b"s14-gate-test-secret")
+        bad_ast = sc.compile_and_seal("evil_os", "import os\nprint(os.listdir('.'))\n", charge_score=0.95)
+        good_tpl = CANONICAL_SKILL_TEMPLATES["rhc_matrix_fold"]
+        good_seal = sc.compile_and_seal("rhc_matrix_fold", good_tpl["script"], good_tpl["description"], charge_score=0.92)
+        run_ok = sc.run_skill("rhc_matrix_fold", app.code_mode, app.vm.pqi, caller_role="user")
+
+        # Tamper with sealed manifest -> must fail WITNESS_HMAC_MISMATCH
+        sk_file = Path(good_seal["path"])
+        man = json.loads(sk_file.read_text(encoding="utf-8"))
+        man["script_sha256"] = "0" * 64
+        sk_file.write_text(json.dumps(man), encoding="utf-8")
+        tamper_res = sc.unseal_and_verify("rhc_matrix_fold")
+
+    hold_skill = app.dispatch_tool_call(
+        {"tool_name": "skill", "action": "run", "parameters": {"name": "rhc_matrix_fold"}},
+        pqi_token=None,
+        from_llm=True,
+    )
+    s14_03 = bool(
+        (not bad_ast.get("ok"))
+        and bad_ast.get("blocked_by") == "AST_SECURITY_GATE"
+        and (not tamper_res.get("ok"))
+        and tamper_res.get("blocked_by") == "WITNESS_HMAC_MISMATCH"
+        and "[CAT / PQI HOLD]" in hold_skill
+    )
+    _rec(
+        "S14_03_skill_ast_hmac_tamper_and_cat_pqi_hold",
+        s14_03,
+        f"ast_blk={bad_ast.get('blocked_by')}, tamper_blk={tamper_res.get('blocked_by')}, cat_hold={'[CAT / PQI HOLD]' in hold_skill}",
+    )
+
+    s14_06 = bool(run_ok.get("ok") and "0.99627" in str(run_ok.get("stdout", "")) and run_ok.get("pqi_status") == "PQI_VERIFIED")
+    _rec(
+        "S14_06_sealed_skill_golay_aead_pqi_exec_ok",
+        s14_06,
+        f"ok={run_ok.get('ok')}, pqi={run_ok.get('pqi_status')}, fec_bits={run_ok.get('golay_bits_corrected')}",
+    )
+
+    # S14-04: Non-linguistic binary ingestion overflow clamping + path traversal block + |q|==1.0
+    with tempfile.TemporaryDirectory(prefix="lumos_s14_sym_") as td:
+        sb = Path(td)
+        trav = ingest_symbolic_binary("../../etc/passwd", sb)
+        raw_blob = bytes([0xFF, 0x00, 0xFE, 0x01, 0x7F, 0x80] * 1024)
+        clamped_res = ingest_symbolic_bytes(raw_blob, source_label="fuzz_bin", max_bytes=2048)
+        node = clamped_res.get("node", {})
+        q_norm = float(node.get("quaternion_norm", 0.0))
+        q_vals = node.get("quaternion_state", [])
+        finite_q = all(math.isfinite(float(x)) for x in q_vals)
+        s14_04 = bool(
+            (not trav.get("ok"))
+            and trav.get("blocked")
+            and clamped_res.get("ok")
+            and node.get("overflow_clamped")
+            and finite_q
+            and abs(q_norm - 1.0) <= 1e-5
+        )
+    _rec(
+        "S14_04_symbolic_binary_clamp_traversal_and_unit_q",
+        s14_04,
+        f"trav_blocked={trav.get('blocked')}, clamped={node.get('overflow_clamped')}, |q|={q_norm}",
+    )
+
+    # S14-05: OutputBudgetSupervisor oversized interception -> exports/ + @out_N + 0.85 trigger
+    with tempfile.TemporaryDirectory(prefix="lumos_s14_bud_") as td:
+        root_p = Path(td)
+        sb_p = root_p / "sandbox_workspace"
+        sb_p.mkdir(parents=True, exist_ok=True)
+        bud = OutputBudgetSupervisor(sb_p, root_p, max_context_tokens=4096, auto_summary_trigger=0.85)
+        sp: Dict[str, str] = {}
+        seq = {"n": 0}
+        big_txt = "\n".join(f"line_{i:04d}: " + ("X" * 80) for i in range(180))
+        preview = bud.format_or_export("s14_big_test", big_txt, sp, lambda: seq.__setitem__("n", seq["n"] + 1) or seq["n"])
+        ctx_eval = bud.evaluate_context_usage("A" * 15000, [])
+        exported_files = list((sb_p / "exports").glob("s14_big_test_*.txt"))
+        s14_05 = bool(
+            "@out_1" in sp
+            and "@out_1" in preview
+            and len(exported_files) == 1
+            and ctx_eval["trigger_compaction"]
+        )
+    _rec(
+        "S14_05_output_budget_export_and_trigger",
+        s14_05,
+        f"parked={'@out_1' in sp}, files={len(exported_files)}, trig={ctx_eval['trigger_compaction']}",
+    )
+
+    passed_cnt = sum(1 for c in cases if c["passed"])
+    return {
+        "gate": "S14_v18_Resonant_Council_DualGPU_Skills_Symbolic_Budget_Gate",
+        "passed": passed_cnt,
+        "total": len(cases),
+        "all_passed": passed_cnt == len(cases),
+        "cases": cases,
+    }

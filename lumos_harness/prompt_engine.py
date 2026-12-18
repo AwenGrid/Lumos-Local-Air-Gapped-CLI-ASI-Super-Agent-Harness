@@ -84,6 +84,11 @@ TOOL_SCHEMA_SPEC = [
         "actions": ["status", "plan", "render", "assemble"],
         "description": "Sovereign Local Media Studio Director (LLM storyboard -> ComfyUI Image/Wan 2.2 I2V/ACE-Step + FFmpeg assembly; render requires PQI).",
     },
+    {
+        "tool_name": "skill",
+        "actions": ["list", "run"],
+        "description": "Golay G24 + ChaCha20-Poly1305 sealed procedural skills inside sandbox_workspace/skills/ (run requires PQI).",
+    },
 ]
 
 

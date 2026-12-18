@@ -30,6 +30,7 @@ vaults/private_vault/*
 
 # Secrets & environment files
 .env
+.seal_key
 *.key
 *.pem
 *.pqi

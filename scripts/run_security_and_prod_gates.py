@@ -46,6 +46,7 @@ from lumos_harness.purple_team import (
     run_security_gate_s11_fuzzer,
     run_security_gate_s12_fuzzer,
     run_security_gate_s13_fuzzer,
+    run_security_gate_s14_fuzzer,
 )
 from lumos_harness.sandbox import ZeroTrustSandbox, resolve_safe_path
 from lumos_harness.security_audit import static_code_security_scan
@@ -207,6 +208,12 @@ def run_security_gate(cfg: HarnessConfig) -> Dict[str, Any]:
     s13 = run_security_gate_s13_fuzzer(app)
     _add("S13", "Scientific Instruments, Stego AEAD & Media Studio Isolation Gate", s13["all_passed"], {
         "passed": f"{s13['passed']}/{s13['total']}",
+    })
+
+    # S14: v1.8 Wardenclyffe Council, Dual-GPU Arbitrator, Skill Compiler, Symbolic Ingest & Output Budget Gate
+    s14 = run_security_gate_s14_fuzzer(app)
+    _add("S14", "Wardenclyffe Council, Dual-GPU Arbitrator, Skill Compiler, Symbolic Ingest & Output Budget Gate", s14["all_passed"], {
+        "passed": f"{s14['passed']}/{s14['total']}",
     })
 
     passed = sum(1 for c in checks if c["passed"])

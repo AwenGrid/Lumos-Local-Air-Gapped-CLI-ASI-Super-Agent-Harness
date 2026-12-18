@@ -50,7 +50,13 @@ A stand-alone, sovereign, CLI-first local AI orchestration harness built for **b
   - **Comparative Cosmology DAG Lab (`research topology`):** All 25 WP 1.6 tradition DAG schemas with VF2 isomorphism, Weisfeiler-Leman kernels, graduated 9×9 role-similarity Graph Edit Distance, and zero-contact convergence detection.
   - **Sovereign Steganography (`stego`), Acoustics DSP (`acoustics`) & Kerr Horizon (`render3d unzip`):** Pure-Python PNG/WAV LSB hide/extract wrapped in RFC 8439 ChaCha20-Poly1305 + Golay $G_{24}$ + LSB chi-square detector; Forward/Inverse Sabine $T_{60}$, 3D RIR modes & WAV FFT harmonic analyzer; quaternionic Kerr spin fracture asymmetry.
   - **Sovereign Media Studio Director (`studio`):** LLM storyboard planning (`studio plan`), auto `lms unload --all` + loopback ComfyUI (`127.0.0.1:8188` / `8000`) sequential Image → `/upload/image` Wan 2.2 TI2V-5B → ACE-Step Music rendering (`studio render`), native offline **Kokoro-82M** narration (`studio voice`), `ffmpeg` last-frame chaining (`studio chain`), and rough-cut/animatic assembly (`studio assemble`).
-  - **Code Mode v1.7 SDK, MCP `v1.7.0` & Security Gate S13 (`purple-team s13`):** All 6 read-only scientific instruments exposed to `/code` (`import lumos`) + LM Studio `/api/v0/models` VRAM-aware model detection (incl. Bonsai 27B & Gemma 4 profiles) — scaling verification to **`13/13` Security Gates (S1–S13)** and **`46/46` unit tests**.
+  - **Code Mode v1.7 SDK, MCP `v1.7.0` & Security Gate S13 (`purple-team s13`):** All 6 read-only scientific instruments exposed to `/code` (`import lumos`) + LM Studio `/api/v0/models` VRAM-aware model detection (incl. Bonsai 27B & Gemma 4 profiles).
+- **v1.8 Dual-GPU Twin-Node Engine, Wardenclyffe Council, Skill Synthesis, Schlieren Telemetry & Symbolic Ingestion (`dual_gpu_nodes.py`, `wardenclyffe_council.py`, `skill_compiler.py`, `schlieren_telemetry.py`, `symbolic_ingest.py`, `output_budget.py`):**
+  - **Dual-GPU Twin-Node Separation & Async Mailbox (`node2`, `@nodeA @nodeB`, `/duo`, `mail`):** Runs LM Studio on primary GPU (`:1234`) alongside a UUID-pinned Ollama secondary node (`CUDA_VISIBLE_DEVICES=GPU-...`, `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0|q4_0`, e.g., `gemma4:e4b` @ `35k`/`65k` ctx) with one-command `node2 unload` for ComfyUI/CUDA, bounded human-gated twin-node rooms (1–4 rounds + `SelectorAntiLoopGate`), persistent `mailbox.jsonl`, and 3-level `QTESafetyGuard` thermal/VRAM fallback (`status --gpu-telemetry`).
+  - **Wardenclyffe 4-Stage Resonant Council (`/council --wardenclyffe`):** Routes through `PRIMARY_CIRCUIT` → `SECONDARY_COIL` → `EXTRA_COIL` → `GROUND` with Null Ledger ($R + I = 0$) & NESS verification, auto-splitting across both GPUs when `node2` is online and rejecting retired constants.
+  - **Procedural Skill Synthesis (`dream --synthesize-skills [--strict]`, `skills`, `run-skill`):** Compiles read-only `import lumos` Code Mode macros, AST-audits, seals with **Golay $G_{24}$ + RFC 8439 ChaCha20-Poly1305 + Witness HMAC**, and executes under Pendinium PQI (`p ≡ 1 mod 12`) inside the isolated subprocess.
+  - **Schlieren Logic Lattice (`render3d schlieren`), Symbolic Binary Ingest (`research ingest <file> [--vault-sync]`) & Output Budgeter (`budget`):** Pure-stdout UTF-8 $S^3 \times S^7$ field telemetry (0 GUI deps); retarded Green-function + 6-decimal Riemann prime-comb FFT ingestion with overflow-clamped unit quaternions; configurable `35k`/`65k` context guard + `@out_N` auto-export to `sandbox_workspace/exports/`.
+  - **MCP `v1.8.0` & Security Gate S14 (`purple-team s14`):** Scales verification to **`14/14` Security Gates (S1–S14)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`52/52` automated unit tests**.
 - **Canonical URE-VM, Proofs & Geometric Acceleration:**
   - 8 branch-free Klein-4 opcodes, 4-Channel Parseval Ledger, 370-tick clock with preemptive Tick `360` $O(1)$ `FOLD` intercept before Forbidden State `361` ($19^2$), CCWC2027 `LogQuaternion` arithmetic (`[1e-300, 1e+300]`, 60-product prefix sharing), and hash-chained Provenance Sealing with real measured NVML hardware joules.
   - `HoRPC` tensor-train SVD proof compression + `SPCS` Merkle accumulator + `TFQS` 10D hyperbolic task scheduler.
@@ -94,10 +100,10 @@ python scripts/launch_lumos.py --dream-bg
 
 ### 6. Run Verification, Security & Production Gates
 ```bash
-# Full Security Gate (S1-S13) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
+# Full Security Gate (S1-S14) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
 python scripts/run_security_and_prod_gates.py
 
-# Full 46-test automated unit & integration suite:
+# Full 52-test automated unit & integration suite:
 python -m unittest discover -s tests -v
 ```
 

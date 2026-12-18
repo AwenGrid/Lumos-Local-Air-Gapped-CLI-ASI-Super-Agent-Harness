@@ -1,6 +1,6 @@
 {
   "harness_name": "Awen Grid Lumos ASI All-Purpose Super-Agent Harness",
-  "version": "1.1.0",
+  "version": "1.8.0",
   "python_executable": "python",
   "inference": {
     "primary_backend": "lmstudio",
@@ -105,6 +105,20 @@
         "temperature": 0.2,
         "top_p": 0.9,
         "gpu_assignment": "Dual-GPU / GPU + SysRAM Split"
+      },
+      "gemma4_e4b": {
+        "role": "Secondary GPU Twin-Node Companion via Ollama UUID-Pinning (Gemma 4 E4B QAT — 35k/65k ctx)",
+        "lmstudio_id": "google/gemma-4-e4b",
+        "gguf_hint": "gemma-4-e4b",
+        "ollama_id": "gemma4:e4b",
+        "quantization": "Q4_QAT",
+        "vram_mb": 3400,
+        "kv_cache_mb": 2048,
+        "num_ctx": 35000,
+        "kv_cache_type": "q8_0",
+        "temperature": 0.25,
+        "top_p": 0.9,
+        "gpu_assignment": "Secondary GPU Alone (8GB+, Ollama UUID-Pinned — Zero Contention)"
       }
     }
   },
@@ -142,7 +156,9 @@
     "auto_max_steps": 6,
     "thermal_pause_4070_c": 73.0,
     "thermal_pause_ram_gib": 4.5,
-    "scratchpad_inline_limit_chars": 1800
+    "scratchpad_inline_limit_chars": 1800,
+    "max_context_tokens": 35000,
+    "auto_summary_trigger": 0.85
   },
   "ure_vm": {
     "master_cycle_ticks": 370,

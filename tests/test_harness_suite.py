@@ -256,7 +256,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         from lumos_harness.mcp_server import LumosStdioMCPServer
         srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
         init_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.7.0")
+        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.8.0")
         list_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertGreaterEqual(len(list_r["result"]["tools"]), 6)
         call_r = srv.handle_jsonrpc_message({
@@ -916,6 +916,134 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             s13 = run_security_gate_s13_fuzzer(app)
             self.assertTrue(s13["all_passed"], msg=json.dumps(s13, indent=2))
             self.assertEqual(s13["passed"], 6)
+        finally:
+            if app.memory.fts5:
+                app.memory.fts5.close()
+
+    def test_46_v18_output_budget_supervisor_and_exports(self):
+        from lumos_harness.output_budget import OutputBudgetSupervisor
+
+        with tempfile.TemporaryDirectory() as td:
+            root_p = Path(td)
+            sb = root_p / "sandbox_workspace"
+            sb.mkdir(parents=True, exist_ok=True)
+            bud = OutputBudgetSupervisor(sb, root_p, max_context_tokens=35000, auto_summary_trigger=0.85)
+            st = bud.configure(max_context_tokens=65000, auto_summary_trigger=0.88)
+            self.assertEqual(st["max_context_tokens"], 65000)
+            self.assertAlmostEqual(st["auto_summary_trigger"], 0.88, places=2)
+            ev = bud.evaluate_context_usage("X" * 240000, [])
+            self.assertTrue(ev["trigger_compaction"])
+            sp: dict = {}
+            big = "\n".join(f"row_{i}: value" for i in range(160))
+            out = bud.format_or_export("budget_unit", big, sp, lambda: 1)
+            self.assertIn("@out_1", sp)
+            self.assertIn("@out_1", out)
+            self.assertTrue(any((sb / "exports").glob("budget_unit_*.txt")))
+
+    def test_47_v18_dual_gpu_arbitrator_and_node_mailbox(self):
+        from lumos_harness.dual_gpu_nodes import AsymmetricGPUArbitrator, NodeMailbox
+        from lumos_harness.hardware import HardwareOrchestrator
+
+        hw = HardwareOrchestrator(self.cfg)
+        arb = AsymmetricGPUArbitrator(hw)
+        nom = arb.evaluate(override_temps_c=(55.0, 52.0), override_vram_mb=(4500, 3200))
+        self.assertEqual(nom["mode"], "LEVEL_0_DUAL_GPU_ACTIVE")
+        l1 = arb.evaluate(override_temps_c=(79.5, 55.0), override_vram_mb=(4500, 3200))
+        self.assertEqual(l1["mode"], "LEVEL_1_CPU_THROTTLE_FALLBACK")
+        l2 = arb.evaluate(override_temps_c=(60.0, 81.0), override_vram_mb=(4500, 7600))
+        self.assertEqual(l2["mode"], "LEVEL_2_SYNC_SINGLE_GPU")
+        hold = arb.evaluate(override_temps_c=(60.0, 73.5), override_vram_mb=(4500, 2000))
+        self.assertEqual(hold["state"]["fallback_level"], 2)
+
+        with tempfile.TemporaryDirectory() as td:
+            mb = NodeMailbox(Path(td) / "mailbox.jsonl")
+            mb.send("lumos", "tesla", "Check Wardenclyffe ground terminal")
+            inbox = mb.inbox("tesla", unread_only=True)
+            self.assertEqual(len(inbox), 1)
+            self.assertEqual(inbox[0]["from"], "lumos")
+            self.assertEqual(mb.mark_read("tesla"), 1)
+            self.assertEqual(len(mb.inbox("tesla", unread_only=True)), 0)
+
+    def test_48_v18_wardenclyffe_four_stage_council(self):
+        from lumos_harness.wardenclyffe_council import WardenclyffeCouncilEngine
+
+        eng = WardenclyffeCouncilEngine(
+            primary_llm_fn=lambda _s, u: f"Stage clean output | {u[:50]} | O=2.50r+1.50i | L=0.99627",
+            secondary_llm_fn=lambda _s, u: f"Secondary 2080S stage | {u[:50]} | F=i/2",
+            is_secondary_online_fn=lambda: True,
+        )
+        rep = eng.run_circuit("Evaluate dual-GPU resonant phase stability")
+        self.assertTrue(rep["dual_gpu_split"])
+        self.assertTrue(rep["discharge_ready"])
+        self.assertEqual(rep["null_ledger_residual"], 0.0)
+        self.assertEqual(set(rep["stage_states"].keys()), {"PRIMARY_CIRCUIT", "SECONDARY_COIL", "EXTRA_COIL", "GROUND"})
+
+        bad = eng.run_circuit(
+            "Dissonance audit",
+            injected_stage_overrides={"EXTRA_COIL": "UNFALSIFIABLE_CASCADE K_ELG"},
+        )
+        self.assertFalse(bad["discharge_ready"])
+        self.assertGreaterEqual(len(bad["dissonance_flags"]), 1)
+
+    def test_49_v18_procedural_skill_compiler_golay_aead_and_pqi(self):
+        from lumos_harness.skill_compiler import CANONICAL_SKILL_TEMPLATES, ProceduralSkillCompiler
+
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                sc = ProceduralSkillCompiler(Path(td) / "skills", seal_secret=b"unit-test-49-key")
+                tpl = CANONICAL_SKILL_TEMPLATES["rhc_matrix_fold"]
+                c_res = sc.compile_and_seal("rhc_matrix_fold", tpl["script"], tpl["description"], charge_score=0.91)
+                self.assertTrue(c_res["ok"])
+                self.assertTrue(c_res["golay_g24"])
+                listed = sc.list_skills()
+                self.assertEqual(listed["count"], 1)
+                r_res = sc.run_skill("rhc_matrix_fold", app.code_mode, app.vm.pqi, caller_role="user")
+                self.assertTrue(r_res["ok"], msg=r_res)
+                self.assertIn("0.99627", r_res["stdout"])
+        finally:
+            if app.memory.fts5:
+                app.memory.fts5.close()
+
+    def test_50_v18_schlieren_telemetry_and_symbolic_binary_ingest(self):
+        from lumos_harness.schlieren_telemetry import render_schlieren_lattice
+        from lumos_harness.symbolic_ingest import RIEMANN_PRIME_COMBS_HZ, ingest_symbolic_binary
+
+        sch = render_schlieren_lattice(grid_size=16, width=32, height=10, frames=2)
+        self.assertTrue(sch["ok"])
+        self.assertEqual(sch["gui_dependencies"], 0)
+        self.assertTrue(sch["parity_pass"])
+        self.assertIn("SCHLIEREN LOGIC LATTICE v1.8", sch["rendered_text"])
+
+        with tempfile.TemporaryDirectory() as td:
+            sb = Path(td)
+            sample = sb / "telemetry.bin"
+            # Generate 14.134725 Hz synthetic carrier waveform
+            import numpy as np
+            t = np.arange(512) / 128.0
+            wave_u8 = np.clip((np.sin(2.0 * np.pi * RIEMANN_PRIME_COMBS_HZ[0] * t) * 100.0 + 127.5), 0, 255).astype(np.uint8)
+            sample.write_bytes(wave_u8.tobytes())
+            res = ingest_symbolic_binary("telemetry.bin", sb)
+            self.assertTrue(res["ok"], msg=res)
+            node = res["node"]
+            self.assertAlmostEqual(node["quaternion_norm"], 1.0, places=5)
+            self.assertIn("14.134725", node["comb_matches_hz"])
+
+    def test_51_v18_security_gate_s14_fuzzer_and_cli_version(self):
+        from lumos_harness.purple_team import run_security_gate_s14_fuzzer
+
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        try:
+            s14 = run_security_gate_s14_fuzzer(app)
+            self.assertTrue(s14["all_passed"], msg=json.dumps(s14, indent=2))
+            self.assertEqual(s14["passed"], 6)
+            self.assertIn("v1.8", app.banner())
+            help_txt = app.execute_command("help")
+            self.assertIn("Lumos ASI Harness v1.8", help_txt)
+            self.assertIn("node2", help_txt)
+            self.assertIn("--wardenclyffe", help_txt)
+            self.assertIn("render3d", help_txt)
+            self.assertIn("purple-team", help_txt)
         finally:
             if app.memory.fts5:
                 app.memory.fts5.close()
