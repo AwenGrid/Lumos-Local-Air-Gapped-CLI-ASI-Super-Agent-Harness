@@ -416,6 +416,7 @@ class PocketLanSyncServer:
         psk_token: Optional[str] = None,
         sentinel_provider: Optional[Any] = None,
         obsidian_vault: Optional[Any] = None,
+        mailbox: Optional[Any] = None,
     ):
         if not is_rfc1918_or_loopback(bind_host):
             raise PermissionError(f"S9 AIR-GAP LOCK: Refusing to bind Pocket Sync to non-RFC1918 host {bind_host!r}.")
@@ -427,6 +428,7 @@ class PocketLanSyncServer:
         self.psk_token = psk_token or secrets.token_hex(12)
         self.sentinel_provider = sentinel_provider
         self.obsidian_vault = obsidian_vault
+        self.mailbox = mailbox
         self._httpd: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
         self.uplink_accepted: int = 0
@@ -539,13 +541,25 @@ class PocketLanSyncServer:
                         self._send_json(404, {"ok": False, "error": "No exported pack yet."})
                         return
                     self._send_json(200, json.loads(manifests[0].read_text(encoding="utf-8")))
+                elif self.path.startswith("/mailbox"):
+                    if server_ref.mailbox is None:
+                        self._send_json(200, {"ok": True, "messages": [], "count": 0})
+                        return
+                    from urllib.parse import parse_qs, urlparse
+                    qs = parse_qs(urlparse(self.path).query)
+                    to_filter = (qs.get("to", [""])[0] or "").strip().lower()
+                    if to_filter:
+                        msgs = server_ref.mailbox.inbox(to_filter, unread_only=False)
+                    else:
+                        msgs = server_ref.mailbox._load()[-50:]
+                    self._send_json(200, {"ok": True, "recipient": to_filter or "all", "count": len(msgs), "messages": msgs})
                 else:
                     self._send_json(404, {"ok": False, "error": "Unknown route"})
 
             def do_POST(self) -> None:
                 if not self._auth():
                     return
-                if self.path not in ("/uplink/notes", "/uplink/syntonic"):
+                if self.path not in ("/uplink/notes", "/uplink/syntonic", "/mailbox"):
                     self._send_json(404, {"ok": False, "error": "Unknown route"})
                     return
                 clen = min(2 * 1024 * 1024, int(self.headers.get("Content-Length", "0") or 0))
@@ -554,6 +568,19 @@ class PocketLanSyncServer:
                     payload = json.loads(body.decode("utf-8"))
                 except Exception:
                     self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+                    return
+                if self.path == "/mailbox":
+                    if server_ref.mailbox is None:
+                        self._send_json(503, {"ok": False, "error": "PC NodeMailbox not attached."})
+                        return
+                    sender = str(payload.get("from", "pocket")).strip() or "pocket"
+                    recipient = str(payload.get("to", "lumos")).strip() or "lumos"
+                    msg_body = str(payload.get("body", "")).strip()
+                    if not msg_body:
+                        self._send_json(400, {"ok": False, "error": "Empty mailbox message body."})
+                        return
+                    sent = server_ref.mailbox.send(sender, recipient, msg_body)
+                    self._send_json(200, sent)
                     return
                 if self.path == "/uplink/syntonic":
                     ok, res = server_ref.ingest_syntonic_frame(payload)

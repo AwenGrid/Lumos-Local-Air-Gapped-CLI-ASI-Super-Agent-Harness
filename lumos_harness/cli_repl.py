@@ -294,6 +294,7 @@ class LumosHarnessApp:
                 port=pocket_sync_port,
                 sentinel_provider=self._refresh_sentinel,
                 obsidian_vault=self.vaults,
+                mailbox=self.mailbox,
             )
             self.pocket_sync_server.start()
 
