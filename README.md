@@ -58,6 +58,10 @@ A stand-alone, sovereign, CLI-first local AI orchestration harness built for **b
   - **Schlieren Logic Lattice (`render3d schlieren`), Symbolic Binary Ingest (`research ingest <file> [--vault-sync]`) & Output Budgeter (`budget`):** Pure-stdout UTF-8 $S^3 \times S^7$ field telemetry (0 GUI deps); retarded Green-function + 6-decimal Riemann prime-comb FFT ingestion with overflow-clamped unit quaternions; configurable `35k`/`65k` context guard + `@out_N` auto-export to `sandbox_workspace/exports/`.
   - **MCP `v1.8.2` & Security Gate S14 (`purple-team s14`):** Scales verification to **`14/14` Security Gates (S1–S14)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`55/55` automated unit tests**.
   - **v1.8.2 Workstation Speed & Streaming Optimizations:** KV-Cache prefix stabilization (`prompt_engine.py`: static identity + tool schema locked at top, dynamic tick/RAG at bottom), live NDJSON/SSE streaming across `node2`, `/duo`, and `/council --wardenclyffe`, parallel RTX 2080 SUPER background Dream Synthesis while chatting on RTX 4070, FAISS `IO_FLAG_MMAP` instant cold boot (`~0.06s`) with Windows-safe writable promotion, dual-GPU smart embedder routing (prefers secondary GPU or multi-threaded CPU), Phone ↔ PC `GET/POST /mailbox` sync, `/auto --json-tools`, and one-command `--load <profile> --dual-gpu` launcher.
+- **v1.9 Air-Gap-First Gnostic Grimoire — *Y Darlleniad o'r Tir* (`gnostic_grimoire.py`, `pocket_sync.py`, `mcp_server.py` v1.9.0):**
+  - **Default 100% Air-Gapped Ephemeris & RHC Seismic Engine (`grimoire`, `--hours`, `--json`, `--ledger`, `--predictions`, `--vault-save`, `--morning`):** True solar-day anchored 24 Chaldean Planetary Hours + harmonic tones (`105–216 Hz`), lunar phase/sign/distance/syzygy & perigee tidal factors, 5 Fixed Stars (`Regulus, Spica, Aldebaran, Antares, Sirius`) with live **`⚓ ANCHOR WINDOW` (±1h)** and **Sun→Regulus Cazimi countdown**, visible planets, Local Sidereal Time, RHC Seismic Engine (`GridLoad = 100 · (CME_I · Atm_P · Crustal_S)^(1/3)`), self-scoring append-only ledger (`rhc_seismic_ledger.jsonl`), and 5-item Open Predictions Board (`predictions.json` w/ live solstice countdown) — zero network calls.
+  - **Opt-In Human-Only Live Feeds (`grimoire --live` / `--fresh`) + Security Gate S15 (`purple-team s15`):** Strictly gated to interactive human CLI (`caller_context="human_cli"`) with a pinned 9-host HTTPS scientific allowlist (NOAA SWPC, USGS, NASA NeoWs/DONKI, GDACS, Open-Meteo Weather/Marine, Schumann Resonance, BGS Hartland, optional UKHO Admiralty), TTL disk cache & stale-cache fallback, zero hardcoded keys/emails, and hard AI/MCP/CodeMode lockout (`Gate S15`).
+  - **Code Mode `lumos.grimoire()`, MCP `v1.9.0` (`grimoire_reading`) & Phone ↔ PC LAN Bridge (`GET /grimoire/latest`):** Serves your PC's latest cached Grimoire snapshot to **Lumos Pocket v1.5** over RFC 1918 LAN — scaling verification to **`15/15` Security Gates (S1–S15)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`57/57` automated unit tests**.
 - **Canonical URE-VM, Proofs & Geometric Acceleration:**
   - 8 branch-free Klein-4 opcodes, 4-Channel Parseval Ledger, 370-tick clock with preemptive Tick `360` $O(1)$ `FOLD` intercept before Forbidden State `361` ($19^2$), CCWC2027 `LogQuaternion` arithmetic (`[1e-300, 1e+300]`, 60-product prefix sharing), and hash-chained Provenance Sealing with real measured NVML hardware joules.
   - `HoRPC` tensor-train SVD proof compression + `SPCS` Merkle accumulator + `TFQS` 10D hyperbolic task scheduler.
@@ -101,10 +105,10 @@ python scripts/launch_lumos.py --dream-bg
 
 ### 6. Run Verification, Security & Production Gates
 ```bash
-# Full Security Gate (S1-S14) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
+# Full Security Gate (S1-S15) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
 python scripts/run_security_and_prod_gates.py
 
-# Full 55-test automated unit & integration suite:
+# Full 57-test automated unit & integration suite:
 python -m unittest discover -s tests -v
 ```
 

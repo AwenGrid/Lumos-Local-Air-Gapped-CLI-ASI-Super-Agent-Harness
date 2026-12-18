@@ -256,7 +256,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         from lumos_harness.mcp_server import LumosStdioMCPServer
         srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
         init_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.8.2")
+        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.9.0")
         list_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertGreaterEqual(len(list_r["result"]["tools"]), 6)
         call_r = srv.handle_jsonrpc_message({
@@ -1037,9 +1037,10 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             s14 = run_security_gate_s14_fuzzer(app)
             self.assertTrue(s14["all_passed"], msg=json.dumps(s14, indent=2))
             self.assertEqual(s14["passed"], 6)
-            self.assertIn("v1.8.2", app.banner())
+            self.assertIn("v1.9", app.banner())
             help_txt = app.execute_command("help")
-            self.assertIn("Lumos ASI Harness v1.8.2", help_txt)
+            self.assertIn("Lumos ASI Harness v1.9", help_txt)
+            self.assertIn("grimoire", help_txt)
             self.assertIn("node2", help_txt)
             self.assertIn("--wardenclyffe", help_txt)
             self.assertIn("--json-tools", help_txt)
@@ -1124,6 +1125,80 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             finally:
                 srv.stop()
                 mem.close()
+
+    def test_55_v19_gnostic_grimoire_offline_allowlist_and_pocket_lan_route(self):
+        import urllib.request
+        from lumos_harness.gnostic_grimoire import (
+            GnosticGrimoireEngine,
+            compute_gutenberg_richter_b,
+            compute_rhc_seismic_engine,
+            validate_grimoire_url,
+        )
+        from lumos_harness.pocket_sync import PocketLanSyncServer
+
+        # Allowlist verification
+        self.assertTrue(validate_grimoire_url("https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json").startswith("https://"))
+        with self.assertRaises(PermissionError):
+            validate_grimoire_url("http://services.swpc.noaa.gov/insecure")
+        with self.assertRaises(PermissionError):
+            validate_grimoire_url("https://169.254.169.254/latest/meta-data")
+
+        # Pure offline math checks
+        b_val = compute_gutenberg_richter_b([4.6] * 15 + [5.0] * 10 + [5.5] * 6, min_mag=4.5)
+        self.assertIsNotNone(b_val)
+        rhc = compute_rhc_seismic_engine(
+            {"speed": 650.0}, {"bz": -10.0}, {"cls": "M2.1"}, {"kp": 6.0},
+            {"syzygy_n": 0.9, "perigee_n": 0.8}, {"count": 55, "shallow_sig": 20}, {"status": "ok", "norm": 0.7},
+        )
+        self.assertGreater(rhc["gridload"], 50.0)
+        self.assertIn(rhc["band"], ("LOADED", "DISCHARGE WATCH"))
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            eng = GnosticGrimoireEngine(p / "grimoire")
+            # AI lockout on live=True
+            with self.assertRaises(PermissionError):
+                eng.run_reading(live=True, caller_context="llm")
+            snap = eng.run_reading(live=False, include_all_hours=True, caller_context="human_cli")
+            self.assertTrue(snap["ok"])
+            self.assertTrue(snap["mode"].startswith("offline"))
+            self.assertEqual(len(snap["astro"]["upcoming_hours"]), 24)
+            rep = eng.format_report(snap, show_all_hours=True)
+            self.assertIn("GNOSTIC GRIMOIRE v1.9", rep)
+
+            # Pocket LAN GET /grimoire/latest check
+            mem = MemoryBridgeDaemon(p / "mem", use_fallback_encoder=True, lazy_encoder=True)
+            srv = PocketLanSyncServer(
+                mem, p / "exp", bind_host="127.0.0.1", port=0, psk_token="v19_tok",
+                grimoire_provider=lambda: snap,
+            )
+            info = srv.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                req = urllib.request.Request(
+                    f"{info['url']}/grimoire/latest",
+                    headers={"X-Lumos-Sync-Token": "v19_tok"},
+                    method="GET",
+                )
+                with opener.open(req, timeout=5) as r:
+                    payload = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(payload["ok"])
+                self.assertEqual(payload["grimoire"]["version"], "1.9-grimoire")
+            finally:
+                srv.stop()
+                mem.close()
+
+    def test_56_v19_security_gate_s15_fuzzer(self):
+        from lumos_harness.purple_team import run_security_gate_s15_fuzzer
+
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        try:
+            s15 = run_security_gate_s15_fuzzer(app)
+            self.assertTrue(s15["all_passed"], msg=json.dumps(s15, indent=2))
+            self.assertEqual(s15["passed"], 5)
+        finally:
+            if app.memory.fts5:
+                app.memory.fts5.close()
 
 
 if __name__ == "__main__":

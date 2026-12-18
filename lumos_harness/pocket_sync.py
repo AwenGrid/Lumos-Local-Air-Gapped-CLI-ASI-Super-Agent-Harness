@@ -417,6 +417,7 @@ class PocketLanSyncServer:
         sentinel_provider: Optional[Any] = None,
         obsidian_vault: Optional[Any] = None,
         mailbox: Optional[Any] = None,
+        grimoire_provider: Optional[Any] = None,
     ):
         if not is_rfc1918_or_loopback(bind_host):
             raise PermissionError(f"S9 AIR-GAP LOCK: Refusing to bind Pocket Sync to non-RFC1918 host {bind_host!r}.")
@@ -429,6 +430,7 @@ class PocketLanSyncServer:
         self.sentinel_provider = sentinel_provider
         self.obsidian_vault = obsidian_vault
         self.mailbox = mailbox
+        self.grimoire_provider = grimoire_provider
         self._httpd: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
         self.uplink_accepted: int = 0
@@ -535,6 +537,9 @@ class PocketLanSyncServer:
                 elif self.path == "/sentinel":
                     snap = server_ref.sentinel_provider() if server_ref.sentinel_provider else None
                     self._send_json(200, {"ok": True, "sentinel": snap})
+                elif self.path == "/grimoire/latest":
+                    snap = server_ref.grimoire_provider() if server_ref.grimoire_provider else None
+                    self._send_json(200, {"ok": snap is not None, "grimoire": snap})
                 elif self.path == "/pack/manifest":
                     manifests = sorted(server_ref.export_dir.glob("*.manifest.json"), key=lambda p: p.stat().st_mtime, reverse=True)
                     if not manifests:

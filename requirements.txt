@@ -7,6 +7,8 @@ cryptography>=42.0.0
 pymupdf>=1.24.0
 networkx>=3.2
 Pillow>=10.0.0
+ephem>=4.1
+requests>=2.31.0
 # Optional for interactive 3D GUI dashboard (`render3d gui`):
 # PyQt6>=6.6.0
 # vispy>=0.14.0

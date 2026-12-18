@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Main CLI Entry Point for the Awen Grid Lumos ASI All-Purpose Super-Agent Harness (v1.8.2).
+Main CLI Entry Point for the Awen Grid Lumos ASI All-Purpose Super-Agent Harness (v1.9).
 
 Usage:
-  py -3.11 scripts/launch_lumos.py --load bonsai --dual-gpu --dream-bg
+  py -3.11 scripts/launch_lumos.py --load bonsai --dual-gpu --morning --pocket-sync
   py -3.11 scripts/launch_lumos.py --load bonsai --pocket-sync
   py -3.11 scripts/launch_lumos.py --dream-bg
   py -3.11 scripts/launch_lumos.py --mcp
@@ -30,7 +30,7 @@ from lumos_harness.config import HarnessConfig
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Launch the Awen Grid Lumos ASI Super-Agent Harness (v1.8.2).")
+    parser = argparse.ArgumentParser(description="Launch the Awen Grid Lumos ASI Super-Agent Harness (v1.9).")
     parser.add_argument("--config", type=str, default=None, help="Optional custom swarm_config.json path.")
     parser.add_argument("--cmd", type=str, default=None, help="Run a single non-interactive command and exit.")
     parser.add_argument("--load", type=str, default=None, help="One-command startup: auto-start LM Studio & load profile (e.g. bonsai, gemma4_12b, code_security).")
@@ -38,6 +38,7 @@ def main() -> int:
     parser.add_argument("--node2-model", type=str, default="gemma4:e4b", help="Secondary GPU Ollama model for --dual-gpu (default gemma4:e4b).")
     parser.add_argument("--node2-ctx", type=int, default=35000, help="Secondary GPU context window for --dual-gpu (default 35000).")
     parser.add_argument("--dream-bg", action="store_true", help="Enable background Autonomous Dream Cycle thread.")
+    parser.add_argument("--morning", action="store_true", help="Print v1.9 offline Gnostic Grimoire morning reading on startup (0 network calls).")
     parser.add_argument("--fallback-encoder", action="store_true", help="Use offline 1024d hash encoder instead of bge-large.")
     parser.add_argument("--simple-input", action="store_true", help="Use native terminal input() for unrestricted copy/paste.")
     parser.add_argument("--mcp", action="store_true", help="Run zero-network local stdio MCP server (JSON-RPC 2.0).")
@@ -87,6 +88,9 @@ def main() -> int:
         print(f"[Dual-GPU] Starting UUID-pinned secondary Ollama node2 (`{args.node2_model}` @ {args.node2_ctx:,} ctx)...")
         n2_res = app.node2.start(model=args.node2_model, num_ctx=args.node2_ctx)
         print(f"[Dual-GPU {'OK' if n2_res.get('ok') else 'WARN'}] {n2_res.get('model') or n2_res.get('error')}")
+
+    if args.morning:
+        print("\n" + app.execute_command("grimoire") + "\n")
 
     try:
         if args.compact_private:

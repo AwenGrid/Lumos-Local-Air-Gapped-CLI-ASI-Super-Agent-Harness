@@ -115,6 +115,8 @@ Available `lumos` functions:
     Lists Golay G24 + ChaCha20-Poly1305 sealed procedural skills inside `sandbox_workspace/skills/`.
 - `lumos.gpu_telemetry() -> dict`
     Reads dual-GPU QTESafetyGuard asymmetric arbitration state (RTX 4070 + RTX 2080 SUPER).
+- `lumos.grimoire() -> dict`
+    Reads 100% offline/cached v1.9 Gnostic Grimoire (Planetary Hours, Moon syzygy, Regulus, RHC Seismic GridLoad, Open Predictions — Gate S15 read-only, zero network).
 """
 
 
@@ -254,6 +256,9 @@ def skills_list():
 
 def gpu_telemetry():
     return _rpc("gpu_telemetry")
+
+def grimoire():
+    return _rpc("grimoire")
 '''
 
 
@@ -277,6 +282,7 @@ class LocalCodeModeEngine:
         stego: Any = None,
         skill_compiler: Any = None,
         gpu_arbitrator: Any = None,
+        grimoire: Any = None,
     ):
         self.memory = memory
         self.vaults = vaults
@@ -290,11 +296,12 @@ class LocalCodeModeEngine:
         self.stego = stego
         self.skill_compiler = skill_compiler
         self.gpu_arbitrator = gpu_arbitrator
+        self.grimoire = grimoire
 
     def discover_sdk(self) -> Dict[str, Any]:
         return {
             "ok": True,
-            "mode": "local_code_mode_v1.8",
+            "mode": "local_code_mode_v1.9",
             "read_only": True,
             "allowed_imports": sorted(ALLOWED_IMPORTS),
             "sdk_reference": CODE_MODE_SDK_DOCS,
@@ -390,6 +397,10 @@ class LocalCodeModeEngine:
             return self.skill_compiler.list_skills() if self.skill_compiler else {"ok": False, "error": "SkillCompiler unavailable"}
         if method == "gpu_telemetry":
             return self.gpu_arbitrator.evaluate() if self.gpu_arbitrator else {"ok": False, "error": "GPUArbitrator unavailable"}
+        if method == "grimoire":
+            if self.grimoire is None:
+                return {"ok": False, "error": "GnosticGrimoireEngine unavailable"}
+            return self.grimoire.run_reading(live=False, caller_context="code_mode", save_snapshot=False)
         raise PermissionError(f"Unknown or non-read-only Code Mode RPC method: {method!r}")
 
     def execute_script(

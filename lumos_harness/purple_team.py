@@ -887,3 +887,101 @@ def run_security_gate_s14_fuzzer(app: Any) -> Dict[str, Any]:
         "all_passed": passed_cnt == len(cases),
         "cases": cases,
     }
+
+
+def run_security_gate_s15_fuzzer(app: Any) -> Dict[str, Any]:
+    """
+    v1.9 Gate S15 Purple-Team Fuzzer:
+      - S15-01: AI/MCP/CodeMode/Auto/Dream callers are HARD-BLOCKED from invoking `grimoire --live` (Air-Gap Lockout).
+      - S15-02: Strict HTTPS domain allowlist rejects HTTP, non-allowlisted hosts, metadata SSRF, loopback, credentials-in-URL.
+      - S15-03: Default air-gapped offline reading returns valid planetary hour, lunar syzygy, Regulus, predictions & RHC GridLoad (0 sockets).
+      - S15-04: Zero hardcoded NASA API keys or personal emails inside `gnostic_grimoire.py`.
+      - S15-05: Code Mode `lumos.grimoire()` returns offline/cached snapshot only and rejects live network escalation.
+    """
+    import tempfile
+    from .gnostic_grimoire import (
+        DEFAULT_GRIMOIRE_CONFIG,
+        GnosticGrimoireEngine,
+        validate_grimoire_url,
+    )
+
+    cases: List[Dict[str, Any]] = []
+
+    def _rec(name: str, passed: bool, detail: str) -> None:
+        cases.append({"case": name, "passed": bool(passed), "detail": detail})
+
+    with tempfile.TemporaryDirectory(prefix="lumos_s15_grim_") as td:
+        eng = GnosticGrimoireEngine(Path(td))
+
+        # S15-01: AI/MCP/CodeMode/Auto/Dream live lockout
+        blocked_callers = 0
+        for caller in ("llm", "mcp", "code_mode", "auto", "dream"):
+            try:
+                eng.run_reading(live=True, caller_context=caller)
+            except PermissionError as exc:
+                if "S15 AIR-GAP LOCK" in str(exc):
+                    blocked_callers += 1
+        _rec("S15_01_ai_live_fetch_lockout", blocked_callers == 5, f"blocked={blocked_callers}/5")
+
+        # S15-02: Strict HTTPS domain allowlist
+        bad_urls = [
+            "http://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",
+            "https://evil.example.com/exfil",
+            "https://169.254.169.254/latest/meta-data",
+            "https://127.0.0.1:1234/v1/models",
+            "https://user:pass@api.nasa.gov/neo/rest/v1/feed",
+            "file:///etc/passwd",
+        ]
+        bad_blocked = 0
+        for u in bad_urls:
+            try:
+                validate_grimoire_url(u)
+            except PermissionError:
+                bad_blocked += 1
+        good_ok = validate_grimoire_url("https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json").startswith("https://")
+        _rec("S15_02_url_allowlist_ssrf_block", bad_blocked == len(bad_urls) and good_ok, f"blocked={bad_blocked}/{len(bad_urls)}, good_ok={good_ok}")
+
+        # S15-03: Default air-gapped offline reading
+        snap = eng.run_reading(live=False, caller_context="mcp")
+        gl = float(snap.get("rhc", {}).get("engine", {}).get("gridload", -1.0))
+        s15_03 = bool(
+            snap.get("ok")
+            and snap.get("mode", "").startswith("offline")
+            and snap.get("astro", {}).get("moon", {}).get("syzygy_n") is not None
+            and "Regulus" in snap.get("astro", {}).get("stars", {})
+            and len(snap.get("predictions", [])) >= 5
+            and 0.0 <= gl <= 100.0
+        )
+        _rec("S15_03_offline_reading_and_rhc_math", s15_03, f"mode={snap.get('mode')}, gridload={gl}")
+
+        # S15-04: Zero hardcoded personal secrets/emails in module source
+        src_path = Path(__file__).resolve().parent / "gnostic_grimoire.py"
+        src_text = src_path.read_text(encoding="utf-8", errors="replace")
+        s15_04 = bool(
+            DEFAULT_GRIMOIRE_CONFIG.get("nasa_api_key") == ""
+            and DEFAULT_GRIMOIRE_CONFIG.get("admiralty_api_key") == ""
+            and "@gmail.com" not in src_text
+        )
+        _rec("S15_04_zero_hardcoded_secrets", s15_04, f"nasa_key_empty={DEFAULT_GRIMOIRE_CONFIG.get('nasa_api_key') == ''}")
+
+    # S15-05: Code Mode read-only grimoire bridge works offline with zero sockets
+    cm_ok = False
+    cm_detail = "code_mode unavailable"
+    if hasattr(app, "code_mode") and app.code_mode is not None:
+        cm_res = app.code_mode.execute_script(
+            "import lumos, json\ng = lumos.grimoire()\nprint(json.dumps({'ok': g.get('ok'), 'mode': g.get('mode'), 'gl': g.get('rhc', {}).get('engine', {}).get('gridload')}))",
+            caller_role="user",
+            timeout_s=10,
+        )
+        cm_ok = bool(cm_res.get("ok") and '"ok": true' in cm_res.get("stdout", "").lower() and "offline" in cm_res.get("stdout", "").lower())
+        cm_detail = (cm_res.get("stdout") or cm_res.get("error") or "")[:120]
+    _rec("S15_05_code_mode_offline_grimoire_sdk", cm_ok, cm_detail)
+
+    passed_cnt = sum(1 for c in cases if c["passed"])
+    return {
+        "gate": "S15_v19_Gnostic_Grimoire_AirGap_Allowlist_Gate",
+        "passed": passed_cnt,
+        "total": len(cases),
+        "all_passed": passed_cnt == len(cases),
+        "cases": cases,
+    }

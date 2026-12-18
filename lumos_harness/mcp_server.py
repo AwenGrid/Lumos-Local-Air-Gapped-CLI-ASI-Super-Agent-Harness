@@ -19,6 +19,7 @@ from .code_mode import LocalCodeModeEngine
 from .cognitive_relay import CognitiveRelayQueue
 from .config import HarnessConfig
 from .emanation_lab import EmanationTopologyLab
+from .gnostic_grimoire import GnosticGrimoireEngine
 from .hybrid_fts import build_c1_probe_manifest
 from .memory_bridge import MemoryBridgeDaemon
 from .node_registry import NodeRegistry
@@ -255,6 +256,16 @@ MCP_TOOLS: List[Dict[str, Any]] = [
             "required": ["script"],
         },
     },
+    {
+        "name": "grimoire_reading",
+        "description": "v1.9 Air-Gapped Gnostic Grimoire (Planetary Hours, Moon syzygy, Regulus, RHC Seismic GridLoad & Open Predictions; Gate S15 strictly offline/cached).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "include_all_hours": {"type": "boolean", "default": False},
+            },
+        },
+    },
 ]
 
 
@@ -287,6 +298,7 @@ class LumosStdioMCPServer:
         self.research = ResearchEngine(self.cfg)
         self.topology = EmanationTopologyLab(self.cfg.root_dir / "data" / "emanation_schemas")
         self.stego = SovereignStegoEngine(self.cfg.resolve_path("sandbox_workdir"))
+        self.grimoire = GnosticGrimoireEngine(self.cfg.resolve_path("sandbox_workdir") / "grimoire")
         self.code_mode = LocalCodeModeEngine(
             memory=self.memory,
             vaults=self.vaults,
@@ -297,6 +309,7 @@ class LumosStdioMCPServer:
             research=self.research,
             topology=self.topology,
             stego=self.stego,
+            grimoire=self.grimoire,
         )
 
     def _handle_tool_call(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -410,6 +423,13 @@ class LumosStdioMCPServer:
                 caller_role="user",
                 timeout_s=int(args.get("timeout_s", 15)),
             )
+        if name == "grimoire_reading":
+            return self.grimoire.run_reading(
+                live=False,
+                include_all_hours=bool(args.get("include_all_hours", False)),
+                caller_context="mcp",
+                save_snapshot=False,
+            )
         raise ValueError(f"Unknown MCP tool: {name}")
 
     def handle_jsonrpc_message(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -424,7 +444,7 @@ class LumosStdioMCPServer:
             if method == "initialize":
                 result = {
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "1.8.2"},
+                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "1.9.0"},
                     "capabilities": {"tools": {}},
                 }
             elif method == "tools/list":

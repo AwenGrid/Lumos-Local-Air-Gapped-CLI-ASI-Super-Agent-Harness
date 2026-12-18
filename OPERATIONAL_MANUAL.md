@@ -107,12 +107,21 @@ Inside `LUMOS_CLI [000/370 | chill]>`:
 
 ---
 
-## 8. Running All Verification Gates
+## 8. Air-Gap-First Gnostic Grimoire & Security Gate S15 (v1.9)
+
+- **Default Offline Mode (`grimoire`, `--hours`, `--json`, `--ledger`, `--predictions`, `--vault-save`, or `--morning` launch flag):** Zero network calls. Computes true solar-day 24 Chaldean Planetary Hours + tones (`105–216 Hz`), lunar phase/syzygy/perigee/zodiac, 5 Fixed Stars (`Regulus` Anchor Window + Cazimi), visible planets, RHC Seismic Engine (`GridLoad`), self-scoring append-only ledger (`rhc_seismic_ledger.jsonl`), and Open Predictions Board (`predictions.json` with live solstice countdown).
+- **Human-Only Live Mode (`grimoire --live` / `--fresh`):** Strictly gated to interactive human CLI (`caller_context="human_cli"`) against 9 pinned scientific HTTPS domains (NOAA SWPC, USGS, NASA NeoWs/DONKI, GDACS, Open-Meteo Weather/Marine, Schumann Resonance, BGS Hartland, optional UKHO Admiralty) with TTL cache and stale fallback. Reads `NASA_API_KEY` from env (default `DEMO_KEY`); zero hardcoded personal keys or emails.
+- **Code Mode, MCP `v1.9.0` & Pocket LAN Bridge:** Exposes strictly offline/cached `lumos.grimoire()` and MCP `grimoire_reading`, plus authenticated RFC 1918 `GET /grimoire/latest` so **Lumos Pocket v1.5** syncs PC telemetry over local Wi-Fi while remaining off the internet.
+- **Security Gate S15 (`purple-team s15`):** Verifies AI/MCP/CodeMode/Auto/Dream live lockout, HTTPS allowlist SSRF blocking, zero hardcoded secrets, and offline RHC math.
+
+---
+
+## 9. Running All Verification Gates
 
 ```bash
-# Full Security Gate (S1-S14) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6):
+# Full Security Gate (S1-S15) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6):
 python scripts/run_security_and_prod_gates.py
 
-# Full Automated Unit & Integration Suite (55/55):
+# Full Automated Unit & Integration Suite (57/57):
 python -m unittest discover -s tests -v
 ```

@@ -47,6 +47,7 @@ from lumos_harness.purple_team import (
     run_security_gate_s12_fuzzer,
     run_security_gate_s13_fuzzer,
     run_security_gate_s14_fuzzer,
+    run_security_gate_s15_fuzzer,
 )
 from lumos_harness.sandbox import ZeroTrustSandbox, resolve_safe_path
 from lumos_harness.security_audit import static_code_security_scan
@@ -180,7 +181,7 @@ def run_security_gate(cfg: HarnessConfig) -> Dict[str, Any]:
         "passed": f"{fuz['passed']}/{fuz['total']}",
     })
 
-    # S9: v1.2/v1.3 Pocket-Sync RFC 1918, 4-Circuit Syntonic Lock & S^3 x S^7 Invariant Gate
+    # S9: v1.2/v1.3 Pocket-Sync Manifest/RFC-1918, 4-Circuit Syntonic Lock & S^3 x S^7 Invariant Gate
     s9 = run_security_gate_s9_fuzzer(cfg)
     _add("S9", "Pocket-Sync RFC 1918 / 4-Circuit Syntonic & S^3 x S^7 Invariant Gate", s9["all_passed"], {
         "passed": f"{s9['passed']}/{s9['total']}",
@@ -198,7 +199,7 @@ def run_security_gate(cfg: HarnessConfig) -> Dict[str, Any]:
         "passed": f"{s11['passed']}/{s11['total']}",
     })
 
-    # S12: v1.6 Local Air-Gapped Code Mode AST Sandbox, Timeout & Role Isolation Gate
+    # S12: v1.6 Local Air-Gapped Code Mode AST Sandbox & Capability Isolation Gate
     s12 = run_security_gate_s12_fuzzer(app)
     _add("S12", "Local Air-Gapped Code Mode AST Sandbox, Timeout & Role Isolation Gate", s12["all_passed"], {
         "passed": f"{s12['passed']}/{s12['total']}",
@@ -214,6 +215,12 @@ def run_security_gate(cfg: HarnessConfig) -> Dict[str, Any]:
     s14 = run_security_gate_s14_fuzzer(app)
     _add("S14", "Wardenclyffe Council, Dual-GPU Arbitrator, Skill Compiler, Symbolic Ingest & Output Budget Gate", s14["all_passed"], {
         "passed": f"{s14['passed']}/{s14['total']}",
+    })
+
+    # S15: v1.9 Gnostic Grimoire Air-Gap Lockout, HTTPS Domain Allowlist & Offline RHC Engine Gate
+    s15 = run_security_gate_s15_fuzzer(app)
+    _add("S15", "Gnostic Grimoire Air-Gap Lockout, HTTPS Allowlist & Offline RHC Engine Gate", s15["all_passed"], {
+        "passed": f"{s15['passed']}/{s15['total']}",
     })
 
     passed = sum(1 for c in checks if c["passed"])

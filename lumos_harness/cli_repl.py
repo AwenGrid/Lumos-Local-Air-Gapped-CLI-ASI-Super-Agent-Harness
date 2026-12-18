@@ -38,6 +38,7 @@ from .dream_engine import GnosticEchoDreamEngine, SentinelDirectoryWatcher
 from .dual_gpu_nodes import AsymmetricGPUArbitrator, NodeMailbox, SecondaryOllamaNode
 from .emanation_lab import EmanationTopologyLab
 from .engine_3d import QuaternionicPhaseEngine3D, run_s3_s7_coupled_benchmark
+from .gnostic_grimoire import GnosticGrimoireEngine
 from .hardware import HardwareOrchestrator
 from .kerr_horizon import analyze_kerr_unzip
 from .media_studio import SovereignMediaStudio
@@ -68,6 +69,7 @@ from .purple_team import (
     run_security_gate_s12_fuzzer,
     run_security_gate_s13_fuzzer,
     run_security_gate_s14_fuzzer,
+    run_security_gate_s15_fuzzer,
 )
 from .research_ephemeris import REGULUS_EMPIRICAL_ANCHORS, ResearchEngine
 from .sandbox import ZeroTrustSandbox, resolve_safe_path
@@ -117,6 +119,7 @@ CLI_COMMANDS = [
     "stego",
     "acoustics",
     "studio",
+    "grimoire",
     "model",
     "vm",
     "purple-team",
@@ -242,6 +245,7 @@ class LumosHarnessApp:
         )
         self.mailbox = NodeMailbox(self.cfg.resolve_path("memory_dir") / "mailbox.jsonl")
         self.skill_compiler = ProceduralSkillCompiler(self.sandbox.workdir / "skills")
+        self.grimoire = GnosticGrimoireEngine(self.sandbox.workdir / "grimoire")
         self.code_mode = LocalCodeModeEngine(
             memory=self.memory,
             vaults=self.vaults,
@@ -254,6 +258,7 @@ class LumosHarnessApp:
             stego=self.stego,
             skill_compiler=self.skill_compiler,
             gpu_arbitrator=self.gpu_arbitrator,
+            grimoire=self.grimoire,
         )
         self.wardenclyffe = WardenclyffeCouncilEngine(
             primary_llm_fn=self._wardenclyffe_primary_llm,
@@ -295,6 +300,7 @@ class LumosHarnessApp:
                 sentinel_provider=self._refresh_sentinel,
                 obsidian_vault=self.vaults,
                 mailbox=self.mailbox,
+                grimoire_provider=self._provide_pocket_grimoire,
             )
             self.pocket_sync_server.start()
 
@@ -362,6 +368,13 @@ class LumosHarnessApp:
                 self.sentinel_snapshot = latest
         return self.sentinel_snapshot
 
+    def _provide_pocket_grimoire(self) -> Dict[str, Any]:
+        """Serves latest cached live Grimoire snapshot (or fresh offline reading) to Lumos Pocket over LAN."""
+        cached = self.grimoire.load_latest_snapshot()
+        if isinstance(cached, dict) and cached.get("ok"):
+            return cached
+        return self.grimoire.run_reading(live=False, caller_context="pocket_lan", save_snapshot=False)
+
     @staticmethod
     def _load_sentinel(path: Optional[str | Path]) -> Optional[Dict[str, Any]]:
         if not path:
@@ -424,10 +437,10 @@ class LumosHarnessApp:
         unread_cnt = len(self.mailbox.inbox(self.active_node, unread_only=True))
 
         return (
-            "\n┌──(lumos_asi_Operational_Harness v1.8.2)-[Awen Grid]\n"
+            "\n┌──(lumos_asi_Operational_Harness v1.9)-[Awen Grid]\n"
             f"├─[⚡] RHF Memory Core v12.0 ({fts_ok} + MMAP + CMHML v10.0 + Associator + Legacy Quarantine) | Conversations: {conv_cnt:,} | Knowledge: {know_cnt:,} | Private: {priv_cnt:,} (6+6 RAG)\n"
             f"├─[⚡] Obsidian Vaults | Knowledge: {v_st['knowledge_vault']['notes']} notes | Private: {v_st['private_vault']['notes']} notes | Relay: {r_st['pending_count']} pending | Mail({self.active_node.upper()}): {unread_cnt} unread\n"
-            f"├─[⚡] v1.8.2 Stack | KV-Prefix Locked | Wardenclyffe Stream | Skills: {sk_cnt} | Schlieren | Symbolic Ingest | Budget: {self.budget.cfg.max_context_tokens:,} ctx\n"
+            f"├─[⚡] v1.9 Stack | Gnostic Grimoire (S15 Air-Gap) | KV-Prefix Locked | Wardenclyffe Stream | Skills: {sk_cnt} | Budget: {self.budget.cfg.max_context_tokens:,} ctx\n"
             f"├─[⚡] Dual-GPU Twin-Node | Slot A (4070 LM Studio): {loaded_models} | Slot B (2080S Ollama): {n2_label}\n"
             f"├─[⚡] Nodes: {len(self.nodes.list_nodes())} lenses | Active Lens: {self.active_node.upper()} ({self.nodes.get_node_role(self.active_node)})\n"
             f"├─[⚡] Hardware | {gpu_str}\n"
@@ -1542,14 +1555,15 @@ class LumosHarnessApp:
 
         if cmd == "help":
             return (
-                "Commands (Lumos ASI Harness v1.8.2):\n"
+                "Commands (Lumos ASI Harness v1.9):\n"
                 "  chat <msg> | <freeform>         Hybrid 6+6 RAG chat (KV-Prefix Locked + MMAP FAISS + FTS5 + CMHML v10.0 + Associator + Legacy Quarantine)\n"
                 "  @<nodeA> @<nodeB> <msg>         Live-Streaming Dual-GPU Twin-Node Room (4070 LM Studio + 2080S Ollama, 1 bounded round)\n"
                 "  /duo <A> <B> [--rounds 1..4] <msg>   Bounded live-streaming Twin-Node dialogue with SelectorAntiLoopGate\n"
                 "  node2 [status|start [model] [--ctx 35000|65000] [--kv q8_0|q4_0] [--lens n]|unload|stop]   RTX 2080 SUPER Ollama UUID-pinned engine (also runs background dreams!)\n"
                 "  mail [send <to> <msg>|inbox [node]|read [node]|clear [node]]   Persistent async node-to-node & Phone<->PC mailbox\n"
+                "  grimoire [now|--live|--fresh|--hours|--json|--ledger|--predictions|--vault-save]  v1.9 Y Darlleniad o'r Tir (Air-Gap astro + opt-in human NOAA/USGS/NASA + RHC Seismic Ledger)\n"
                 "  /deep <query>                   2-Hop CMHML recursive threading retrieval + grounded chat\n"
-                "  /code <task>                    Local Code Mode: 1-turn AST-screened Python script via `import lumos` SDK (v1.8)\n"
+                "  /code <task>                    Local Code Mode: 1-turn AST-screened Python script via `import lumos` SDK (v1.9)\n"
                 "  paste  (or Ctrl+V)              Read UTF-8 Windows clipboard and send directly\n"
                 "  /lens [node|list]               Switch active Awen Grid node lens (0 extra VRAM)\n"
                 "  /council [--wardenclyffe] [--threshold 0.99627] [--out <f>] [--nodes a,b,c] [--save] <q>   Live-streaming Wardenclyffe 4-stage / Zero-VRAM council\n"
@@ -1576,9 +1590,9 @@ class LumosHarnessApp:
                 "  dream [lens] [sector] [--steps N] | dream --synthesize-skills [--strict] [--threshold 0.85]  Dream Cycle & Procedural Skill Synthesis\n"
                 "  model [status|load <nano|bonsai|gemma4_12b|gemma4_26b|gemma4_e4b|fast_cli|reasoning|code_security>|use <profile|auto>|mode <single|swarm>|unload|plan <p>]\n"
                 "  vm [status|witness|alias <LEGACY_OP>|provenance|step <OPCODE>|reflect]\n"
-                "  purple-team [s9|s10|s11|s12|s13|s14] | sbom | forensic <topic>   RAG-poisoning & S9–S14 fuzzers, SBOM, forensic audit\n"
+                "  purple-team [s9|s10|s11|s12|s13|s14|s15] | sbom | forensic <topic>   RAG-poisoning & S9–S15 fuzzers, SBOM, forensic audit\n"
                 "  validate [phase5|m10] | mode [chill|cli|business] | status [--gpu-telemetry] | exit\n"
-                "  Launch flags (scripts/launch_lumos.py): --load <bonsai|...> | --dual-gpu [--node2-model gemma4:e4b] | --dream-bg | --pocket-sync | --mcp | --sentinel <f> | --sentinel-dir <d> | --compact-private"
+                "  Launch flags (scripts/launch_lumos.py): --load <bonsai|...> | --dual-gpu [--node2-model gemma4:e4b] | --morning | --dream-bg | --pocket-sync | --mcp | --sentinel <f> | --sentinel-dir <d> | --compact-private"
             )
 
         if cmd == "/duo":
@@ -1921,6 +1935,42 @@ class LumosHarnessApp:
             items = sorted(p.stem for p in self.sessions_dir.glob("*.json"))
             return json.dumps({"sessions": items}, indent=2)
 
+        if cmd == "grimoire":
+            live_flag = "--live" in rest
+            fresh_flag = "--fresh" in rest
+            hours_flag = "--hours" in rest
+            json_flag = "--json" in rest
+            vault_save = "--vault-save" in rest
+            sub = next((t.lower() for t in rest if not t.startswith("--")), "now")
+            if sub == "ledger" or "--ledger" in rest:
+                entries = self.grimoire.ledger_load()
+                return json.dumps({"ledger_path": str(self.grimoire.ledger_path), "entries": entries[-30:], "total": len(entries)}, indent=2)
+            if sub == "predictions" or "--predictions" in rest:
+                return json.dumps({"predictions": self.grimoire.load_predictions()}, indent=2)
+            snap = self.grimoire.run_reading(
+                live=live_flag,
+                fresh=fresh_flag,
+                include_all_hours=hours_flag,
+                caller_context="human_cli",
+                save_snapshot=True,
+            )
+            if vault_save:
+                report_txt = self.grimoire.format_report(snap, show_all_hours=hours_flag)
+                day_tag = snap["timestamp_utc"][:10]
+                self.vaults.write_curated_note(
+                    vault="private",
+                    title=f"Grimoire_{day_tag}",
+                    body=f"```text\n{report_txt}\n```",
+                    bank="private",
+                    tags=["grimoire", "ephemeris", "rhc-seismic"],
+                    lens=self.active_node,
+                    subfolder="grimoire",
+                    caller_role="admin",
+                )
+            if json_flag:
+                return json.dumps(snap, default=str, indent=2)
+            return self.grimoire.format_report(snap, show_all_hours=hours_flag)
+
         if cmd == "purple-team":
             if rest and rest[0].lower() == "s9":
                 return json.dumps(run_security_gate_s9_fuzzer(self.cfg), indent=2)
@@ -1934,6 +1984,8 @@ class LumosHarnessApp:
                 return json.dumps(run_security_gate_s13_fuzzer(self), indent=2)
             if rest and rest[0].lower() == "s14":
                 return json.dumps(run_security_gate_s14_fuzzer(self), indent=2)
+            if rest and rest[0].lower() == "s15":
+                return json.dumps(run_security_gate_s15_fuzzer(self), indent=2)
             return json.dumps(run_rag_poisoning_fuzzer(self), indent=2)
 
         if cmd == "sbom":
@@ -1947,7 +1999,7 @@ class LumosHarnessApp:
             if "--gpu-telemetry" in rest or "--asymmetric" in rest:
                 return json.dumps(
                     {
-                        "version": "1.8.2",
+                        "version": "1.9",
                         "asymmetric_arbitrator": self.gpu_arbitrator.evaluate(),
                         "node2_ollama": self.node2.status(),
                         "budget": self.budget.status(),
@@ -1956,7 +2008,7 @@ class LumosHarnessApp:
                 )
             return json.dumps(
                 {
-                    "version": "1.8.2",
+                    "version": "1.9",
                     "active_node": self.active_node,
                     "active_role": self.nodes.get_node_role(self.active_node),
                     "vaults": self.vaults.status(),
@@ -2455,7 +2507,7 @@ class LumosHarnessApp:
                 pass
 
         print(self.banner())
-        print("Type `help` for v1.8.2 commands (`@nodeA @nodeB`, `/duo`, `node2`, `mail`, `/council --wardenclyffe`, `dream --synthesize-skills`, `skills`, `render3d schlieren`, `research ingest`, `budget`, `/auto --json-tools`, `purple-team s14`), `paste`/`Ctrl+V`, or talk directly.\n")
+        print("Type `help` for v1.9 commands (`grimoire`, `grimoire --live`, `@nodeA @nodeB`, `/duo`, `node2`, `mail`, `/council --wardenclyffe`, `dream --synthesize-skills`, `skills`, `budget`, `purple-team s15`), `paste`/`Ctrl+V`, or talk directly.\n")
 
         session = None
         if not simple_input:
