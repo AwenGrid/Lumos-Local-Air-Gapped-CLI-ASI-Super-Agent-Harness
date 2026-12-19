@@ -62,6 +62,11 @@ A stand-alone, sovereign, CLI-first local AI orchestration harness built for **b
   - **Default 100% Air-Gapped Ephemeris & RHC Seismic Engine (`grimoire`, `--hours`, `--json`, `--ledger`, `--predictions`, `--vault-save`, `--morning`):** True solar-day anchored 24 Chaldean Planetary Hours + harmonic tones (`105–216 Hz`), lunar phase/sign/distance/syzygy & perigee tidal factors, 5 Fixed Stars (`Regulus, Spica, Aldebaran, Antares, Sirius`) with live **`⚓ ANCHOR WINDOW` (±1h)** and **Sun→Regulus Cazimi countdown**, visible planets, Local Sidereal Time, RHC Seismic Engine (`GridLoad = 100 · (CME_I · Atm_P · Crustal_S)^(1/3)`), self-scoring append-only ledger (`rhc_seismic_ledger.jsonl`), and 5-item Open Predictions Board (`predictions.json` w/ live solstice countdown) — zero network calls.
   - **Opt-In Human-Only Live Feeds (`grimoire --live` / `--fresh`) + Security Gate S15 (`purple-team s15`):** Strictly gated to interactive human CLI (`caller_context="human_cli"`) with a pinned 9-host HTTPS scientific allowlist (NOAA SWPC, USGS, NASA NeoWs/DONKI, GDACS, Open-Meteo Weather/Marine, Schumann Resonance, BGS Hartland, optional UKHO Admiralty), TTL disk cache & stale-cache fallback, zero hardcoded keys/emails, and hard AI/MCP/CodeMode lockout (`Gate S15`).
   - **Code Mode `lumos.grimoire()`, MCP `v1.9.0` (`grimoire_reading`) & Phone ↔ PC LAN Bridge (`GET /grimoire/latest`):** Serves your PC's latest cached Grimoire snapshot to **Lumos Pocket v1.5** over RFC 1918 LAN — scaling verification to **`15/15` Security Gates (S1–S15)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`57/57` automated unit tests**.
+- **v2.0 Closed-Loop Recursive Self-Improvement (RSI) & Machinology Epistemic Immune System (`skill_compiler.py`, `cognitive_relay.py`, `gnostic_grimoire.py`, `schlieren_telemetry.py`, `pocket_sync.py`, `mcp_server.py` v2.0.0):**
+  - **Closed-Loop Skill Fitness, Epistemic Phagocytosis & Dry-Run LLM Forging (`skills fitness`, `skills forge <name> <goal>`, `run-skill`):** Writes execution telemetry back into SQLite `fragment_dynamics.charge_weight` (strictly *before* v1.3 Legacy Quarantine so retired constants `0.535233` / `K_ELG` / `F = 0.48` can never be promoted), auto-promotes proven skills to `--strict` (`0.90`), quarantines tampered/failing skills to `skills/quarantine/`, activates **Harmonic Fever** (`0.85 → 0.90`) on drift/failure, and supports live dry-run-verified LLM skill forging in isolated Code Mode.
+  - **Wardenclyffe-Gated Self-Patching & Failure-Hash Memory (`/auto --wardenclyffe`):** Feeds `GROUND`-verified 4-stage council specs straight into `/auto` inside `sandbox_workspace/`, persisting `GAMMA_5` / `GROUND` failure hashes to `vaults/private_vault/rsi_failures/` so `PRIMARY_CIRCUIT` forces immediate `SelectorAntiLoopGate` `PIVOT` on repeat strategies.
+  - **Bi-Directional Pocket → `cognitive_relay/` → Secondary GPU (`node2`) → `mailbox.jsonl` + Offline Grimoire Calibration (`grimoire --calibrate`) + Schlieren RSI Health (`render3d schlieren --rsi`, `rsi [status|cycle]`):** Cross-checks synced mobile notes on idle RTX 2080 SUPER without stalling the primary GPU, scores `rhc_seismic_ledger.jsonl` strictly offline (human sign-off required; core equation untouched), and exposes `skills_fitness` + `grimoire_calibrate` in Code Mode & MCP `v2.0.0`.
+  - **Security Gate S16 (`purple-team s16`):** Verifies Legacy Quarantine dominance (`S16-01`), Immutable Genome protection (`S16-02`), 1-byte tampered skill auto-quarantine (`S16-03`), anti-loop failure-hash `PIVOT` & A-B-A-B `HALT_ROLLBACK` (`S16-04`), and air-gapped Grimoire calibration & `node2_rsi` live lockout (`S16-05`) — scaling verification to **`16/16` Security Gates (S1–S16)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`60/60` automated unit tests**.
 - **Canonical URE-VM, Proofs & Geometric Acceleration:**
   - 8 branch-free Klein-4 opcodes, 4-Channel Parseval Ledger, 370-tick clock with preemptive Tick `360` $O(1)$ `FOLD` intercept before Forbidden State `361` ($19^2$), CCWC2027 `LogQuaternion` arithmetic (`[1e-300, 1e+300]`, 60-product prefix sharing), and hash-chained Provenance Sealing with real measured NVML hardware joules.
   - `HoRPC` tensor-train SVD proof compression + `SPCS` Merkle accumulator + `TFQS` 10D hyperbolic task scheduler.
@@ -105,10 +110,10 @@ python scripts/launch_lumos.py --dream-bg
 
 ### 6. Run Verification, Security & Production Gates
 ```bash
-# Full Security Gate (S1-S15) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
+# Full Security Gate (S1-S16) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
 python scripts/run_security_and_prod_gates.py
 
-# Full 57-test automated unit & integration suite:
+# Full 60-test automated unit & integration suite:
 python -m unittest discover -s tests -v
 ```
 

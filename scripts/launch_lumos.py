@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Main CLI Entry Point for the Awen Grid Lumos ASI All-Purpose Super-Agent Harness (v1.9).
+Main CLI Entry Point for the Awen Grid Lumos ASI All-Purpose Super-Agent Harness (v2.0).
 
 Usage:
   py -3.11 scripts/launch_lumos.py --load bonsai --dual-gpu --morning --pocket-sync
@@ -30,7 +30,7 @@ from lumos_harness.config import HarnessConfig
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Launch the Awen Grid Lumos ASI Super-Agent Harness (v1.9).")
+    parser = argparse.ArgumentParser(description="Launch the Awen Grid Lumos ASI Super-Agent Harness (v2.0 — Closed-Loop RSI & Epistemic Immune System).")
     parser.add_argument("--config", type=str, default=None, help="Optional custom swarm_config.json path.")
     parser.add_argument("--cmd", type=str, default=None, help="Run a single non-interactive command and exit.")
     parser.add_argument("--load", type=str, default=None, help="One-command startup: auto-start LM Studio & load profile (e.g. bonsai, gemma4_12b, code_security).")

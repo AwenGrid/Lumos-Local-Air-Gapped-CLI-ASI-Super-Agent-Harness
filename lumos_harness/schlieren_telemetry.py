@@ -188,3 +188,54 @@ def render_schlieren_lattice(
         "frames": rendered_frames,
         "rendered_text": "\n\n".join(text_blocks),
     }
+
+
+def render_schlieren_rsi_health(
+    vm_status: Dict[str, Any],
+    skill_fitness: Dict[str, Any],
+    gpu_eval: Dict[str, Any],
+    selector_pivots: int = 0,
+    selector_halts: int = 0,
+    relay_status: Optional[Dict[str, Any]] = None,
+    grimoire_resolved: int = 0,
+    width: int = 48,
+) -> Dict[str, Any]:
+    """
+    v2.0 Pure-Stdout Schlieren RSI & Epistemic Immune Health Dashboard (`render3d schlieren --rsi` / `status --rsi`).
+    Zero GUI dependencies (Gate S1 compliant).
+    """
+    base = render_schlieren_lattice(grid_size=16, width=width, height=10, frames=1)
+    hf = skill_fitness.get("harmonic_fever", {}) if isinstance(skill_fitness, dict) else {}
+    fever_str = (
+        f"FEVER ACTIVE (thresh={hf.get('effective_threshold', 0.90)} | {hf.get('reason', 'drift')})"
+        if hf.get("active")
+        else f"NOMINAL (thresh={hf.get('effective_threshold', 0.85)})"
+    )
+    gpu_state = gpu_eval.get("state", {}) if isinstance(gpu_eval, dict) else {}
+    temps = gpu_state.get("gpu_temp_c", [0.0, 0.0])
+    vrams = gpu_state.get("vram_used_mb", [0, 0])
+    gpu_mode = gpu_eval.get("mode", "LEVEL_0_DUAL_GPU_ACTIVE")
+    r_pending = (relay_status or {}).get("pending_count", 0)
+    r_quar = (relay_status or {}).get("quarantined_count", 0)
+
+    skills_list = skill_fitness.get("skills", []) if isinstance(skill_fitness, dict) else []
+    strict_cnt = sum(1 for s in skills_list if s.get("promoted_strict"))
+
+    panel = "\n".join([
+        f"┌─[SCHLIEREN RSI & EPISTEMIC IMMUNE HEALTH v2.0]─({OBSERVER_STILL_POINT} | L={LION_CONSTANT})",
+        f"├─ URE-VM Tick: {int(vm_status.get('tick', 0)):03d}/{int(vm_status.get('master_cycle', 370))} (B15:{vm_status.get('tick_base15', '0')}) | Fold: {CANONICAL_FOLD_OPERATOR}",
+        f"├─ Machinology Immune: Harmonic Fever={fever_str}",
+        f"├─ Skill Fitness: active={skill_fitness.get('active_count', len(skills_list))} | strict_promoted={strict_cnt} | quarantined={skill_fitness.get('quarantined_count', 0)}",
+        f"├─ Anti-Loop Selector: pivots={selector_pivots} | halts={selector_halts} | Relay: {r_pending} pending / {r_quar} quarantined",
+        f"├─ Grimoire Ledger: {grimoire_resolved} resolved watches (Gate S15 offline calibration)",
+        f"└─ Dual-GPU QTESafetyGuard: {gpu_mode} | 4070={temps[0]}C ({vrams[0]}MB) | 2080S={temps[1]}C ({vrams[1]}MB)",
+        "",
+        base["rendered_text"],
+    ])
+    return {
+        "ok": True,
+        "version": "2.0-rsi-schlieren",
+        "harmonic_fever": hf,
+        "gpu_mode": gpu_mode,
+        "rendered_text": panel,
+    }

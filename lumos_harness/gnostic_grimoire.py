@@ -1469,3 +1469,121 @@ class GnosticGrimoireEngine:
 
         lines.append("🦁 As Above (Regulus), So Below (Earth's pulse). The Lion watches the Lion.")
         return "\n".join(lines)
+
+    def calibrate_ledger(
+        self,
+        obsidian_vault: Any = None,
+        min_resolved_samples: int = 10,
+    ) -> Dict[str, Any]:
+        """
+        v2.0 Strictly Offline Empirical Self-Calibration (`grimoire --calibrate` / `--ledger-audit`):
+          - Reads local `rhc_seismic_ledger.jsonl` ONLY (0 network calls; preserves Gate S15).
+          - Computes empirical hit rate, mean Poisson base rate, lift over chance, and Brier score.
+          - Refuses to overfit small samples (`n < min_resolved_samples`).
+          - Never silently mutates the core RHC Seismic equation; writes any human-reviewable
+            weight proposal solely as a versioned Decision Card in `vaults/private_vault/grimoire/`.
+        """
+        entries = self.ledger_load()
+        watches = {w["id"]: w for w in entries if w.get("type") == "watch" and w.get("id")}
+        resolutions = [r for r in entries if r.get("type") == "resolution"]
+        n = len(resolutions)
+
+        if n == 0:
+            return {
+                "ok": True,
+                "mode": "offline-calibration-only",
+                "network_calls": 0,
+                "status": "insufficient_sample",
+                "resolved_watches": 0,
+                "min_required": min_resolved_samples,
+                "recommendation": "No resolved watches yet. Keep logging via human-triggered `grimoire --live`; equation unchanged.",
+            }
+
+        hits = sum(1 for r in resolutions if r.get("hit"))
+        hit_rate = round(hits / n, 4)
+        p_bases = [float(r["p_base"]) for r in resolutions if r.get("p_base") is not None]
+        mean_base = round(sum(p_bases) / len(p_bases), 4) if p_bases else None
+        lift = round(hit_rate - mean_base, 4) if mean_base is not None else None
+
+        # Brier score using watch gridload/100 as forecast probability
+        brier_terms: List[float] = []
+        hit_comp = {"cme_i": [], "atm_p": [], "crustal_s": []}
+        miss_comp = {"cme_i": [], "atm_p": [], "crustal_s": []}
+        for r in resolutions:
+            w = watches.get(r.get("watch_id"))
+            if not w:
+                continue
+            p_pred = clip(float(w.get("gridload", 70.0)) / 100.0)
+            y = 1.0 if r.get("hit") else 0.0
+            brier_terms.append((p_pred - y) ** 2)
+            comps = w.get("components") or {}
+            bucket = hit_comp if r.get("hit") else miss_comp
+            for k in ("cme_i", "atm_p", "crustal_s"):
+                if k in comps:
+                    bucket[k].append(float(comps[k]))
+
+        brier = round(sum(brier_terms) / len(brier_terms), 4) if brier_terms else None
+        proposal: Optional[Dict[str, Any]] = None
+        vault_note_path: Optional[str] = None
+
+        if n < min_resolved_samples:
+            status = "insufficient_sample"
+            rec_txt = f"Resolved {n}/{min_resolved_samples} watches; deferring weight proposals until sample reaches {min_resolved_samples}."
+        else:
+            status = "calibrated_proposal_ready"
+            # Identify strongest discriminative sub-term between hits and misses (human-reviewable only)
+            deltas = {}
+            for k in ("cme_i", "atm_p", "crustal_s"):
+                hm = sum(hit_comp[k]) / len(hit_comp[k]) if hit_comp[k] else 0.0
+                mm = sum(miss_comp[k]) / len(miss_comp[k]) if miss_comp[k] else 0.0
+                deltas[k] = round(hm - mm, 4)
+            strongest = max(deltas, key=lambda k: deltas[k])
+            suggested_thresh = 75 if (lift is not None and lift < 0.05) else 70
+            proposal = {
+                "equation_mutated": False,
+                "requires_operator_signoff": True,
+                "suggested_watch_threshold": suggested_thresh,
+                "strongest_discriminating_term": strongest,
+                "component_hit_minus_miss_deltas": deltas,
+            }
+            rec_txt = (
+                f"Sample n={n} complete (hit_rate={hit_rate}, base={mean_base}, lift={lift}, Brier={brier}). "
+                f"Proposal logged for operator review (equation untouched)."
+            )
+            if obsidian_vault is not None:
+                try:
+                    vn = obsidian_vault.write_curated_note(
+                        vault="private",
+                        title=f"Grimoire_Calibration_n{n}",
+                        body=(
+                            f"**Offline Empirical Calibration (n={n} resolved watches)**\n\n"
+                            f"- Hit Rate: `{hit_rate}` vs Poisson Base: `{mean_base}` (Lift: `{lift}`)\n"
+                            f"- Brier Score: `{brier}`\n"
+                            f"- Strongest Term: `{strongest}` (`{deltas}`)\n"
+                            f"- Proposed `watch_threshold`: `{suggested_thresh}` *(Requires manual operator sign-off; core equation NOT mutated)*"
+                        ),
+                        bank="private",
+                        tags=["grimoire", "calibration", "rsi"],
+                        lens="tesla",
+                        subfolder="grimoire",
+                        caller_role="admin",
+                    )
+                    vault_note_path = vn.get("note_path")
+                except Exception:
+                    pass
+
+        return {
+            "ok": True,
+            "mode": "offline-calibration-only",
+            "network_calls": 0,
+            "status": status,
+            "resolved_watches": n,
+            "hits": hits,
+            "hit_rate": hit_rate,
+            "mean_poisson_base_rate": mean_base,
+            "skill_lift": lift,
+            "brier_score": brier,
+            "proposal": proposal,
+            "vault_proposal_note": vault_note_path,
+            "recommendation": rec_txt,
+        }

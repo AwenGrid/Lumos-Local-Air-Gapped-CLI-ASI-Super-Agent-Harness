@@ -256,7 +256,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         from lumos_harness.mcp_server import LumosStdioMCPServer
         srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
         init_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-        self.assertEqual(init_r["result"]["serverInfo"]["version"], "1.9.0")
+        self.assertEqual(init_r["result"]["serverInfo"]["version"], "2.0.0")
         list_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertGreaterEqual(len(list_r["result"]["tools"]), 6)
         call_r = srv.handle_jsonrpc_message({
@@ -1037,10 +1037,11 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             s14 = run_security_gate_s14_fuzzer(app)
             self.assertTrue(s14["all_passed"], msg=json.dumps(s14, indent=2))
             self.assertEqual(s14["passed"], 6)
-            self.assertIn("v1.9", app.banner())
+            self.assertIn("v2.0", app.banner())
             help_txt = app.execute_command("help")
-            self.assertIn("Lumos ASI Harness v1.9", help_txt)
+            self.assertIn("Lumos ASI Harness v2.0", help_txt)
             self.assertIn("grimoire", help_txt)
+            self.assertIn("rsi", help_txt)
             self.assertIn("node2", help_txt)
             self.assertIn("--wardenclyffe", help_txt)
             self.assertIn("--json-tools", help_txt)
@@ -1196,6 +1197,94 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             s15 = run_security_gate_s15_fuzzer(app)
             self.assertTrue(s15["all_passed"], msg=json.dumps(s15, indent=2))
             self.assertEqual(s15["passed"], 5)
+        finally:
+            if app.memory.fts5:
+                app.memory.fts5.close()
+
+    def test_57_v20_closed_loop_skill_fitness_forge_and_harmonic_fever(self):
+        from lumos_harness.phase5_crypto import PQIAuthority
+        from lumos_harness.skill_compiler import ProceduralSkillCompiler
+
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                sc = ProceduralSkillCompiler(Path(td) / "skills")
+                # Dry-run verified LLM skill forging (mock LLM returning valid read-only Code Mode script)
+                forged = sc.forge_skill(
+                    skill_name="vm_lion_check",
+                    goal="Verify URE-VM Lion constant L=0.99627",
+                    llm_fn=lambda _s, _u: "```python\nimport json, lumos\nprint(json.dumps({'L': lumos.vm_status()['lion_constant']}))\n```",
+                    code_mode=app.code_mode,
+                    caller_role="user",
+                )
+                self.assertTrue(forged["ok"], msg=json.dumps(forged, indent=2))
+                self.assertIn("0.99627", forged["dry_run_stdout"])
+
+                # Run twice -> promotes to strict (0.90) & boosts charge_delta
+                pqi = PQIAuthority()
+                r1 = sc.run_skill("vm_lion_check", app.code_mode, pqi, caller_role="user", memory=app.memory, witness_gate=app.witness)
+                r2 = sc.run_skill("vm_lion_check", app.code_mode, pqi, caller_role="user", memory=app.memory, witness_gate=app.witness)
+                self.assertTrue(r1["ok"] and r2["ok"])
+                self.assertTrue(r2["fitness"]["promoted_strict"])
+                self.assertGreater(r2["fitness"]["charge_delta"], 0.0)
+
+                rep = sc.fitness_report()
+                self.assertEqual(rep["active_count"], 1)
+                self.assertTrue(rep["skills"][0]["seal_valid"])
+        finally:
+            if app.memory.fts5:
+                app.memory.fts5.close()
+
+    def test_58_v20_grimoire_calibration_pocket_relay_and_schlieren_rsi(self):
+        from lumos_harness.gnostic_grimoire import GnosticGrimoireEngine
+        from lumos_harness.pocket_sync import PocketLanSyncServer
+        from lumos_harness.cognitive_relay import CognitiveRelayQueue
+        from lumos_harness.phase5_proofs import SPCSMerkleAccumulator
+
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                p = Path(td)
+                # 1. Grimoire offline calibration with synthetic 12-watch ledger
+                grim = GnosticGrimoireEngine(p / "grim")
+                for i in range(12):
+                    wid = f"2026-01-{i+1:02d}T00:00:00+00:00"
+                    grim._ledger_append({"type": "watch", "id": wid, "gridload": 76.0, "components": {"cme_i": 0.7, "atm_p": 0.6, "crustal_s": 0.8}})
+                    grim._ledger_append({"type": "resolution", "watch_id": wid, "hit": i % 2 == 0, "event_count": 1 if i % 2 == 0 else 0, "p_base": 0.25})
+                cal = grim.calibrate_ledger()
+                self.assertTrue(cal["ok"])
+                self.assertEqual(cal["network_calls"], 0)
+                self.assertEqual(cal["status"], "calibrated_proposal_ready")
+                self.assertFalse(cal["proposal"]["equation_mutated"])
+                self.assertTrue(cal["proposal"]["requires_operator_signoff"])
+
+                # 2. Pocket LAN uplink auto-enqueues cognitive_relay seed
+                rq = CognitiveRelayQueue(p / "relay")
+                mem = MemoryBridgeDaemon(p / "mem", use_fallback_encoder=True, lazy_encoder=True)
+                srv = PocketLanSyncServer(mem, p / "exp", bind_host="127.0.0.1", port=0, psk_token="t20", relay_queue=rq)
+                notes = [{"note_id": "pk1", "lens": "lumos", "text": "Regulus horizon observation from mobile"}]
+                leaves = [json.dumps(n, sort_keys=True, separators=(",", ":")).encode("utf-8") for n in notes]
+                ok_up, _ = srv.ingest_uplink_notes({"notes": notes, "spcs_merkle_root": SPCSMerkleAccumulator(leaves).root})
+                self.assertTrue(ok_up)
+                self.assertEqual(rq.status()["pending_count"], 1)
+                mem.close()
+
+            # 3. Schlieren --rsi pure-stdout health panel
+            rsi_txt = app.execute_command("render3d schlieren --rsi")
+            self.assertIn("SCHLIEREN RSI & EPISTEMIC IMMUNE HEALTH v2.0", rsi_txt)
+            self.assertIn("0.99627", rsi_txt)
+        finally:
+            if app.memory.fts5:
+                app.memory.fts5.close()
+
+    def test_59_v20_security_gate_s16_fuzzer(self):
+        from lumos_harness.purple_team import run_security_gate_s16_fuzzer
+
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        try:
+            s16 = run_security_gate_s16_fuzzer(app)
+            self.assertTrue(s16["all_passed"], msg=json.dumps(s16, indent=2))
+            self.assertEqual(s16["passed"], 5)
         finally:
             if app.memory.fts5:
                 app.memory.fts5.close()

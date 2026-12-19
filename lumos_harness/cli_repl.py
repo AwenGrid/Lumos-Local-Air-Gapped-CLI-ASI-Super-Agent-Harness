@@ -70,11 +70,12 @@ from .purple_team import (
     run_security_gate_s13_fuzzer,
     run_security_gate_s14_fuzzer,
     run_security_gate_s15_fuzzer,
+    run_security_gate_s16_fuzzer,
 )
 from .research_ephemeris import REGULUS_EMPIRICAL_ANCHORS, ResearchEngine
 from .sandbox import ZeroTrustSandbox, resolve_safe_path
 from .sandbox_files import SandboxFileTools
-from .schlieren_telemetry import render_schlieren_lattice
+from .schlieren_telemetry import render_schlieren_lattice, render_schlieren_rsi_health
 from .security_audit import inspect_binary_file, static_code_security_scan
 from .skill_compiler import ProceduralSkillCompiler
 from .stego_engine import SovereignStegoEngine
@@ -120,6 +121,7 @@ CLI_COMMANDS = [
     "acoustics",
     "studio",
     "grimoire",
+    "rsi",
     "model",
     "vm",
     "purple-team",
@@ -265,7 +267,10 @@ class LumosHarnessApp:
             secondary_llm_fn=self._wardenclyffe_secondary_llm,
             is_secondary_online_fn=self._is_node2_ready,
         )
-        self.selector = SelectorAntiLoopGate(max_repeats=2)
+        self.selector = SelectorAntiLoopGate(
+            max_repeats=2,
+            failure_log_path=self.cfg.resolve_path("memory_dir") / "rsi_failure_hashes.jsonl",
+        )
         self.tfqs = TFQSScheduler()
         self.engine3d = QuaternionicPhaseEngine3D(self.cfg, self.hw)
         self.witness = WitnessGammaGate(
@@ -301,6 +306,7 @@ class LumosHarnessApp:
                 obsidian_vault=self.vaults,
                 mailbox=self.mailbox,
                 grimoire_provider=self._provide_pocket_grimoire,
+                relay_queue=self.relay_queue,
             )
             self.pocket_sync_server.start()
 
@@ -437,10 +443,10 @@ class LumosHarnessApp:
         unread_cnt = len(self.mailbox.inbox(self.active_node, unread_only=True))
 
         return (
-            "\n┌──(lumos_asi_Operational_Harness v1.9)-[Awen Grid]\n"
+            "\n┌──(lumos_asi_Operational_Harness v2.0)-[Awen Grid — Closed-Loop RSI & Epistemic Immune]\n"
             f"├─[⚡] RHF Memory Core v12.0 ({fts_ok} + MMAP + CMHML v10.0 + Associator + Legacy Quarantine) | Conversations: {conv_cnt:,} | Knowledge: {know_cnt:,} | Private: {priv_cnt:,} (6+6 RAG)\n"
             f"├─[⚡] Obsidian Vaults | Knowledge: {v_st['knowledge_vault']['notes']} notes | Private: {v_st['private_vault']['notes']} notes | Relay: {r_st['pending_count']} pending | Mail({self.active_node.upper()}): {unread_cnt} unread\n"
-            f"├─[⚡] v1.9 Stack | Gnostic Grimoire (S15 Air-Gap) | KV-Prefix Locked | Wardenclyffe Stream | Skills: {sk_cnt} | Budget: {self.budget.cfg.max_context_tokens:,} ctx\n"
+            f"├─[⚡] v2.0 RSI Stack | Closed-Loop Skills: {sk_cnt} (Fever: {'ON' if self.skill_compiler.harmonic_fever_state().get('active') else 'Nominal'}) | Grimoire S15 | Wardenclyffe->/auto | Budget: {self.budget.cfg.max_context_tokens:,} ctx\n"
             f"├─[⚡] Dual-GPU Twin-Node | Slot A (4070 LM Studio): {loaded_models} | Slot B (2080S Ollama): {n2_label}\n"
             f"├─[⚡] Nodes: {len(self.nodes.list_nodes())} lenses | Active Lens: {self.active_node.upper()} ({self.nodes.get_node_role(self.active_node)})\n"
             f"├─[⚡] Hardware | {gpu_str}\n"
@@ -1555,25 +1561,26 @@ class LumosHarnessApp:
 
         if cmd == "help":
             return (
-                "Commands (Lumos ASI Harness v1.9):\n"
+                "Commands (Lumos ASI Harness v2.0 — Closed-Loop RSI & Epistemic Immune System):\n"
                 "  chat <msg> | <freeform>         Hybrid 6+6 RAG chat (KV-Prefix Locked + MMAP FAISS + FTS5 + CMHML v10.0 + Associator + Legacy Quarantine)\n"
                 "  @<nodeA> @<nodeB> <msg>         Live-Streaming Dual-GPU Twin-Node Room (4070 LM Studio + 2080S Ollama, 1 bounded round)\n"
                 "  /duo <A> <B> [--rounds 1..4] <msg>   Bounded live-streaming Twin-Node dialogue with SelectorAntiLoopGate\n"
-                "  node2 [status|start [model] [--ctx 35000|65000] [--kv q8_0|q4_0] [--lens n]|unload|stop]   RTX 2080 SUPER Ollama UUID-pinned engine (also runs background dreams!)\n"
+                "  node2 [status|start [model] [--ctx 35000|65000] [--kv q8_0|q4_0] [--lens n]|unload|stop]   RTX 2080 SUPER Ollama UUID-pinned engine (also runs background dreams & Pocket RSI!)\n"
                 "  mail [send <to> <msg>|inbox [node]|read [node]|clear [node]]   Persistent async node-to-node & Phone<->PC mailbox\n"
-                "  grimoire [now|--live|--fresh|--hours|--json|--ledger|--predictions|--vault-save]  v1.9 Y Darlleniad o'r Tir (Air-Gap astro + opt-in human NOAA/USGS/NASA + RHC Seismic Ledger)\n"
+                "  grimoire [now|--live|--fresh|--hours|--json|--ledger|--predictions|--calibrate|--vault-save]  Y Darlleniad o'r Tir (Air-Gap astro + opt-in human NOAA/USGS/NASA + offline ledger calibration)\n"
+                "  rsi [status|cycle [--no-llm]]   v2.0 Closed-Loop RSI Epoch (Pocket/Relay node2 cross-check -> Grimoire audit -> Skill fitness -> Private compaction -> Schlieren RSI health)\n"
                 "  /deep <query>                   2-Hop CMHML recursive threading retrieval + grounded chat\n"
-                "  /code <task>                    Local Code Mode: 1-turn AST-screened Python script via `import lumos` SDK (v1.9)\n"
+                "  /code <task>                    Local Code Mode: 1-turn AST-screened Python script via `import lumos` SDK (v2.0)\n"
                 "  paste  (or Ctrl+V)              Read UTF-8 Windows clipboard and send directly\n"
                 "  /lens [node|list]               Switch active Awen Grid node lens (0 extra VRAM)\n"
                 "  /council [--wardenclyffe] [--threshold 0.99627] [--out <f>] [--nodes a,b,c] [--save] <q>   Live-streaming Wardenclyffe 4-stage / Zero-VRAM council\n"
                 "  /cite <query>                   Strict inline [S1..S12] citation mode\n"
-                "  /auto [--approve-writes] [--code-mode] [--json-tools] [--max-steps N] <task>  WITNESS + Anti-Loop Selector + 🜂🜄🜁🜃 Dual-Pole coding loop\n"
+                "  /auto [--wardenclyffe] [--approve-writes] [--code-mode] [--json-tools] [--max-steps N] <task>  Wardenclyffe-Gated WITNESS + Anti-Loop + 🜂🜄🜁🜃 coding loop\n"
                 "  /rollback                       Restore sandbox files from pre-`/auto` snapshot\n"
                 "  /scratch [@out_N [start] [end]] Inspect parked large tool outputs (>200 lines) & `sandbox_workspace/exports/`\n"
                 "  /save <name> | /fork <name> | /load <name> | /sessions   Git-style conversation/VM branching\n"
                 "  budget [status|set [--max-context-tokens 35000|65000] [--auto-summary-trigger 0.85]]   Context window & @out_N budgeter\n"
-                "  skills | run-skill <name>       List or run Golay G24 + ChaCha20-Poly1305 sealed procedural skills (PQI + Code Mode)\n"
+                "  skills [list|fitness|audit|forge <name> <goal>] | run-skill <name>   Closed-Loop Skill Fitness, Dry-Run LLM Forging & Golay/AEAD sealed execution\n"
                 "  code-mode [discover|run <py>]   Inspect `lumos` Code Mode SDK or run a direct AST-screened read-only script\n"
                 "  files [list [dir]|read <path> [s] [e]]  Inspect files inside sandbox_workspace/ (Gate S4)\n"
                 "  vault [status|sync-pdfs [dir]|search <q>|read <v> <note>|links <v> <note> [depth]]  Obsidian dual-vault & [[wikilink]] graph\n"
@@ -1585,13 +1592,13 @@ class LumosHarnessApp:
                 "  studio [status|plan [--scenes N] [--clip-s S] <idea>|render <proj> [images|video|audio|voice|all] [--vertical] [--style zimage|anime]|voice <proj> [bm_george|bm_lewis|bf_emma|af_heart]|chain <clip> <out.png>|assemble <proj>]\n"
                 "  audit [binary|scan] <path>      Read-only PE/ELF/entropy inspection & AST Python security scan\n"
                 "  refactor [ast|test|verify-sat] <arg>\n"
-                "  render3d [bench [N]|s3s7 [N] [--regime unitary|dissipative] [--auto-unload] [--export-receipt <f>]|schlieren [--frames N] [--width 48]|unzip [kerr_aM] [depth]|verify-dma|gui|kernels]\n"
+                "  render3d [bench [N]|s3s7 [N] [--regime unitary|dissipative] [--auto-unload] [--export-receipt <f>]|schlieren [--rsi] [--frames N] [--width 48]|unzip [kerr_aM] [depth]|verify-dma|gui|kernels]\n"
                 "  memory [stats|repair|compact|sync-fts|compact-private [--no-llm]|export-pocket [--profile p] [--delta-since YYYY-MM-DD] [--out d]|pocket-status|ingest-code <dir>|search <q>|search-conv <q>|search-know <q>|add <t>|add-know <t>]\n"
                 "  dream [lens] [sector] [--steps N] | dream --synthesize-skills [--strict] [--threshold 0.85]  Dream Cycle & Procedural Skill Synthesis\n"
                 "  model [status|load <nano|bonsai|gemma4_12b|gemma4_26b|gemma4_e4b|fast_cli|reasoning|code_security>|use <profile|auto>|mode <single|swarm>|unload|plan <p>]\n"
                 "  vm [status|witness|alias <LEGACY_OP>|provenance|step <OPCODE>|reflect]\n"
-                "  purple-team [s9|s10|s11|s12|s13|s14|s15] | sbom | forensic <topic>   RAG-poisoning & S9–S15 fuzzers, SBOM, forensic audit\n"
-                "  validate [phase5|m10] | mode [chill|cli|business] | status [--gpu-telemetry] | exit\n"
+                "  purple-team [s9|s10|s11|s12|s13|s14|s15|s16] | sbom | forensic <topic>   RAG-poisoning & S9–S16 fuzzers, SBOM, forensic audit\n"
+                "  validate [phase5|m10] | mode [chill|cli|business] | status [--gpu-telemetry|--rsi] | exit\n"
                 "  Launch flags (scripts/launch_lumos.py): --load <bonsai|...> | --dual-gpu [--node2-model gemma4:e4b] | --morning | --dream-bg | --pocket-sync | --mcp | --sentinel <f> | --sentinel-dir <d> | --compact-private"
             )
 
@@ -1679,6 +1686,24 @@ class LumosHarnessApp:
             return json.dumps(self.budget.status(), indent=2)
 
         if cmd == "skills":
+            sub = rest[0].lower() if rest else "list"
+            if sub in ("fitness", "audit"):
+                return json.dumps(self.skill_compiler.fitness_report(), indent=2)
+            if sub == "forge" and len(rest) >= 3:
+                s_name = rest[1]
+                s_goal = " ".join(rest[2:])
+                def _forge_llm(sp: str, up: str) -> str:
+                    if self._is_node2_ready():
+                        r2 = self.node2.chat(sp, [{"role": "user", "content": up}], stream=False)
+                        if r2.get("ok") and r2.get("content"):
+                            return strip_harmony_channel_tags(r2["content"])
+                    r1 = self.swarm.chat(sp, [{"role": "user", "content": up}], stream=False)
+                    return strip_harmony_channel_tags(r1.get("content", "")) if r1.get("ok") else ""
+                role = self.nodes.get_node_role(self.active_node)
+                return json.dumps(
+                    self.skill_compiler.forge_skill(s_name, s_goal, _forge_llm, self.code_mode, caller_role=role),
+                    indent=2,
+                )
             return json.dumps(self.skill_compiler.list_skills(), indent=2)
 
         if cmd == "run-skill":
@@ -1692,9 +1717,45 @@ class LumosHarnessApp:
                     pqi_auth=self.vm.pqi,
                     pqi_token=None,
                     caller_role=role,
+                    memory=self.memory,
+                    witness_gate=self.witness,
                 ),
                 indent=2,
             )
+
+        if cmd == "rsi":
+            sub = rest[0].lower() if rest else "status"
+            if sub == "cycle":
+                no_llm = "--no-llm" in rest
+                # 1. Process cognitive_relay/ (incl. Pocket LAN seeds -> node2 cross-check -> mailbox)
+                rel_out = self.execute_command("relay process --no-llm" if no_llm else "relay process")
+                # 2. Offline Grimoire ledger audit (0 network calls — Gate S15/S16)
+                cal = self.grimoire.calibrate_ledger(obsidian_vault=self.vaults)
+                # 3. Synthesize/audit skills respecting Harmonic Fever
+                syn = self.skill_compiler.synthesize_from_memory(self.memory)
+                fit = self.skill_compiler.fitness_report()
+                # 4. Private memory hygiene compaction (keeps active lenses < 10k chars)
+                distiller = self.build_private_distiller(no_llm=True)
+                comp = self.memory.compact_private_sector(distiller_fn=distiller)
+                return json.dumps({
+                    "ok": True,
+                    "epoch_version": "2.0-closed-loop-rsi",
+                    "relay_processed": json.loads(rel_out) if rel_out.startswith("{") else rel_out,
+                    "grimoire_calibration": cal,
+                    "skills_synthesized": syn.get("compiled_count", 0),
+                    "harmonic_fever": fit.get("harmonic_fever"),
+                    "private_compaction": comp,
+                }, indent=2)
+            sch_rsi = render_schlieren_rsi_health(
+                vm_status=self.vm.status_summary(),
+                skill_fitness=self.skill_compiler.fitness_report(),
+                gpu_eval=self.gpu_arbitrator.evaluate(),
+                selector_pivots=self.selector.pivot_count,
+                selector_halts=self.selector.halt_count,
+                relay_status=self.relay_queue.status(),
+                grimoire_resolved=len([e for e in self.grimoire.ledger_load() if e.get("type") == "resolution"]),
+            )
+            return sch_rsi["rendered_text"]
 
         if cmd == "/lens":
             if not rest or rest[0].lower() == "list":
@@ -1792,6 +1853,24 @@ class LumosHarnessApp:
                         + "\n## Recalled Fragments\n"
                         + "\n\n---\n\n".join(str(x) for x in pkt.get("body_fragments", []))
                     )
+                    if str(pkt.get("source", "")) == "pocket_lan_uplink":
+                        # v2.0 Bi-Directional Pocket -> node2 (RTX 2080 SUPER) -> mailbox.jsonl cross-check (0 network calls!)
+                        seed_txt = " ".join(str(x) for x in pkt.get("body_fragments", []))[:600]
+                        know_hits = self.memory.hybrid_search(seed_txt[:200], sector="knowledge", top_k=3)
+                        grim_snap = self.grimoire.run_reading(live=False, caller_context="node2_rsi", save_snapshot=False)
+                        gl = grim_snap.get("rhc", {}).get("engine", {}).get("gridload", 0.0)
+                        if do_synth and self._is_node2_ready() and not synth_txt:
+                            k_ctx = "\n".join(f"- {h.get('text', '')[:220]}" for h in know_hits)
+                            r2 = self.node2.chat(
+                                "You are N. TESLA on RTX 2080 SUPER running a read-only background RSI cross-check on a mobile field note. Output 2-3 concise sentences.",
+                                [{"role": "user", "content": f"Field Note: {seed_txt}\nOffline Grimoire GridLoad: {gl}/100\nKnowledge Hits:\n{k_ctx}"}],
+                                stream=False,
+                            )
+                            if r2.get("ok") and r2.get("content"):
+                                synth_txt = strip_harmony_channel_tags(r2["content"])
+                                pkt["synthesis"] = synth_txt
+                        brief = synth_txt or f"Cross-checked Pocket note against {len(know_hits)} knowledge chunks (Grimoire GridLoad={gl}/100)."
+                        self.mailbox.send("node2_rsi", str(pkt.get("agent_name", "lumos")), f"[Pocket RSI Cross-Check] {brief[:500]}")
                     self.vaults.write_curated_note(
                         vault="private",
                         title=f"Relay_{pkt.get('agent_name', 'lumos')}_{pkt.get('sigil', 'ping')}",
@@ -1836,15 +1915,18 @@ class LumosHarnessApp:
 
         if cmd == "/auto":
             if not raw_rest:
-                return "Usage: /auto [--approve-writes] [--code-mode] [--json-tools] [--max-steps N] <task description>"
+                return "Usage: /auto [--wardenclyffe] [--approve-writes] [--code-mode] [--json-tools] [--max-steps N] <task description>"
             approve_w = False
             cm_flag = False
             jt_flag = False
+            warden_gate = False
             m_steps: Optional[int] = None
             t_tokens: List[str] = []
             i = 0
             while i < len(rest):
                 tok = rest[i]
+                if tok == "--wardenclyffe":
+                    warden_gate = True; i += 1; continue
                 if tok == "--approve-writes":
                     approve_w = True; i += 1; continue
                 if tok == "--code-mode":
@@ -1856,7 +1938,38 @@ class LumosHarnessApp:
                 t_tokens.append(tok); i += 1
             task_str = " ".join(t_tokens).strip()
             if not task_str:
-                return "Usage: /auto [--approve-writes] [--code-mode] [--json-tools] [--max-steps N] <task description>"
+                return "Usage: /auto [--wardenclyffe] [--approve-writes] [--code-mode] [--json-tools] [--max-steps N] <task description>"
+            if warden_gate:
+                # v2.0 Wardenclyffe-Gated Self-Patching: read prior failure hashes first -> 4-stage circuit -> /auto inside sandbox_workspace/
+                prior_fails = self.selector.recent_failure_signatures(limit=4)
+                fail_ctx = ""
+                if prior_fails:
+                    fail_ctx = "\nPRIOR RSI FAILURE SIGNATURES (DO NOT REPEAT — PIVOT IMMEDIATELY):\n" + "\n".join(
+                        f"- [{f.get('stage')} | hash={f.get('failure_hash')}] {f.get('reason')}" for f in prior_fails
+                    )
+                w_rep = self.wardenclyffe.run_circuit(
+                    query=f"Produce a concrete sandbox_workspace/-only patch specification for: {task_str}{fail_ctx}",
+                    threshold=max(0.99627, 0.9970 if self.skill_compiler.harmonic_fever_state().get("active") else 0.99627),
+                )
+                if not w_rep.get("discharge_ready"):
+                    frec = self.selector.record_failure_signature(
+                        reason=f"Wardenclyffe GROUND rejected patch spec: {w_rep.get('dissonance_flags')}",
+                        diff_signature=task_str[:120],
+                        stage="GROUND",
+                        vault=self.vaults,
+                        memory=self.memory,
+                    )
+                    self.skill_compiler.trigger_harmonic_fever(f"Wardenclyffe GROUND rejection ({frec['failure_hash']})")
+                    return (
+                        f"[WARDENCLYFFE GROUND HOLD | hash={frec['failure_hash']}] "
+                        f"Patch spec rejected before touching sandbox_workspace/ (dissonance={w_rep.get('dissonance_flags')}). "
+                        "Failure signature logged to vaults/private_vault/rsi_failures/."
+                    )
+                grounded_task = (
+                    f"{task_str}\n\n[WARDENCLYFFE GROUND-VERIFIED SPEC (C={w_rep.get('achieved_c_warden')} | R+I=0)]:\n"
+                    f"{str(w_rep.get('grounded_consensus', ''))[:1600]}"
+                )
+                return self.handle_auto_loop(grounded_task, max_steps=m_steps, approve_writes=approve_w, interactive_confirm=True, enable_code_mode=cm_flag, json_tools=jt_flag)
             return self.handle_auto_loop(task_str, max_steps=m_steps, approve_writes=approve_w, interactive_confirm=True, enable_code_mode=cm_flag, json_tools=jt_flag)
 
         if cmd == "files":
@@ -1942,6 +2055,8 @@ class LumosHarnessApp:
             json_flag = "--json" in rest
             vault_save = "--vault-save" in rest
             sub = next((t.lower() for t in rest if not t.startswith("--")), "now")
+            if sub in ("calibrate", "ledger-audit") or "--calibrate" in rest or "--ledger-audit" in rest:
+                return json.dumps(self.grimoire.calibrate_ledger(obsidian_vault=self.vaults), indent=2)
             if sub == "ledger" or "--ledger" in rest:
                 entries = self.grimoire.ledger_load()
                 return json.dumps({"ledger_path": str(self.grimoire.ledger_path), "entries": entries[-30:], "total": len(entries)}, indent=2)
@@ -1986,6 +2101,8 @@ class LumosHarnessApp:
                 return json.dumps(run_security_gate_s14_fuzzer(self), indent=2)
             if rest and rest[0].lower() == "s15":
                 return json.dumps(run_security_gate_s15_fuzzer(self), indent=2)
+            if rest and rest[0].lower() == "s16":
+                return json.dumps(run_security_gate_s16_fuzzer(self), indent=2)
             return json.dumps(run_rag_poisoning_fuzzer(self), indent=2)
 
         if cmd == "sbom":
@@ -1996,19 +2113,22 @@ class LumosHarnessApp:
             return json.dumps(run_forensic_contradiction_audit(topic, self.memory, self.vm), indent=2)
 
         if cmd == "status":
+            if "--rsi" in rest:
+                return self.execute_command("rsi status")
             if "--gpu-telemetry" in rest or "--asymmetric" in rest:
                 return json.dumps(
                     {
-                        "version": "1.9",
+                        "version": "2.0",
                         "asymmetric_arbitrator": self.gpu_arbitrator.evaluate(),
                         "node2_ollama": self.node2.status(),
                         "budget": self.budget.status(),
+                        "harmonic_fever": self.skill_compiler.harmonic_fever_state(),
                     },
                     indent=2,
                 )
             return json.dumps(
                 {
-                    "version": "1.9",
+                    "version": "2.0",
                     "active_node": self.active_node,
                     "active_role": self.nodes.get_node_role(self.active_node),
                     "vaults": self.vaults.status(),
@@ -2265,6 +2385,8 @@ class LumosHarnessApp:
             if sub == "kernels":
                 return json.dumps({"verified_cu_kernels": self.engine3d.list_verified_cuda_kernels()}, indent=2)
             if sub == "schlieren":
+                if "--rsi" in rest:
+                    return self.execute_command("rsi status")
                 n_fr = 1
                 w_cols = 48
                 i = 1
@@ -2340,6 +2462,24 @@ class LumosHarnessApp:
                 distiller = self.build_private_distiller(profile=prof, no_llm=no_llm)
                 cres = self.memory.compact_private_sector(distiller_fn=distiller)
                 for c_idx, card in enumerate(cres.get("distilled_cards_preview") or [], 1):
+                    if str(pkt.get("source", "")) == "pocket_lan_uplink":
+                        # v2.0 Bi-Directional Pocket -> node2 (RTX 2080 SUPER) -> mailbox.jsonl cross-check (0 network calls!)
+                        seed_txt = " ".join(str(x) for x in pkt.get("body_fragments", []))[:600]
+                        know_hits = self.memory.hybrid_search(seed_txt[:200], sector="knowledge", top_k=3)
+                        grim_snap = self.grimoire.run_reading(live=False, caller_context="node2_rsi", save_snapshot=False)
+                        gl = grim_snap.get("rhc", {}).get("engine", {}).get("gridload", 0.0)
+                        if do_synth and self._is_node2_ready() and not synth_txt:
+                            k_ctx = "\n".join(f"- {h.get('text', '')[:220]}" for h in know_hits)
+                            r2 = self.node2.chat(
+                                "You are N. TESLA on RTX 2080 SUPER running a read-only background RSI cross-check on a mobile field note. Output 2-3 concise sentences.",
+                                [{"role": "user", "content": f"Field Note: {seed_txt}\nOffline Grimoire GridLoad: {gl}/100\nKnowledge Hits:\n{k_ctx}"}],
+                                stream=False,
+                            )
+                            if r2.get("ok") and r2.get("content"):
+                                synth_txt = strip_harmony_channel_tags(r2["content"])
+                                pkt["synthesis"] = synth_txt
+                        brief = synth_txt or f"Cross-checked Pocket note against {len(know_hits)} knowledge chunks (Grimoire GridLoad={gl}/100)."
+                        self.mailbox.send("node2_rsi", str(pkt.get("agent_name", "lumos")), f"[Pocket RSI Cross-Check] {brief[:500]}")
                     self.vaults.write_curated_note(
                         vault="private",
                         title=f"Decision_Card_{c_idx}",
@@ -2507,7 +2647,7 @@ class LumosHarnessApp:
                 pass
 
         print(self.banner())
-        print("Type `help` for v1.9 commands (`grimoire`, `grimoire --live`, `@nodeA @nodeB`, `/duo`, `node2`, `mail`, `/council --wardenclyffe`, `dream --synthesize-skills`, `skills`, `budget`, `purple-team s15`), `paste`/`Ctrl+V`, or talk directly.\n")
+        print("Type `help` for v2.0 commands (`rsi`, `skills fitness`, `skills forge`, `/auto --wardenclyffe`, `grimoire --calibrate`, `render3d schlieren --rsi`, `purple-team s16`, `@nodeA @nodeB`, `node2`, `mail`), `paste`/`Ctrl+V`, or talk directly.\n")
 
         session = None
         if not simple_input:

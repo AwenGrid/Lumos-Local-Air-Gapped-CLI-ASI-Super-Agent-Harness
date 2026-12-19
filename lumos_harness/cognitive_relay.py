@@ -226,10 +226,95 @@ class SelectorAntiLoopGate:
     if two consecutive steps repeat identical state/error signatures without progress.
     """
 
-    def __init__(self, max_repeats: int = 2):
+    def __init__(self, max_repeats: int = 2, failure_log_path: Optional[str | Path] = None):
         self.max_repeats = max(2, int(max_repeats))
         self.step_hashes: List[str] = []
         self.trace: List[Dict[str, Any]] = []
+        self.pivot_count: int = 0
+        self.halt_count: int = 0
+        self.failure_log_path: Optional[Path] = Path(failure_log_path) if failure_log_path else None
+        self.known_failure_hashes: set[str] = self._load_failure_hashes()
+
+    def _load_failure_hashes(self) -> set[str]:
+        if self.failure_log_path is None or not self.failure_log_path.exists():
+            return set()
+        out: set[str] = set()
+        for line in self.failure_log_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            try:
+                rec = json.loads(s)
+                if rec.get("failure_hash"):
+                    out.add(str(rec["failure_hash"]))
+            except Exception:
+                continue
+        return out
+
+    def record_failure_signature(
+        self,
+        reason: str,
+        diff_signature: str = "",
+        stage: str = "GAMMA_5",
+        vault: Any = None,
+        memory: Any = None,
+    ) -> Dict[str, Any]:
+        """Logs a Gamma_5 regression or GROUND rejection hash so future Wardenclyffe PRIMARY_CIRCUIT pivots immediately."""
+        payload = f"{stage}|{reason[:180]}|{diff_signature[:180]}"
+        fhash = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+        self.known_failure_hashes.add(fhash)
+        entry = {
+            "ts": time.time(),
+            "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "stage": stage,
+            "failure_hash": fhash,
+            "reason": reason[:240],
+            "diff_signature": diff_signature[:240],
+        }
+        if self.failure_log_path is not None:
+            try:
+                self.failure_log_path.parent.mkdir(parents=True, exist_ok=True)
+                with self.failure_log_path.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            except Exception:
+                pass
+        if memory is not None:
+            try:
+                memory.append_entry(
+                    "private",
+                    f"[RSI FAILURE SIGNATURE | {stage} | hash={fhash}] {reason[:200]}",
+                    {"type": "rsi_failure_signature", "failure_hash": fhash, "stage": stage, "ts": entry["ts"]},
+                    flush_now=True,
+                )
+            except Exception:
+                pass
+        if vault is not None:
+            try:
+                vault.write_curated_note(
+                    vault="private",
+                    title=f"RSI_Failure_{stage}_{fhash}",
+                    body=f"**Stage:** `{stage}` | **Failure Hash:** `{fhash}`\n\n**Reason:** {reason}\n\n**Diff Signature:** `{diff_signature}`",
+                    bank="private",
+                    tags=["rsi", "failure-signature", stage.lower()],
+                    lens="veritas",
+                    note_id=fhash,
+                    subfolder="rsi_failures",
+                    caller_role="admin",
+                )
+            except Exception:
+                pass
+        return entry
+
+    def recent_failure_signatures(self, limit: int = 6) -> List[Dict[str, Any]]:
+        if self.failure_log_path is None or not self.failure_log_path.exists():
+            return []
+        rows: List[Dict[str, Any]] = []
+        for line in self.failure_log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-limit:]:
+            try:
+                rows.append(json.loads(line))
+            except Exception:
+                continue
+        return rows
 
     def reset(self) -> None:
         self.step_hashes.clear()
@@ -296,11 +381,20 @@ class SelectorAntiLoopGate:
 
         decision = "CONTINUE"
         reason = "Coherent progress"
-        if consecutive_same >= self.max_repeats:
+        if state_hash in self.known_failure_hashes:
+            decision = "PIVOT"
+            self.pivot_count += 1
+            reason = f"Known failure signature `{state_hash}` matched prior RSI rejection; forcing immediate PIVOT."
+        elif consecutive_same >= self.max_repeats:
             decision = "HALT_ROLLBACK" if is_error else "PIVOT"
+            if decision == "PIVOT":
+                self.pivot_count += 1
+            else:
+                self.halt_count += 1
             reason = f"Anti-Necromantic Selector triggered: identical state hash `{state_hash}` repeated {consecutive_same}x."
         elif oscillating:
             decision = "HALT_ROLLBACK"
+            self.halt_count += 1
             reason = "Anti-Necromantic Selector triggered: A-B-A-B Hall-of-Mirrors oscillation detected."
 
         entry = {

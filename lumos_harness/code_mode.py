@@ -111,12 +111,12 @@ Available `lumos` functions:
     Quaternionic Kerr binary-fracture cosmology & JWST JADES branch asymmetry.
 - `lumos.codex_lookup(query: str = "") -> dict`
     Instant lookup across the 48-theorem Awen Grid Mathematical Codex.
-- `lumos.skills_list() -> dict`
-    Lists Golay G24 + ChaCha20-Poly1305 sealed procedural skills inside `sandbox_workspace/skills/`.
+- `lumos.skills_list() -> dict` | `lumos.skills_fitness() -> dict`
+    Lists sealed procedural skills and v2.0 closed-loop fitness / Harmonic Fever telemetry.
 - `lumos.gpu_telemetry() -> dict`
     Reads dual-GPU QTESafetyGuard asymmetric arbitration state (RTX 4070 + RTX 2080 SUPER).
-- `lumos.grimoire() -> dict`
-    Reads 100% offline/cached v1.9 Gnostic Grimoire (Planetary Hours, Moon syzygy, Regulus, RHC Seismic GridLoad, Open Predictions — Gate S15 read-only, zero network).
+- `lumos.grimoire() -> dict` | `lumos.grimoire_calibrate() -> dict`
+    Reads 100% offline/cached v2.0 Gnostic Grimoire & offline empirical ledger calibration (Gate S15/S16 read-only, zero network).
 """
 
 
@@ -254,11 +254,17 @@ def codex_lookup(query=""):
 def skills_list():
     return _rpc("skills_list")
 
+def skills_fitness():
+    return _rpc("skills_fitness")
+
 def gpu_telemetry():
     return _rpc("gpu_telemetry")
 
 def grimoire():
     return _rpc("grimoire")
+
+def grimoire_calibrate():
+    return _rpc("grimoire_calibrate")
 '''
 
 
@@ -301,7 +307,7 @@ class LocalCodeModeEngine:
     def discover_sdk(self) -> Dict[str, Any]:
         return {
             "ok": True,
-            "mode": "local_code_mode_v1.9",
+            "mode": "local_code_mode_v2.0",
             "read_only": True,
             "allowed_imports": sorted(ALLOWED_IMPORTS),
             "sdk_reference": CODE_MODE_SDK_DOCS,
@@ -395,12 +401,18 @@ class LocalCodeModeEngine:
             return analyze_kerr_unzip(kerr_aM=float(params.get("kerr_aM", 0.33)), depth=int(params.get("depth", 6)))
         if method == "skills_list":
             return self.skill_compiler.list_skills() if self.skill_compiler else {"ok": False, "error": "SkillCompiler unavailable"}
+        if method == "skills_fitness":
+            return self.skill_compiler.fitness_report() if self.skill_compiler else {"ok": False, "error": "SkillCompiler unavailable"}
         if method == "gpu_telemetry":
             return self.gpu_arbitrator.evaluate() if self.gpu_arbitrator else {"ok": False, "error": "GPUArbitrator unavailable"}
         if method == "grimoire":
             if self.grimoire is None:
                 return {"ok": False, "error": "GnosticGrimoireEngine unavailable"}
             return self.grimoire.run_reading(live=False, caller_context="code_mode", save_snapshot=False)
+        if method == "grimoire_calibrate":
+            if self.grimoire is None:
+                return {"ok": False, "error": "GnosticGrimoireEngine unavailable"}
+            return self.grimoire.calibrate_ledger(obsidian_vault=None)
         raise PermissionError(f"Unknown or non-read-only Code Mode RPC method: {method!r}")
 
     def execute_script(

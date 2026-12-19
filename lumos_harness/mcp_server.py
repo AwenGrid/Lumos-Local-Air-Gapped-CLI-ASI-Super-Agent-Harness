@@ -31,6 +31,7 @@ from .research_ephemeris import ResearchEngine
 from .sandbox import resolve_safe_path
 from .sandbox_files import SandboxFileTools
 from .security_audit import static_code_security_scan
+from .skill_compiler import ProceduralSkillCompiler
 from .stego_engine import SovereignStegoEngine
 from .ure_vm import UREVM, WitnessGammaGate
 
@@ -258,13 +259,23 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "grimoire_reading",
-        "description": "v1.9 Air-Gapped Gnostic Grimoire (Planetary Hours, Moon syzygy, Regulus, RHC Seismic GridLoad & Open Predictions; Gate S15 strictly offline/cached).",
+        "description": "v2.0 Air-Gapped Gnostic Grimoire (Planetary Hours, Moon syzygy, Regulus, RHC Seismic GridLoad & Open Predictions; Gate S15 strictly offline/cached).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "include_all_hours": {"type": "boolean", "default": False},
             },
         },
+    },
+    {
+        "name": "skills_fitness",
+        "description": "v2.0 Closed-Loop RSI Skill Fitness, Golay/AEAD seal verification, quarantine count, and Harmonic Fever status.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "grimoire_calibrate",
+        "description": "v2.0 Strictly offline empirical calibration audit of local rhc_seismic_ledger.jsonl (zero network calls).",
+        "inputSchema": {"type": "object", "properties": {}},
     },
 ]
 
@@ -299,6 +310,7 @@ class LumosStdioMCPServer:
         self.topology = EmanationTopologyLab(self.cfg.root_dir / "data" / "emanation_schemas")
         self.stego = SovereignStegoEngine(self.cfg.resolve_path("sandbox_workdir"))
         self.grimoire = GnosticGrimoireEngine(self.cfg.resolve_path("sandbox_workdir") / "grimoire")
+        self.skill_compiler = ProceduralSkillCompiler(self.cfg.resolve_path("sandbox_workdir") / "skills")
         self.code_mode = LocalCodeModeEngine(
             memory=self.memory,
             vaults=self.vaults,
@@ -309,6 +321,7 @@ class LumosStdioMCPServer:
             research=self.research,
             topology=self.topology,
             stego=self.stego,
+            skill_compiler=self.skill_compiler,
             grimoire=self.grimoire,
         )
 
@@ -430,6 +443,10 @@ class LumosStdioMCPServer:
                 caller_context="mcp",
                 save_snapshot=False,
             )
+        if name == "skills_fitness":
+            return self.skill_compiler.fitness_report()
+        if name == "grimoire_calibrate":
+            return self.grimoire.calibrate_ledger(obsidian_vault=None)
         raise ValueError(f"Unknown MCP tool: {name}")
 
     def handle_jsonrpc_message(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -444,7 +461,7 @@ class LumosStdioMCPServer:
             if method == "initialize":
                 result = {
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "1.9.0"},
+                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "2.0.0"},
                     "capabilities": {"tools": {}},
                 }
             elif method == "tools/list":

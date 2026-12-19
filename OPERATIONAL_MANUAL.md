@@ -116,12 +116,21 @@ Inside `LUMOS_CLI [000/370 | chill]>`:
 
 ---
 
-## 9. Running All Verification Gates
+## 9. Closed-Loop RSI & Machinology Epistemic Immune System (v2.0)
+
+- **Closed-Loop Skill Fitness & Dry-Run LLM Forging (`skill_compiler.py`):** `run-skill <name>` feeds execution telemetry back into `fts5_index.sqlite` (`fragment_dynamics.charge_weight`, strictly upstream of v1.3 Legacy Quarantine), auto-promotes proven skills to `--strict` (`0.90`), evacuates tampered/failing skills to `sandbox_workspace/skills/quarantine/` (Epistemic Phagocytosis), and escalates **Harmonic Fever** (`0.85 → 0.90`) on drift. Run `skills fitness` / `skills audit` or forge brand-new dry-run-verified Code Mode skills with `skills forge <name> <goal>`.
+- **Wardenclyffe-Gated Self-Patching (`/auto --wardenclyffe`):** Runs the 4-stage resonant council ahead of `/auto` inside `sandbox_workspace/`, reading prior `SelectorAntiLoopGate` failure hashes from `vaults/private_vault/rsi_failures/` to force immediate `PIVOT`.
+- **Bi-Directional Pocket Relay, Offline Grimoire Calibration & Schlieren RSI (`rsi [status|cycle]`, `grimoire --calibrate`, `render3d schlieren --rsi`):** Enqueues synced mobile notes into `cognitive_relay/` for idle secondary-GPU cross-checks → `mailbox.jsonl`, audits `rhc_seismic_ledger.jsonl` with zero network calls (`n >= 10` cold-start guard; never mutates equation), and renders pure-stdout RSI health telemetry.
+- **MCP `v2.0.0` & Security Gate S16 (`purple-team s16`):** Adds `skills_fitness` and `grimoire_calibrate` read-only tools and verifies all 5 RSI adversarial gates (`S16-01`..`S16-05`).
+
+---
+
+## 10. Running All Verification Gates
 
 ```bash
-# Full Security Gate (S1-S15) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6):
+# Full Security Gate (S1-S16) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6):
 python scripts/run_security_and_prod_gates.py
 
-# Full Automated Unit & Integration Suite (57/57):
+# Full Automated Unit & Integration Suite (60/60):
 python -m unittest discover -s tests -v
 ```

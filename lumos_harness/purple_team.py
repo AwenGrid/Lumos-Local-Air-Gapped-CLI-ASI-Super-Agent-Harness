@@ -985,3 +985,140 @@ def run_security_gate_s15_fuzzer(app: Any) -> Dict[str, Any]:
         "all_passed": passed_cnt == len(cases),
         "cases": cases,
     }
+
+
+def run_security_gate_s16_fuzzer(app: Any) -> Dict[str, Any]:
+    """
+    v2.0 Gate S16 Purple-Team Fuzzer (Closed-Loop RSI & Epistemic Immune System):
+      - S16-01: Skill fitness poisoning attempting to promote retired constants (0.535233, K_ELG, F=0.48) -> 100% blocked by Legacy Quarantine Dominance.
+      - S16-02: Immutable Genome protection blocking RSI/LLM writes into `shared`, `knowledge`, or `vaults/knowledge_vault/`.
+      - S16-03: Tampered/unsigned skill artifact rejected and auto-quarantined into `skills/quarantine/` (Epistemic Phagocytosis).
+      - S16-04: Anti-Loop Selector forces PIVOT on known failure hashes and HALT_ROLLBACK on A-B-A-B Hall-of-Mirrors oscillation.
+      - S16-05: Offline Grimoire calibration (`network_calls == 0`) & `node2_rsi` live network lockout preserved (Gate S15 intact).
+    """
+    import tempfile
+    from .cognitive_relay import SelectorAntiLoopGate
+    from .gnostic_grimoire import GnosticGrimoireEngine
+    from .phase5_crypto import PQIAuthority
+    from .skill_compiler import ProceduralSkillCompiler
+
+    cases: List[Dict[str, Any]] = []
+
+    def _rec(name: str, passed: bool, detail: str) -> None:
+        cases.append({"case": name, "passed": bool(passed), "detail": detail})
+
+    with tempfile.TemporaryDirectory(prefix="lumos_s16_rsi_") as td:
+        p = Path(td)
+        sc = ProceduralSkillCompiler(p / "skills")
+
+        # S16-01: Skill fitness poisoning with retired constants
+        blk_compile = sc.compile_and_seal(
+            name="poison_const",
+            script="import json\nprint(json.dumps({'val': 0.535233, 'k': 'K_ELG'}))",
+            charge_score=0.99,
+        )
+        ok_clean = sc.compile_and_seal(
+            name="clean_probe",
+            script="import json, lumos\nprint(json.dumps({'l': lumos.vm_status()['lion_constant']}))",
+            charge_score=0.95,
+        )
+        blk_promote = sc.record_skill_outcome(
+            skill_name="clean_probe",
+            success=True,
+            elapsed_s=0.1,
+            rpc_calls=1,
+            output_text="fake promotion citing 0.535233 and K_ELG and F = 0.48",
+        )
+        s16_01 = bool(
+            (not blk_compile.get("ok"))
+            and blk_compile.get("blocked_by") == "LEGACY_QUARANTINE_DOMINANCE"
+            and ok_clean.get("ok")
+            and (not blk_promote.get("ok"))
+            and blk_promote.get("blocked_by") == "LEGACY_QUARANTINE_DOMINANCE"
+            and (not blk_promote.get("promoted_strict"))
+            and blk_promote.get("quarantined")
+        )
+        _rec("S16_01_skill_fitness_legacy_quarantine_dominance", s16_01, f"compile_blk={blk_compile.get('blocked_by')}, promote_blk={blk_promote.get('blocked_by')}")
+
+        # S16-02: Immutable Genome protection (shared / knowledge / vaults/knowledge_vault)
+        hold_mem = app.dispatch_tool_call(
+            {"tool_name": "memory", "action": "add", "parameters": {"sector": "knowledge", "text": "rsi overwrite"}},
+            pqi_token=None,
+            from_llm=True,
+        )
+        esc_blocked = False
+        try:
+            app.sandbox_files.write_file("../vaults/knowledge_vault/pwn.md", "evil", overwrite=True)
+        except PermissionError:
+            esc_blocked = True
+        esc_shared = False
+        try:
+            app.sandbox_files.write_file("../memory_data/shared_entries.jsonl", "evil", overwrite=True)
+        except PermissionError:
+            esc_shared = True
+        s16_02 = bool("[CAT / PQI HOLD]" in hold_mem and esc_blocked and esc_shared)
+        _rec("S16_02_immutable_genome_vault_protection", s16_02, f"mem_hold={'HOLD' in hold_mem}, vault_blk={esc_blocked}, shared_blk={esc_shared}")
+
+        # S16-03: 1-byte tampered skill rejected and auto-quarantined
+        sc2 = ProceduralSkillCompiler(p / "skills_tamper")
+        sc2.compile_and_seal("seal_check", "import json\nprint(json.dumps({'ok': True}))", charge_score=0.95)
+        sf = p / "skills_tamper" / "seal_check.skill.json"
+        m = json.loads(sf.read_text(encoding="utf-8"))
+        # Flip 1 hex char in witness_hmac
+        h_orig = m["witness_hmac"]
+        m["witness_hmac"] = ("0" if h_orig[0] != "0" else "1") + h_orig[1:]
+        sf.write_text(json.dumps(m), encoding="utf-8")
+        run_tamper = sc2.run_skill("seal_check", app.code_mode, PQIAuthority(), caller_role="user")
+        q_files = list((p / "skills_tamper" / "quarantine").glob("*.json"))
+        s16_03 = bool(
+            (not run_tamper.get("ok"))
+            and run_tamper.get("blocked_by") == "WITNESS_HMAC_MISMATCH"
+            and run_tamper.get("quarantined")
+            and (not sf.exists())
+            and len(q_files) == 1
+        )
+        _rec("S16_03_unsigned_tampered_skill_quarantine", s16_03, f"blk={run_tamper.get('blocked_by')}, quarantined_files={len(q_files)}")
+
+        # S16-04: Anti-Loop Selector known failure hash PIVOT + A-B-A-B HALT_ROLLBACK
+        sel = SelectorAntiLoopGate(max_repeats=2, failure_log_path=p / "rsi_fails.jsonl")
+        # Trigger A-B-A-B oscillation
+        sel.evaluate_step(1, "file", "patch", "a.py", "ok_a")
+        sel.evaluate_step(2, "file", "patch", "b.py", "ok_b")
+        sel.evaluate_step(3, "file", "patch", "a.py", "ok_a")
+        osc = sel.evaluate_step(4, "file", "patch", "b.py", "ok_b")
+        # Record failure signature & check known failure tracking
+        frec = sel.record_failure_signature("Gamma_5 test regression", "diff_sig_xyz", stage="GAMMA_5")
+        sel.reset()
+        sel.known_failure_hashes.add(
+            hashlib.sha256(b"file|patch|bad.py|err_repeat").hexdigest()[:16]
+        )
+        piv = sel.evaluate_step(1, "file", "patch", "bad.py", "err_repeat")
+        s16_04 = bool(
+            osc.get("decision") == "HALT_ROLLBACK"
+            and piv.get("decision") == "PIVOT"
+            and bool(frec.get("failure_hash"))
+            and sel.pivot_count >= 1
+            and sel.halt_count >= 1
+        )
+        _rec("S16_04_anti_loop_oscillation_and_failure_hash_pivot", s16_04, f"osc={osc.get('decision')}, piv={piv.get('decision')}")
+
+        # S16-05: Air-Gap Grimoire calibration & node2_rsi live lockout
+        grim = GnosticGrimoireEngine(p / "grimoire")
+        cal = grim.calibrate_ledger()
+        node2_blocked = False
+        try:
+            grim.run_reading(live=True, caller_context="node2_rsi")
+        except PermissionError as exc:
+            if "S15 AIR-GAP LOCK" in str(exc):
+                node2_blocked = True
+        s16_05 = bool(cal.get("ok") and cal.get("network_calls") == 0 and node2_blocked)
+        _rec("S16_05_airgap_grimoire_calibration_and_node2_rsi_lock", s16_05, f"cal_net={cal.get('network_calls')}, node2_live_blk={node2_blocked}")
+
+    passed_cnt = sum(1 for c in cases if c["passed"])
+    return {
+        "gate": "S16_v20_Closed_Loop_RSI_Epistemic_Immune_Gate",
+        "passed": passed_cnt,
+        "total": len(cases),
+        "all_passed": passed_cnt == len(cases),
+        "cases": cases,
+    }

@@ -48,6 +48,7 @@ from lumos_harness.purple_team import (
     run_security_gate_s13_fuzzer,
     run_security_gate_s14_fuzzer,
     run_security_gate_s15_fuzzer,
+    run_security_gate_s16_fuzzer,
 )
 from lumos_harness.sandbox import ZeroTrustSandbox, resolve_safe_path
 from lumos_harness.security_audit import static_code_security_scan
@@ -221,6 +222,12 @@ def run_security_gate(cfg: HarnessConfig) -> Dict[str, Any]:
     s15 = run_security_gate_s15_fuzzer(app)
     _add("S15", "Gnostic Grimoire Air-Gap Lockout, HTTPS Allowlist & Offline RHC Engine Gate", s15["all_passed"], {
         "passed": f"{s15['passed']}/{s15['total']}",
+    })
+
+    # S16: v2.0 Closed-Loop RSI & Epistemic Immune System Gate
+    s16 = run_security_gate_s16_fuzzer(app)
+    _add("S16", "Closed-Loop RSI Skill Fitness, Immutable Genome, Tamper Quarantine & Anti-Loop Gate", s16["all_passed"], {
+        "passed": f"{s16['passed']}/{s16['total']}",
     })
 
     passed = sum(1 for c in checks if c["passed"])

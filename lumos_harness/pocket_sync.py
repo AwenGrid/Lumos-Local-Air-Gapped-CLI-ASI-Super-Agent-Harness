@@ -418,6 +418,7 @@ class PocketLanSyncServer:
         obsidian_vault: Optional[Any] = None,
         mailbox: Optional[Any] = None,
         grimoire_provider: Optional[Any] = None,
+        relay_queue: Optional[Any] = None,
     ):
         if not is_rfc1918_or_loopback(bind_host):
             raise PermissionError(f"S9 AIR-GAP LOCK: Refusing to bind Pocket Sync to non-RFC1918 host {bind_host!r}.")
@@ -431,6 +432,7 @@ class PocketLanSyncServer:
         self.obsidian_vault = obsidian_vault
         self.mailbox = mailbox
         self.grimoire_provider = grimoire_provider
+        self.relay_queue = relay_queue
         self._httpd: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
         self.uplink_accepted: int = 0
@@ -487,6 +489,22 @@ class PocketLanSyncServer:
                         note_id=meta["device_note_id"] or None,
                         subfolder="pocket",
                         caller_role="admin",
+                    )
+                except Exception:
+                    pass
+            # v2.0 Bi-Directional Pocket -> cognitive_relay/ seed for idle RTX 2080 SUPER (node2) cross-checks
+            if self.relay_queue is not None:
+                try:
+                    self.relay_queue.enqueue_ping(
+                        agent_name=meta["lens"],
+                        urgency=16,
+                        subject=f"Pocket Field Note ({meta['lens']})",
+                        body_fragments=[txt],
+                        source="pocket_lan_uplink",
+                        role="admin",
+                        charge=0.85,
+                        sigil=meta["device_note_id"] or None,
+                        seed_text=txt[:240],
                     )
                 except Exception:
                     pass
