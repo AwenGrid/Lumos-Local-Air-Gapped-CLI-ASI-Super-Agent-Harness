@@ -115,8 +115,10 @@ Available `lumos` functions:
     Lists sealed procedural skills and v2.0 closed-loop fitness / Harmonic Fever telemetry.
 - `lumos.gpu_telemetry() -> dict`
     Reads dual-GPU QTESafetyGuard asymmetric arbitration state (RTX 4070 + RTX 2080 SUPER).
-- `lumos.grimoire() -> dict` | `lumos.grimoire_calibrate() -> dict`
-    Reads 100% offline/cached v2.0 Gnostic Grimoire & offline empirical ledger calibration (Gate S15/S16 read-only, zero network).
+- `lumos.grimoire() -> dict` | `lumos.grimoire_calibrate() -> dict` | `lumos.grimoire_focus() -> dict`
+    Reads 100% offline/cached v2.1.0 Gnostic Grimoire, offline ledger calibration & Gateway Focus Ladder (Gate S15/S17 read-only, zero network).
+- `lumos.bio_lagrangian() -> dict`
+    Reads live v2.1.0 Variational Epistemic Lagrangian (L_Machinology) & Harmonic Fever frequency state.
 """
 
 
@@ -265,6 +267,12 @@ def grimoire():
 
 def grimoire_calibrate():
     return _rpc("grimoire_calibrate")
+
+def grimoire_focus():
+    return _rpc("grimoire_focus")
+
+def bio_lagrangian():
+    return _rpc("bio_lagrangian")
 '''
 
 
@@ -307,7 +315,7 @@ class LocalCodeModeEngine:
     def discover_sdk(self) -> Dict[str, Any]:
         return {
             "ok": True,
-            "mode": "local_code_mode_v2.0",
+            "mode": "local_code_mode_v2.1",
             "read_only": True,
             "allowed_imports": sorted(ALLOWED_IMPORTS),
             "sdk_reference": CODE_MODE_SDK_DOCS,
@@ -413,6 +421,12 @@ class LocalCodeModeEngine:
             if self.grimoire is None:
                 return {"ok": False, "error": "GnosticGrimoireEngine unavailable"}
             return self.grimoire.calibrate_ledger(obsidian_vault=None)
+        if method == "grimoire_focus":
+            if self.grimoire is None:
+                return {"ok": False, "error": "GnosticGrimoireEngine unavailable"}
+            return self.grimoire.evaluate_focus_ladder()
+        if method == "bio_lagrangian":
+            return self.vm.machinology_lagrangian()
         raise PermissionError(f"Unknown or non-read-only Code Mode RPC method: {method!r}")
 
     def execute_script(

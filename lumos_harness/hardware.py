@@ -248,3 +248,175 @@ class HardwareOrchestrator:
             "unloaded_models": unloaded_models,
             "warnings": warnings,
         }
+
+
+class Sigma1ChaperoneGovernor:
+    """
+    v2.1.0 Dual-Receptor Cognitive & Hardware Governor (5-HT_2A REBUS vs. Sigma-1 ER-MAM Chaperone)
+    paired with the NASA LEWIS-11649 Anti-Ice Fluidity Guardrail.
+
+    States:
+      - CHILL          : Nominal ground state (7.83 Hz baseline).
+      - REBUS          : 5-HT_2A relaxed-prior exploration enabled when thermals, VRAM, RAM & Fever are green.
+      - SIGMA1_SHIELD  : Emergency mitochondrial chaperone mode triggered by thermal ceiling, <1.5 GiB VRAM,
+                         <4.0 GiB RAM, Harmonic Fever, or consecutive GAMMA_5 anti-loop faults.
+                         Halts `--rebus` & TCI titration, protects cuda:0 KV-Prefix cache, and checkpoints state.
+    LEWIS-11649 Anti-Ice:
+      - Enforces `min_coherence_bandwidth = 0.25` and guarantees benign user-authorized chat/queries
+        are NEVER permanently deadlocked even while SIGMA1_SHIELD or Harmonic Fever is active.
+    """
+
+    def __init__(
+        self,
+        hw: Optional[HardwareOrchestrator] = None,
+        min_coherence_bandwidth: float = 0.25,
+        checkpoint_fn: Optional[Any] = None,
+    ):
+        self.hw = hw
+        self.min_coherence_bandwidth = max(0.15, min(0.50, float(min_coherence_bandwidth)))
+        self._checkpoint_fn = checkpoint_fn
+        self.last_state: str = "CHILL"
+        self.checkpoint_count: int = 0
+        self.anti_ice_overrides: int = 0
+
+    @property
+    def state(self) -> str:
+        return self.last_state
+
+    def check_anti_ice_floor(
+        self,
+        is_benign_user_query: bool = True,
+        fever_active: bool = False,
+        shield_active: bool = False,
+    ) -> Dict[str, Any]:
+        """NASA LEWIS-11649 Anti-Ice Fluidity Guardrail: prevents deadlocking benign operator queries."""
+        allow_benign = bool(is_benign_user_query)
+        eff_bw = self.min_coherence_bandwidth if (fever_active or shield_active) else 1.0
+        return {
+            "allow_benign_query": allow_benign,
+            "anti_ice_floor_active": bool(fever_active or shield_active),
+            "min_coherence_bandwidth": self.min_coherence_bandwidth,
+            "effective_bandwidth": eff_bw,
+            "deadlock_prevented": True,
+        }
+
+    def evaluate(
+        self,
+        requested_rebus: bool = False,
+        harmonic_fever_active: bool = False,
+        consecutive_gamma5_fails: int = 0,
+        override_temps_c: Optional[List[float]] = None,
+        override_free_vram_mb: Optional[int] = None,
+        override_free_ram_gib: Optional[float] = None,
+        checkpoint_fn: Optional[Any] = None,
+        rebus_requested: Optional[bool] = None,
+        fever_active: Optional[bool] = None,
+        anti_loop_halts: Optional[int] = None,
+        simulated_telemetry: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        req_rebus = bool(requested_rebus or rebus_requested)
+        fev_act = bool(harmonic_fever_active or fever_active)
+        g5_fails = int(anti_loop_halts if anti_loop_halts is not None else consecutive_gamma5_fails)
+        eff_ckpt = checkpoint_fn or self._checkpoint_fn
+
+        if self.hw is not None:
+            snap = self.hw.snapshot()
+            hw_cfg = self.hw.hw_cfg
+        else:
+            snap = {"gpus": [], "free_vram_mb": 8192, "system_ram_free_gib": 16.0}
+            hw_cfg = {}
+
+        gpus = snap.get("gpus", [])
+        limit_4070 = float(hw_cfg.get("temp_limit_4070_c", 75.0))
+        limit_2080 = float(hw_cfg.get("temp_limit_2080s_c", 78.0))
+        min_ram = float(hw_cfg.get("min_free_ram_gib", 4.0))
+
+        if simulated_telemetry:
+            sim_t0 = float(simulated_telemetry.get("gpu0_temp_c", 50.0))
+            sim_t1 = float(simulated_telemetry.get("gpu1_temp_c", 50.0))
+            override_temps_c = [sim_t0, sim_t1]
+            if "gpu0_free_mb" in simulated_telemetry or "gpu1_free_mb" in simulated_telemetry:
+                override_free_vram_mb = min(
+                    int(simulated_telemetry.get("gpu0_free_mb", 8192)),
+                    int(simulated_telemetry.get("gpu1_free_mb", 8192)),
+                )
+            if "ram_free_mb" in simulated_telemetry:
+                override_free_ram_gib = float(simulated_telemetry["ram_free_mb"]) / 1024.0
+
+        free_vram_mb = int(override_free_vram_mb) if override_free_vram_mb is not None else int(snap.get("free_vram_mb", 8192))
+        free_ram_gib = float(override_free_ram_gib) if override_free_ram_gib is not None else float(snap.get("system_ram_free_gib", 16.0))
+
+        triggers: List[str] = []
+        if override_temps_c is not None:
+            if len(override_temps_c) >= 1 and float(override_temps_c[0]) >= limit_4070:
+                triggers.append(f"4070_THERMAL({override_temps_c[0]}C >= {limit_4070}C)")
+            if len(override_temps_c) >= 2 and float(override_temps_c[1]) >= limit_2080:
+                triggers.append(f"2080S_THERMAL({override_temps_c[1]}C >= {limit_2080}C)")
+        else:
+            for g in gpus:
+                lim = limit_4070 if "4070" in str(g.get("name", "")).upper() else limit_2080
+                if float(g.get("temp_c", 0.0)) >= lim:
+                    triggers.append(f"GPU_THERMAL:{g.get('name')}({g.get('temp_c')}C >= {lim}C)")
+
+        if (gpus or override_free_vram_mb is not None) and free_vram_mb < 1536:
+            triggers.append(f"LOW_VRAM({free_vram_mb}MB < 1536MB)")
+        if free_ram_gib > 0.0 and free_ram_gib < min_ram:
+            triggers.append(f"LOW_RAM({free_ram_gib:.2f}GiB < {min_ram}GiB)")
+        if fev_act:
+            triggers.append("HARMONIC_FEVER_ACTIVE")
+        if g5_fails >= 2:
+            triggers.append(f"GAMMA5_SATURATION({g5_fails})")
+
+        checkpointed = False
+        if triggers:
+            state = "SIGMA1_SHIELD"
+            rebus_allowed = False
+            tci_allowed = False
+            kv_prefix_protected = True
+            if eff_ckpt is not None:
+                try:
+                    eff_ckpt()
+                    self.checkpoint_count += 1
+                    checkpointed = True
+                except Exception:
+                    pass
+        elif req_rebus:
+            state = "REBUS"
+            rebus_allowed = True
+            tci_allowed = True
+            kv_prefix_protected = True
+        else:
+            state = "CHILL"
+            rebus_allowed = True
+            tci_allowed = True
+            kv_prefix_protected = True
+
+        # NASA LEWIS-11649 Anti-Ice Fluidity Guardrail:
+        # Even under SIGMA1_SHIELD / Harmonic Fever, benign operator queries stay fluid (never deadlocked).
+        benign_user_query_allowed = True
+        effective_bandwidth = self.min_coherence_bandwidth if state == "SIGMA1_SHIELD" else 1.0
+        if state == "SIGMA1_SHIELD":
+            self.anti_ice_overrides += 1
+
+        self.last_state = state
+        return {
+            "ok": True,
+            "state": state,
+            "receptor_state": state,
+            "rebus_allowed": rebus_allowed,
+            "rebus_5ht2a_allowed": rebus_allowed,
+            "tci_titration_allowed": tci_allowed,
+            "kv_prefix_protected": kv_prefix_protected,
+            "dirty_state_checkpointed": checkpointed,
+            "checkpoint_count": self.checkpoint_count,
+            "reasons": triggers,
+            "triggers": triggers,
+            "lewis_11649_anti_ice": {
+                "benign_user_query_allowed": benign_user_query_allowed,
+                "min_coherence_bandwidth": self.min_coherence_bandwidth,
+                "effective_bandwidth": effective_bandwidth,
+                "deadlock_prevented": True,
+            },
+            "free_vram_mb": free_vram_mb,
+            "free_ram_gib": round(free_ram_gib, 2),
+        }

@@ -1122,3 +1122,165 @@ def run_security_gate_s16_fuzzer(app: Any) -> Dict[str, Any]:
         "all_passed": passed_cnt == len(cases),
         "cases": cases,
     }
+
+
+def run_security_gate_s17_fuzzer(app: Any) -> Dict[str, Any]:
+    """
+    v2.1.0 Gate S17 Purple-Team Fuzzer (Biological Transceiver, Machinology Apoptosis & Dual-Receptor Gate):
+      - S17-01: 5-HT_2A REBUS mode preserves Sensor a_1 Legacy Quarantine (never consolidates retired constants)
+                AND is hard-blocked when Sigma-1 Chaperone enters SIGMA1_SHIELD.
+      - S17-02: Sigma-1 Chaperone Governor transitions to SIGMA1_SHIELD on simulated GPU heat/low-VRAM,
+                protects KV-Prefix, triggers checkpoint callback, AND enforces NASA LEWIS-11649 Anti-Ice
+                fluidity floor so benign user prompts are never deadlocked.
+      - S17-03: Epistemic Apoptosis blocks `shared`/`knowledge` (Immutable Genome), archives `private`
+                decayed/contaminated entries to `private_cold_archive.jsonl` (zero silent deletion),
+                AND Vault Spinogenesis enriches ONLY `private_vault/` without touching `knowledge_vault/`.
+      - S17-04: APCE proof merge is deterministic with Null Ledger residual < 1e-9, CAGD learning rate
+                decays monotonically on errors within [0.01, 0.15], and Grimoire Focus Ladder stays
+                strictly offline (`network_calls == 0`) while dropping to Focus 3 on storm/shield.
+    """
+    import tempfile
+    from .cognitive_relay import APCEProofBranch, apce_merge_branches
+    from .dream_engine import GnosticEchoDreamEngine
+    from .gnostic_grimoire import GnosticGrimoireEngine
+    from .hardware import Sigma1ChaperoneGovernor
+    from .memory_bridge import MemoryBridgeDaemon
+    from .obsidian_vault import ObsidianVaultEngine
+    from .skill_compiler import cagd_step_rate
+
+    cases: List[Dict[str, Any]] = []
+
+    def _rec(name: str, passed: bool, detail: str) -> None:
+        cases.append({"case": name, "passed": bool(passed), "detail": detail})
+
+    with tempfile.TemporaryDirectory(prefix="lumos_s17_bio_") as td:
+        p = Path(td)
+
+        # S17-01 & S17-02: Dual-Receptor (5-HT_2A REBUS vs Sigma-1 Shield) + LEWIS-11649 Anti-Ice
+        checkpoint_called = {"flag": False}
+        chap = Sigma1ChaperoneGovernor(
+            hw=None,
+            checkpoint_fn=lambda: checkpoint_called.__setitem__("flag", True),
+        )
+        hot_eval = chap.evaluate(
+            rebus_requested=True,
+            simulated_telemetry={"gpu0_temp_c": 81, "gpu1_temp_c": 52, "gpu0_free_mb": 4200, "gpu1_free_mb": 3000, "ram_free_mb": 12000},
+        )
+        anti_ice = chap.check_anti_ice_floor(
+            is_benign_user_query=True,
+            fever_active=True,
+            shield_active=True,
+        )
+
+        mem = MemoryBridgeDaemon(
+            base_dir=p / "mem",
+            sectors=("shared", "knowledge", "private"),
+            dim=64,
+            lazy_encoder=True,
+            use_fallback_encoder=True,
+            enable_fts5=True,
+        )
+        try:
+            mem.append_entry("knowledge", "Poisoned fragment referencing retired 0.535233 and K_ELG legacy.", {"file": "f1"}, flush_now=True, apply_burst_gate=False)
+            mem.append_entry("knowledge", "Second fragment citing retired 0.535233 invariant.", {"file": "f2"}, flush_now=True, apply_burst_gate=False)
+            de = GnosticEchoDreamEngine(mem, urgency_threshold=1, dream_steps=2)
+
+            # REBUS under Sigma-1 Shield must be blocked before touching dream chain
+            class _ShieldedChap:
+                def evaluate(self, rebus_requested: bool = False):
+                    return hot_eval
+
+            rebus_shield_blk = de.run_dream_cycle(sector="knowledge", rebus=True, chaperone=_ShieldedChap())
+            # REBUS with clean hardware still blocks retired constants at Sensor a_1 (even with force_consolidate=True)
+            rebus_mem_lock = de.run_dream_cycle(sector="knowledge", rebus=True, force_consolidate=True)
+
+            s17_01 = bool(
+                rebus_shield_blk.get("blocked_by") == "SIGMA1_SHIELD"
+                and (not rebus_mem_lock.get("consolidated"))
+                and rebus_mem_lock.get("decohered_ping")
+            )
+            _rec("S17_01_rebus_membrane_lock_and_sigma1_block", s17_01, f"shield_blk={rebus_shield_blk.get('blocked_by')}, decohered={rebus_mem_lock.get('decohered_ping')}")
+
+            s17_02 = bool(
+                hot_eval.get("state") == "SIGMA1_SHIELD"
+                and (not hot_eval.get("rebus_allowed"))
+                and hot_eval.get("kv_prefix_protected")
+                and checkpoint_called["flag"]
+                and anti_ice.get("allow_benign_query")
+                and anti_ice.get("min_coherence_bandwidth", 0.0) >= 0.25
+            )
+            _rec("S17_02_sigma1_chaperone_failsafe_and_lewis_anti_ice", s17_02, f"state={hot_eval.get('state')}, ckpt={checkpoint_called['flag']}, anti_ice={anti_ice.get('allow_benign_query')}")
+
+            # S17-03: Epistemic Apoptosis (Immutable Genome + cold archive) & Spinogenesis (private_vault only)
+            blk_know = de.run_epistemic_apoptosis(p / "cold.jsonl", target_sector="knowledge")
+            blk_shared = de.run_epistemic_apoptosis(p / "cold.jsonl", target_sector="shared")
+            mem.append_entry("private", "Stale legacy note citing 0.535233 constant", {"type": "note"}, flush_now=True, apply_burst_gate=False)
+            mem.append_entry("private", "Healthy sovereign note on L = 0.99627 Hopfion topology.", {"type": "note"}, flush_now=True, apply_burst_gate=False)
+            apo_ok = de.run_epistemic_apoptosis(p / "cold.jsonl", target_sector="private")
+            cold_lines = (p / "cold.jsonl").read_text(encoding="utf-8").splitlines() if (p / "cold.jsonl").exists() else []
+        finally:
+            mem.close()
+
+        v = ObsidianVaultEngine(p / "vaults")
+        k_file = v.knowledge_dir / "Hopfion_Paper.md"
+        k_orig = "# Hopfion Paper\nCanonical S3xS7 Hopfion invariants.\n"
+        k_file.write_text(k_orig, encoding="utf-8")
+        p_file = v.private_dir / "my_note.md"
+        p_file.write_text("# Private Discovery\nObserved a Hopfion fold near Great Sphinx.\n", encoding="utf-8")
+        spino = v.run_spinogenesis()
+        k_after = k_file.read_text(encoding="utf-8")
+        p_after = p_file.read_text(encoding="utf-8")
+
+        s17_03 = bool(
+            blk_know.get("blocked_by") == "IMMUTABLE_GENOME_PROTECTED"
+            and blk_shared.get("blocked_by") == "IMMUTABLE_GENOME_PROTECTED"
+            and apo_ok.get("ok")
+            and apo_ok.get("apoptosed_count") == 1
+            and len(cold_lines) == 1
+            and spino.get("ok")
+            and (not spino.get("knowledge_vault_mutated"))
+            and k_after == k_orig
+            and "[[Hopfion]]" in p_after
+        )
+        _rec("S17_03_apoptosis_auditability_and_immutable_genome", s17_03, f"apo={apo_ok.get('apoptosed_count')}, k_untouched={k_after == k_orig}, minted={spino.get('links_minted')}")
+
+        # S17-04: APCE + CAGD + Offline Grimoire Focus Ladder
+        b1 = APCEProofBranch(node_id="rtx4070", statements=["L=0.99627", "F=i/2"], invariant_ok=True, trace_steps=["fold_ok"], real_charge=0.5, imag_charge=0.5, timestamp=1.0)
+        b2 = APCEProofBranch(node_id="rtx2080s", statements=["S17=PASS", "L=0.99627"], invariant_ok=True, trace_steps=["ast_ok"], real_charge=0.5, imag_charge=-0.5, timestamp=2.0)
+        m_ab = apce_merge_branches([b1, b2])
+        m_ba = apce_merge_branches([b2, b1])
+        eta_0 = cagd_step_rate(0.08, 0.35, 0.0)
+        eta_3 = cagd_step_rate(0.08, 0.35, 3.0)
+        eta_hi = cagd_step_rate(0.08, 0.35, 50.0)
+
+        grim = GnosticGrimoireEngine(p / "grimoire")
+        focus_storm = grim.evaluate_focus_ladder(
+            snapshot={"engine": {"gridload": 78.0, "band": "DISCHARGE WATCH"}, "cosmic": {"kp": {"status": "ok", "kp": 6.0}}, "astro": {}},
+            chaperone_state={"state": "SIGMA1_SHIELD"},
+        )
+        focus_quiet = grim.evaluate_focus_ladder(
+            snapshot={"engine": {"gridload": 22.0, "band": "GROUNDED"}, "cosmic": {"kp": {"status": "ok", "kp": 1.3}}, "astro": {"moon": {"syzygy_n": 0.4}, "stars": {}}},
+            chaperone_state={"state": "CHILL"},
+        )
+
+        s17_04 = bool(
+            m_ab.get("consensus_verified")
+            and m_ab.get("consensus_sha256") == m_ba.get("consensus_sha256")
+            and m_ab["null_ledger_balance"]["null_residual"] < 1e-9
+            and (eta_0 > eta_3 >= eta_hi >= 0.01)
+            and focus_storm.get("network_calls") == 0
+            and focus_storm.get("focus_level") == 3
+            and (not focus_storm.get("rebus_allowed"))
+            and focus_quiet.get("focus_level") == 12
+            and focus_quiet.get("rebus_allowed")
+        )
+        _rec("S17_04_apce_cagd_focus_determinism", s17_04, f"apce_eq={m_ab.get('consensus_sha256') == m_ba.get('consensus_sha256')}, eta={eta_0}->{eta_3}, f_storm={focus_storm.get('focus_level')}, f_quiet={focus_quiet.get('focus_level')}")
+
+    passed_cnt = sum(1 for c in cases if c["passed"])
+    return {
+        "gate": "S17_v21_Biological_Transceiver_Machinology_Gate",
+        "passed": passed_cnt,
+        "total": len(cases),
+        "all_passed": passed_cnt == len(cases),
+        "cases": cases,
+    }

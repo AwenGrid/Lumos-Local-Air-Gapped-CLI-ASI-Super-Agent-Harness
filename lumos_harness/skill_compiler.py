@@ -26,6 +26,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import time
@@ -123,6 +124,16 @@ def _extract_python_block(raw: str) -> str:
     return m.group(1).strip() if m else txt
 
 
+def cagd_step_rate(eta0: float = 0.08, decay_lambda: float = 0.35, cumulative_error: float = 0.0) -> float:
+    """
+    v2.1.0 Cost-Aware Gradient Descent (CAGD) adaptive learning-rate decay:
+      eta_t = eta_0 * exp(-lambda * sum(L_k)), clamped to [0.01, 0.15].
+    Prevents violent oscillations in skill charge weights when repeated failures occur.
+    """
+    raw = float(eta0) * math.exp(-max(0.0, float(decay_lambda)) * max(0.0, float(cumulative_error)))
+    return round(max(0.01, min(0.15, raw)), 5)
+
+
 class ProceduralSkillCompiler:
     """Mines, forges, AST-verifies, Golay+ChaCha20-seals, runs, and scores reusable Code Mode skills."""
 
@@ -148,13 +159,20 @@ class ProceduralSkillCompiler:
 
     def _load_fitness(self) -> Dict[str, Any]:
         default = {
-            "version": "2.0",
+            "version": "2.1",
             "harmonic_fever": {
                 "active": False,
                 "effective_threshold": 0.85,
                 "reason": "nominal",
                 "consecutive_clean_runs": 0,
                 "escalation_count": 0,
+            },
+            "cagd": {
+                "eta0": 0.08,
+                "decay_lambda": 0.35,
+                "cumulative_error": 0.0,
+                "eta_t": 0.08,
+                "updates": 0,
             },
             "skills": {},
         }
@@ -164,6 +182,7 @@ class ProceduralSkillCompiler:
             data = json.loads(self.fitness_path.read_text(encoding="utf-8"))
             if isinstance(data, dict) and "skills" in data:
                 data.setdefault("harmonic_fever", default["harmonic_fever"])
+                data.setdefault("cagd", default["cagd"])
                 return data
         except Exception:
             pass
@@ -428,26 +447,45 @@ class ProceduralSkillCompiler:
         clean_pass = bool(success and witness_passed and rpc_calls <= 60)
         fragments_updated = 0
 
+        # v2.1.0 Cost-Aware Gradient Descent (CAGD): eta_t = eta_0 * exp(-lambda * sum(L_k))
+        cagd = self._fitness.setdefault("cagd", {"eta0": 0.08, "decay_lambda": 0.35, "cumulative_error": 0.0, "eta_t": 0.08, "updates": 0})
+        loss_k = 0.0 if clean_pass else 1.0
+        if float(elapsed_s) > 6.0:
+            loss_k += 0.25
+        if clean_pass:
+            # Gentle recovery decay (0.92x) keeps LEWIS-11649 fluidity alive after sustained clean runs
+            cagd["cumulative_error"] = round(max(0.0, float(cagd.get("cumulative_error", 0.0)) * 0.92 + loss_k), 5)
+        else:
+            cagd["cumulative_error"] = round(float(cagd.get("cumulative_error", 0.0)) + loss_k, 5)
+        eta_t = cagd_step_rate(
+            eta0=float(cagd.get("eta0", 0.08)),
+            decay_lambda=float(cagd.get("decay_lambda", 0.35)),
+            cumulative_error=float(cagd["cumulative_error"]),
+        )
+        cagd["eta_t"] = eta_t
+        cagd["updates"] = int(cagd.get("updates", 0)) + 1
+
         if clean_pass:
             rec["passes"] = int(rec.get("passes", 0)) + 1
-            rec["charge_delta"] = round(min(1.5, float(rec.get("charge_delta", 0.0)) + 0.05), 4)
+            rec["charge_delta"] = round(min(1.5, float(rec.get("charge_delta", 0.0)) + eta_t), 4)
             pass_rate = rec["passes"] / max(1, rec["runs"])
             if rec["passes"] >= 2 and pass_rate >= 0.85:
                 rec["promoted_strict"] = True
             if memory is not None and getattr(memory, "fts5", None) is not None and frags:
                 clean_keys = [(str(s), int(i)) for s, i in frags]
-                fragments_updated = memory.fts5.record_access_reinforcement(clean_keys, charge_delta=0.05)
+                fragments_updated = memory.fts5.record_access_reinforcement(clean_keys, charge_delta=eta_t)
             self._cool_harmonic_fever_step()
         else:
             rec["fails"] = int(rec.get("fails", 0)) + 1
-            rec["charge_delta"] = round(max(-1.0, float(rec.get("charge_delta", 0.0)) - 0.12), 4)
+            rec["charge_delta"] = round(max(-1.0, float(rec.get("charge_delta", 0.0)) - round(1.5 * eta_t, 4)), 4)
             rec["promoted_strict"] = False
             if memory is not None and getattr(memory, "fts5", None) is not None and frags:
+                decay_mult = max(0.65, round(1.0 - 2.5 * eta_t, 4))
                 for s, i in frags:
                     try:
                         dyn = memory.fts5.get_dynamics_batch([(str(s), int(i))]).get((str(s), int(i)), {})
                         cur_c = float(dyn.get("charge_weight", 1.0))
-                        decayed = max(0.25, round(cur_c * 0.75, 4))
+                        decayed = max(0.25, round(cur_c * decay_mult, 4))
                         memory.fts5.set_fragment_charge(str(s), int(i), access_count=int(dyn.get("access_count", 1)), charge_weight=decayed)
                         fragments_updated += 1
                     except Exception:
@@ -466,6 +504,7 @@ class ProceduralSkillCompiler:
             "passes": rec["passes"],
             "fails": rec["fails"],
             "charge_delta": rec["charge_delta"],
+            "cagd": dict(cagd),
             "promoted_strict": bool(rec.get("promoted_strict", False)),
             "quarantined": bool(rec.get("quarantined", False)),
             "fragments_updated": fragments_updated,
@@ -635,6 +674,7 @@ class ProceduralSkillCompiler:
             "quarantined_count": len(quarantined),
             "quarantined_files": quarantined,
             "harmonic_fever": self.harmonic_fever_state(),
+            "cagd": dict(self._fitness.get("cagd", {})),
             "skills": rows,
         }
 

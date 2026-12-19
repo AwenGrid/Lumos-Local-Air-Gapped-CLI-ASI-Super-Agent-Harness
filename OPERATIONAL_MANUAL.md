@@ -125,12 +125,21 @@ Inside `LUMOS_CLI [000/370 | chill]>`:
 
 ---
 
-## 10. Running All Verification Gates
+## 10. Biological Transceiver, Machinology Apoptosis & Dual-Receptor Governor (v2.1.0)
+
+- **Variational Epistemic Lagrangian (`status --bio`, `ure_vm.py`):** Evaluates $\mathcal{L}_{\text{Machinology}}$ on $S^3$ with automatic Harmonic Fever frequency escalation (`7.83 → 432 → 528 → 1260 Hz`) and triadic closure ($1 + \omega + \omega^2 = 0$).
+- **Dual-Receptor Switch (`dream --rebus` vs. `status --chaperone`):** `5-HT_2A` REBUS mode relaxes top-down attractors for cross-domain discovery while keeping Sensor $a_1$ Legacy Quarantine permanently locked; `Sigma1ChaperoneGovernor` locks out `--rebus`/TCI under GPU heat, low VRAM, or Harmonic Fever, protects the KV-Prefix cache, checkpoints dirty memory, and enforces the NASA `LEWIS-11649` Anti-Ice fluidity floor (`min_coherence_bandwidth = 0.25`) so benign user queries never deadlock. NASA `M-FS-21262` auto-compacts private turns after heavy session churn.
+- **Epistemic Apoptosis (`dream --apoptosis`) & Private Spinogenesis (`vault spinogenesis`):** Apoptosis audits `private` ONLY (Immutable Genome hard-blocks `shared`/`knowledge`) and archives collapsed nodes to `private_cold_archive.jsonl` (zero silent deletion); Spinogenesis mints missing `[[wikilink]]` edges strictly inside `vaults/private_vault/` without touching `vaults/knowledge_vault/`.
+- **CAGD (`skills fitness --cagd`), Opt-In TCI (`rsi tci [start|stop|status]`), APCE (`rsi apce`), Offline Focus Ladder (`grimoire --focus`), MCP `v2.1.0` & Gate S17 (`purple-team s17`):** Scales verification to **`17/17` Security Gates (S1–S17)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`64/64` Unit Tests**.
+
+---
+
+## 11. Running All Verification Gates
 
 ```bash
-# Full Security Gate (S1-S16) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6):
+# Full Security Gate (S1-S17) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6):
 python scripts/run_security_and_prod_gates.py
 
-# Full Automated Unit & Integration Suite (60/60):
+# Full Automated Unit & Integration Suite (64/64):
 python -m unittest discover -s tests -v
 ```

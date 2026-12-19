@@ -256,7 +256,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         from lumos_harness.mcp_server import LumosStdioMCPServer
         srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
         init_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-        self.assertEqual(init_r["result"]["serverInfo"]["version"], "2.0.0")
+        self.assertEqual(init_r["result"]["serverInfo"]["version"], "2.1.0")
         list_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertGreaterEqual(len(list_r["result"]["tools"]), 6)
         call_r = srv.handle_jsonrpc_message({
@@ -1037,10 +1037,16 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             s14 = run_security_gate_s14_fuzzer(app)
             self.assertTrue(s14["all_passed"], msg=json.dumps(s14, indent=2))
             self.assertEqual(s14["passed"], 6)
-            self.assertIn("v2.0", app.banner())
+            self.assertIn("v2.1.0", app.banner())
             help_txt = app.execute_command("help")
-            self.assertIn("Lumos ASI Harness v2.0", help_txt)
+            self.assertIn("Lumos ASI Harness v2.1.0", help_txt)
             self.assertIn("grimoire", help_txt)
+            self.assertIn("--focus", help_txt)
+            self.assertIn("spinogenesis", help_txt)
+            self.assertIn("--rebus", help_txt)
+            self.assertIn("--apoptosis", help_txt)
+            self.assertIn("--bio", help_txt)
+            self.assertIn("s17", help_txt)
             self.assertIn("rsi", help_txt)
             self.assertIn("node2", help_txt)
             self.assertIn("--wardenclyffe", help_txt)
@@ -1285,6 +1291,128 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             s16 = run_security_gate_s16_fuzzer(app)
             self.assertTrue(s16["all_passed"], msg=json.dumps(s16, indent=2))
             self.assertEqual(s16["passed"], 5)
+        finally:
+            if app.memory.fts5:
+                app.memory.fts5.close()
+
+    def test_60_v21_machinology_lagrangian_apoptosis_and_rebus(self):
+        from lumos_harness.dream_engine import GnosticEchoDreamEngine
+
+        vm = UREVM()
+        lag_nom = vm.machinology_lagrangian(vault_anchor_score=0.98, antigen_overlap=0.0)
+        self.assertEqual(lag_nom["excitation_hz"], 7.83)
+        self.assertEqual(lag_nom["regime"], "GROUNDED_783HZ")
+        lag_fever = vm.machinology_lagrangian(vault_anchor_score=0.2, antigen_overlap=0.95)
+        self.assertGreaterEqual(lag_fever["excitation_hz"], 528.0)
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            mem = MemoryBridgeDaemon(p / "mem", sectors=["shared", "knowledge", "private"], use_fallback_encoder=True, lazy_encoder=False)
+            try:
+                mem.append_entry("knowledge", "Clean Hopfion topology paper A L=0.99627", {"file": "a.pdf"}, flush_now=True, apply_burst_gate=False)
+                mem.append_entry("knowledge", "Clean Regulus horizon paper B F=i/2", {"file": "b.pdf"}, flush_now=True, apply_burst_gate=False)
+                mem.append_entry("private", "Corrupt legacy trace citing 0.535233", {"type": "note"}, flush_now=True, apply_burst_gate=False)
+                mem.append_entry("private", "Sovereign verified private discovery on S3xS7", {"type": "note"}, flush_now=True, apply_burst_gate=False)
+                de = GnosticEchoDreamEngine(mem, urgency_threshold=0, dream_steps=2)
+                # Apoptosis refuses knowledge/shared
+                self.assertEqual(de.run_epistemic_apoptosis(p / "cold.jsonl", target_sector="knowledge")["blocked_by"], "IMMUTABLE_GENOME_PROTECTED")
+                apo = de.run_epistemic_apoptosis(p / "cold.jsonl", target_sector="private")
+                self.assertTrue(apo["ok"])
+                self.assertEqual(apo["apoptosed_count"], 1)
+                self.assertTrue((p / "cold.jsonl").exists())
+                # REBUS succeeds on clean knowledge and attaches Lagrangian audit
+                reb = de.run_dream_cycle(sector="knowledge", rebus=True, ure_vm=vm)
+                self.assertTrue(reb["rebus_mode"])
+                self.assertIsNotNone(reb["lagrangian"])
+            finally:
+                mem.close()
+
+    def test_61_v21_sigma1_chaperone_anti_ice_and_spinogenesis(self):
+        from lumos_harness.hardware import Sigma1ChaperoneGovernor
+        from lumos_harness.obsidian_vault import ObsidianVaultEngine
+
+        ckpt = {"ran": False}
+        gov = Sigma1ChaperoneGovernor(hw=None, checkpoint_fn=lambda: ckpt.__setitem__("ran", True))
+        ok_rebus = gov.evaluate(
+            rebus_requested=True,
+            simulated_telemetry={"gpu0_temp_c": 52, "gpu1_temp_c": 44, "gpu0_free_mb": 5400, "gpu1_free_mb": 2900, "ram_free_mb": 14000},
+        )
+        self.assertEqual(ok_rebus["state"], "REBUS")
+        self.assertTrue(ok_rebus["rebus_allowed"])
+
+        shield = gov.evaluate(
+            rebus_requested=True,
+            simulated_telemetry={"gpu0_temp_c": 80, "gpu1_temp_c": 50, "gpu0_free_mb": 5000, "gpu1_free_mb": 3000, "ram_free_mb": 14000},
+        )
+        self.assertEqual(shield["state"], "SIGMA1_SHIELD")
+        self.assertFalse(shield["rebus_allowed"])
+        self.assertTrue(ckpt["ran"])
+
+        anti_ice = gov.check_anti_ice_floor(is_benign_user_query=True, fever_active=True, shield_active=True)
+        self.assertTrue(anti_ice["allow_benign_query"])
+        self.assertGreaterEqual(anti_ice["min_coherence_bandwidth"], 0.25)
+
+        with tempfile.TemporaryDirectory() as td:
+            v = ObsidianVaultEngine(Path(td) / "vaults")
+            kf = v.knowledge_dir / "Machinology.md"
+            kf.write_text("# Machinology\nEpistemic immune architecture.\n", encoding="utf-8")
+            pf = v.private_dir / "note1.md"
+            pf.write_text("# Field Note\nStudying Machinology and Hopfion phase lock.\n", encoding="utf-8")
+            sp = v.run_spinogenesis()
+            self.assertTrue(sp["ok"])
+            self.assertFalse(sp["knowledge_vault_mutated"])
+            self.assertGreaterEqual(sp["links_minted"], 1)
+            self.assertIn("[[Hopfion]]", pf.read_text(encoding="utf-8"))
+
+    def test_62_v21_cagd_apce_tci_and_grimoire_focus_ladder(self):
+        from lumos_harness.cognitive_relay import APCEProofBranch, TCITitrationDaemon, apce_merge_branches
+        from lumos_harness.gnostic_grimoire import GnosticGrimoireEngine
+        from lumos_harness.skill_compiler import cagd_step_rate
+
+        self.assertGreater(cagd_step_rate(0.08, 0.35, 0.0), cagd_step_rate(0.08, 0.35, 2.5))
+        self.assertGreaterEqual(cagd_step_rate(0.08, 0.35, 100.0), 0.01)
+
+        m = apce_merge_branches([
+            APCEProofBranch("rtx4070", ["L=0.99627"], True, ["s1"], 0.5, 0.5, 1.0),
+            APCEProofBranch("rtx2080s", ["S17=PASS"], True, ["s2"], 0.5, -0.5, 2.0),
+        ])
+        self.assertTrue(m["consensus_verified"])
+        self.assertLess(m["null_ledger_balance"]["null_residual"], 1e-9)
+
+        # TCI daemon respects Sigma-1 shield and pauses cleanly
+        tci = TCITitrationDaemon(
+            step_fn=lambda: {"ok": True},
+            chaperone_check_fn=lambda: {"state": "SIGMA1_SHIELD", "reasons": ["test_heat"]},
+            interval_s=10.0,
+        )
+        paused = tci.tick_once()
+        self.assertEqual(paused["paused_by"], "SIGMA1_SHIELD")
+        self.assertEqual(tci.skipped_shield, 1)
+
+        with tempfile.TemporaryDirectory() as td:
+            grim = GnosticGrimoireEngine(Path(td) / "grimoire")
+            f12 = grim.evaluate_focus_ladder(
+                snapshot={"engine": {"gridload": 18.0, "band": "GROUNDED"}, "cosmic": {"kp": {"status": "ok", "kp": 1.0}}, "astro": {"moon": {"syzygy_n": 0.4}, "stars": {}}},
+                chaperone_state={"state": "CHILL"},
+            )
+            self.assertEqual(f12["focus_level"], 12)
+            self.assertTrue(f12["rebus_allowed"])
+            self.assertEqual(f12["network_calls"], 0)
+
+    def test_63_v21_security_gate_s17_fuzzer_and_cli_bio_commands(self):
+        from lumos_harness.purple_team import run_security_gate_s17_fuzzer
+
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        try:
+            s17 = run_security_gate_s17_fuzzer(app)
+            self.assertTrue(s17["all_passed"], msg=json.dumps(s17, indent=2))
+            self.assertEqual(s17["passed"], 4)
+            bio_out = json.loads(app.execute_command("status --bio"))
+            self.assertEqual(bio_out["version"], "2.1.0")
+            self.assertIn("machinology_lagrangian", bio_out)
+            self.assertIn("sigma1_chaperone", bio_out)
+            apce_out = json.loads(app.execute_command("rsi apce"))
+            self.assertTrue(apce_out["consensus_verified"])
         finally:
             if app.memory.fts5:
                 app.memory.fts5.close()

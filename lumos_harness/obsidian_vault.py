@@ -478,3 +478,68 @@ class ObsidianVaultEngine:
             "knowledge_vault_notes": len(self._iter_vault_notes("knowledge")),
             "sample_notes": created_notes[:10],
         }
+
+    def run_spinogenesis(self, max_links_per_note: int = 6, max_notes: int = 120) -> Dict[str, Any]:
+        """
+        v2.1.0 Automated Vault Spinogenesis (beta-arrestin-2 / TrkB neuroplasticity):
+          - STRICT Gate S16-02 / S17-03 Guard: NEVER mutates `vaults/knowledge_vault/` (Immutable Genome).
+          - Reads concept/paper titles from `knowledge_vault/` (read-only) and `AUTO_WIKILINK_ENTITIES`,
+            then mints missing outgoing `[[wikilink]]` synaptic edges inside `vaults/private_vault/` notes.
+          - Obsidian automatically computes reverse backlinks into `knowledge_vault/` without modifying it.
+        """
+        # Collect read-only target concepts from knowledge_vault/ + canonical entity list
+        concept_targets: Dict[str, re.Pattern] = {label: rx for rx, label in AUTO_WIKILINK_ENTITIES}
+        for kp in self._iter_vault_notes("knowledge"):
+            stem_clean = kp.stem.replace("_", " ").strip()
+            if 5 <= len(stem_clean) <= 48 and stem_clean not in concept_targets:
+                # Only match distinctive multi-char stems without regex metacharacters
+                try:
+                    concept_targets[kp.stem] = re.compile(r"\b" + re.escape(stem_clean) + r"\b", re.IGNORECASE)
+                except re.error:
+                    continue
+
+        priv_notes = self._iter_vault_notes("private")[: max(1, int(max_notes))]
+        notes_enriched = 0
+        links_minted = 0
+        details: List[Dict[str, Any]] = []
+
+        for pp in priv_notes:
+            try:
+                raw = pp.read_text(encoding="utf-8", errors="replace")
+            except Exception:
+                continue
+            existing = {m.group(1).strip().lower() for m in WIKILINK_RE.finditer(raw)}
+            new_links: List[str] = []
+            for label, rx in concept_targets.items():
+                if label.lower() in existing or label in new_links:
+                    continue
+                if rx.search(raw):
+                    new_links.append(label)
+                if len(new_links) >= max(1, int(max_links_per_note)):
+                    break
+            if not new_links:
+                continue
+
+            synapse_line = " ".join(f"[[{lk}]]" for lk in new_links)
+            if "## Spinogenesis Synapses" in raw:
+                updated = raw.rstrip() + " " + synapse_line + "\n"
+            else:
+                updated = raw.rstrip() + f"\n\n## Spinogenesis Synapses\n{synapse_line}\n"
+            # Verify write stays strictly inside private_dir
+            safe_p = resolve_safe_path(pp, [self.private_dir])
+            safe_p.write_text(updated, encoding="utf-8")
+            notes_enriched += 1
+            links_minted += len(new_links)
+            details.append({
+                "note": safe_p.relative_to(self.private_dir).as_posix(),
+                "minted_links": new_links,
+            })
+
+        return {
+            "ok": True,
+            "knowledge_vault_mutated": False,
+            "notes_scanned": len(priv_notes),
+            "notes_enriched": notes_enriched,
+            "links_minted": links_minted,
+            "details": details[:25],
+        }

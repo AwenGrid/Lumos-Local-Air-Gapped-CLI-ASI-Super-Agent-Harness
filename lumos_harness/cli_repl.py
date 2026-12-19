@@ -39,7 +39,7 @@ from .dual_gpu_nodes import AsymmetricGPUArbitrator, NodeMailbox, SecondaryOllam
 from .emanation_lab import EmanationTopologyLab
 from .engine_3d import QuaternionicPhaseEngine3D, run_s3_s7_coupled_benchmark
 from .gnostic_grimoire import GnosticGrimoireEngine
-from .hardware import HardwareOrchestrator
+from .hardware import HardwareOrchestrator, Sigma1ChaperoneGovernor
 from .kerr_horizon import analyze_kerr_unzip
 from .media_studio import SovereignMediaStudio
 from .memory_bridge import MemoryBridgeDaemon
@@ -50,7 +50,15 @@ from .monograph_audit import (
     run_seven_test_validation_suite,
 )
 from .code_mode import CODE_MODE_SDK_DOCS, LocalCodeModeEngine
-from .cognitive_relay import CognitiveRelayQueue, NODE_STYLE_GLYPHS, SelectorAntiLoopGate, classify_step_glyph
+from .cognitive_relay import (
+    APCEProofBranch,
+    CognitiveRelayQueue,
+    NODE_STYLE_GLYPHS,
+    SelectorAntiLoopGate,
+    TCITitrationDaemon,
+    apce_merge_branches,
+    classify_step_glyph,
+)
 from .hybrid_fts import build_c1_probe_manifest, expand_cited_probe_chunks
 from .node_registry import NodeRegistry
 from .obsidian_vault import ObsidianVaultEngine
@@ -71,6 +79,7 @@ from .purple_team import (
     run_security_gate_s14_fuzzer,
     run_security_gate_s15_fuzzer,
     run_security_gate_s16_fuzzer,
+    run_security_gate_s17_fuzzer,
 )
 from .research_ephemeris import REGULUS_EMPIRICAL_ANCHORS, ResearchEngine
 from .sandbox import ZeroTrustSandbox, resolve_safe_path
@@ -278,6 +287,19 @@ class LumosHarnessApp:
             allowed_roots=[self.cfg.root_dir, self.sandbox.workdir],
             max_diff_lines=int(self.cfg.raw.get("agentic", {}).get("witness_max_diff_lines", 400)),
         )
+        # v2.1.0 Biological Transceiver: Sigma-1 Chaperone + Opt-In TCI Titration + M-FS-21262 Waste-Heat Counter
+        self.chaperone = Sigma1ChaperoneGovernor(self.hw, checkpoint_fn=self._chaperone_checkpoint)
+        self.tci_daemon = TCITitrationDaemon(
+            step_fn=self._tci_steady_step,
+            chaperone_check_fn=lambda: self.chaperone.evaluate(
+                fever_active=bool(self.skill_compiler.harmonic_fever_state().get("active")),
+                anti_loop_halts=self.selector.halt_count,
+            ),
+            interval_s=45.0,
+        )
+        self._waste_heat_tokens = 0
+        self._waste_heat_threshold = 24000
+        self._waste_heat_compactions = 0
 
         self.mode = "chill"
         self.active_node = "lumos"
@@ -315,6 +337,39 @@ class LumosHarnessApp:
                 interval_seconds=self.cfg.memory.get("dream_interval_seconds", 900),
                 sector="knowledge",
             )
+
+    def _chaperone_checkpoint(self) -> None:
+        """v2.1.0 Sigma-1 ER-MAM emergency checkpoint: flushes dirty memory state on thermal/VRAM spike."""
+        try:
+            self.memory.flush_all()
+        except Exception:
+            pass
+
+    def _tci_steady_step(self) -> Dict[str, Any]:
+        """v2.1.0 TCI steady-state micro-step: drips 1 low-wattage relay/spinogenesis hygiene pass."""
+        try:
+            r_st = self.relay_queue.status()
+            if int(r_st.get("pending_count", 0)) > 0:
+                res_txt = self.execute_command("relay process --no-llm")
+                return {"action": "relay_drip", "result": json.loads(res_txt) if res_txt.startswith("{") else res_txt}
+            sp = self.vaults.run_spinogenesis(max_links_per_note=3, max_notes=10)
+            return {"action": "spinogenesis_drip", "links_minted": sp.get("links_minted", 0)}
+        except Exception as exc:
+            return {"action": "tci_noop", "error": str(exc)[:140]}
+
+    def _account_waste_heat(self, char_delta: int) -> Optional[Dict[str, Any]]:
+        """v2.1.0 NASA M-FS-21262 Waste-Heat Compaction: compacts private memory after heavy token churn."""
+        self._waste_heat_tokens += max(0, int(char_delta) // 4)
+        if self._waste_heat_tokens >= self._waste_heat_threshold:
+            self._waste_heat_tokens = 0
+            try:
+                distiller = self.build_private_distiller(no_llm=True)
+                res = self.memory.compact_private_sector(distiller_fn=distiller)
+                self._waste_heat_compactions += 1
+                return res
+            except Exception:
+                return None
+        return None
 
     def _synthesize_dream_insight(
         self,
@@ -441,12 +496,17 @@ class LumosHarnessApp:
         n2_label = f"ONLINE ({self.node2.active_model or 'ollama'} @ {self.node2.num_ctx:,} ctx)" if n2_online else "Standby (`node2 start gemma4:e4b`)"
         sk_cnt = self.skill_compiler.list_skills().get("count", 0)
         unread_cnt = len(self.mailbox.inbox(self.active_node, unread_only=True))
+        chap_st = self.chaperone.evaluate(
+            fever_active=bool(self.skill_compiler.harmonic_fever_state().get("active")),
+            anti_loop_halts=self.selector.halt_count,
+        )
+        tci_lbl = "ON" if self.tci_daemon.running else "OFF (opt-in)"
 
         return (
-            "\n┌──(lumos_asi_Operational_Harness v2.0)-[Awen Grid — Closed-Loop RSI & Epistemic Immune]\n"
+            "\n┌──(lumos_asi_Operational_Harness v2.1.0)-[Awen Grid — Biological Transceiver & Machinology]\n"
             f"├─[⚡] RHF Memory Core v12.0 ({fts_ok} + MMAP + CMHML v10.0 + Associator + Legacy Quarantine) | Conversations: {conv_cnt:,} | Knowledge: {know_cnt:,} | Private: {priv_cnt:,} (6+6 RAG)\n"
             f"├─[⚡] Obsidian Vaults | Knowledge: {v_st['knowledge_vault']['notes']} notes | Private: {v_st['private_vault']['notes']} notes | Relay: {r_st['pending_count']} pending | Mail({self.active_node.upper()}): {unread_cnt} unread\n"
-            f"├─[⚡] v2.0 RSI Stack | Closed-Loop Skills: {sk_cnt} (Fever: {'ON' if self.skill_compiler.harmonic_fever_state().get('active') else 'Nominal'}) | Grimoire S15 | Wardenclyffe->/auto | Budget: {self.budget.cfg.max_context_tokens:,} ctx\n"
+            f"├─[⚡] v2.1.0 Bio-RSI Stack | Receptor: {chap_st['state']} | Skills: {sk_cnt} (Fever: {'ON' if self.skill_compiler.harmonic_fever_state().get('active') else 'Nominal'}) | TCI: {tci_lbl} | Grimoire S15 | Budget: {self.budget.cfg.max_context_tokens:,} ctx\n"
             f"├─[⚡] Dual-GPU Twin-Node | Slot A (4070 LM Studio): {loaded_models} | Slot B (2080S Ollama): {n2_label}\n"
             f"├─[⚡] Nodes: {len(self.nodes.list_nodes())} lenses | Active Lens: {self.active_node.upper()} ({self.nodes.get_node_role(self.active_node)})\n"
             f"├─[⚡] Hardware | {gpu_str}\n"
@@ -887,6 +947,8 @@ class LumosHarnessApp:
             f"Erydir: {prompt_text}\n{node_name.upper()} ({resp['model']}): {reply[:1200]}",
             {"type": "cli_chat", "node": node_name, "profile": resp["profile"], "tick": self.vm.state.tick},
         )
+        # v2.1.0 NASA M-FS-21262 Waste-Heat Compaction accounting
+        self._account_waste_heat(len(prompt_text) + len(reply))
 
         extra_parts: List[str] = []
         if vm_rec.get("opcode") == "FOLD_REFLECT_360":
@@ -1561,16 +1623,16 @@ class LumosHarnessApp:
 
         if cmd == "help":
             return (
-                "Commands (Lumos ASI Harness v2.0 — Closed-Loop RSI & Epistemic Immune System):\n"
+                "Commands (Lumos ASI Harness v2.1.0 — Biological Transceiver & Machinology):\n"
                 "  chat <msg> | <freeform>         Hybrid 6+6 RAG chat (KV-Prefix Locked + MMAP FAISS + FTS5 + CMHML v10.0 + Associator + Legacy Quarantine)\n"
                 "  @<nodeA> @<nodeB> <msg>         Live-Streaming Dual-GPU Twin-Node Room (4070 LM Studio + 2080S Ollama, 1 bounded round)\n"
                 "  /duo <A> <B> [--rounds 1..4] <msg>   Bounded live-streaming Twin-Node dialogue with SelectorAntiLoopGate\n"
-                "  node2 [status|start [model] [--ctx 35000|65000] [--kv q8_0|q4_0] [--lens n]|unload|stop]   RTX 2080 SUPER Ollama UUID-pinned engine (also runs background dreams & Pocket RSI!)\n"
+                "  node2 [status|start [model] [--ctx 35000|65000] [--kv q8_0|q4_0] [--lens n]|unload|stop]   RTX 2080 SUPER Ollama UUID-pinned engine\n"
                 "  mail [send <to> <msg>|inbox [node]|read [node]|clear [node]]   Persistent async node-to-node & Phone<->PC mailbox\n"
-                "  grimoire [now|--live|--fresh|--hours|--json|--ledger|--predictions|--calibrate|--vault-save]  Y Darlleniad o'r Tir (Air-Gap astro + opt-in human NOAA/USGS/NASA + offline ledger calibration)\n"
-                "  rsi [status|cycle [--no-llm]]   v2.0 Closed-Loop RSI Epoch (Pocket/Relay node2 cross-check -> Grimoire audit -> Skill fitness -> Private compaction -> Schlieren RSI health)\n"
+                "  grimoire [now|--live|--fresh|--hours|--json|--ledger|--predictions|--calibrate|--focus|--vault-save]  Air-Gap Grimoire + Focus 3-21 Ladder & CAGD calibration\n"
+                "  rsi [status|cycle [--no-llm]|tci [start [sec]|stop|status]|apce]   v2.1.0 Bio-RSI Epoch, Opt-In TCI Steady-State Titration & APCE Proof Consensus\n"
                 "  /deep <query>                   2-Hop CMHML recursive threading retrieval + grounded chat\n"
-                "  /code <task>                    Local Code Mode: 1-turn AST-screened Python script via `import lumos` SDK (v2.0)\n"
+                "  /code <task>                    Local Code Mode: 1-turn AST-screened Python script via `import lumos` SDK (v2.1)\n"
                 "  paste  (or Ctrl+V)              Read UTF-8 Windows clipboard and send directly\n"
                 "  /lens [node|list]               Switch active Awen Grid node lens (0 extra VRAM)\n"
                 "  /council [--wardenclyffe] [--threshold 0.99627] [--out <f>] [--nodes a,b,c] [--save] <q>   Live-streaming Wardenclyffe 4-stage / Zero-VRAM council\n"
@@ -1580,10 +1642,10 @@ class LumosHarnessApp:
                 "  /scratch [@out_N [start] [end]] Inspect parked large tool outputs (>200 lines) & `sandbox_workspace/exports/`\n"
                 "  /save <name> | /fork <name> | /load <name> | /sessions   Git-style conversation/VM branching\n"
                 "  budget [status|set [--max-context-tokens 35000|65000] [--auto-summary-trigger 0.85]]   Context window & @out_N budgeter\n"
-                "  skills [list|fitness|audit|forge <name> <goal>] | run-skill <name>   Closed-Loop Skill Fitness, Dry-Run LLM Forging & Golay/AEAD sealed execution\n"
+                "  skills [list|fitness [--cagd]|audit|forge <name> <goal>] | run-skill <name>   CAGD Closed-Loop Skill Fitness, Dry-Run Forging & Golay/AEAD execution\n"
                 "  code-mode [discover|run <py>]   Inspect `lumos` Code Mode SDK or run a direct AST-screened read-only script\n"
                 "  files [list [dir]|read <path> [s] [e]]  Inspect files inside sandbox_workspace/ (Gate S4)\n"
-                "  vault [status|sync-pdfs [dir]|search <q>|read <v> <note>|links <v> <note> [depth]]  Obsidian dual-vault & [[wikilink]] graph\n"
+                "  vault [status|sync-pdfs [dir]|spinogenesis|search <q>|read <v> <note>|links <v> <note> [depth]]  Obsidian dual-vault, [[wikilink]] graph & private Spinogenesis\n"
                 "  relay [status|process [--no-llm]] | role [node]  Decoupled cognitive_relay/ queue & RHF_NODES admin/user write-lane check\n"
                 "  !<cmd> | shell <cmd>            Zero-trust piped shell (WSL2 bwrap --unshare-net / Windows)\n"
                 "  research [ephemeris [sites|site <n>|overlap [n]|sphinx [--limit N|--full|--out <f>]|<csv>]|topology [list|invariants <t>|compare <a> <b>|convergence]|ingest <sandbox_file> [--vault-sync]|codex [q]|corpus <q>|monograph <q>]\n"
@@ -1594,11 +1656,11 @@ class LumosHarnessApp:
                 "  refactor [ast|test|verify-sat] <arg>\n"
                 "  render3d [bench [N]|s3s7 [N] [--regime unitary|dissipative] [--auto-unload] [--export-receipt <f>]|schlieren [--rsi] [--frames N] [--width 48]|unzip [kerr_aM] [depth]|verify-dma|gui|kernels]\n"
                 "  memory [stats|repair|compact|sync-fts|compact-private [--no-llm]|export-pocket [--profile p] [--delta-since YYYY-MM-DD] [--out d]|pocket-status|ingest-code <dir>|search <q>|search-conv <q>|search-know <q>|add <t>|add-know <t>]\n"
-                "  dream [lens] [sector] [--steps N] | dream --synthesize-skills [--strict] [--threshold 0.85]  Dream Cycle & Procedural Skill Synthesis\n"
+                "  dream [lens] [sector] [--steps N] [--rebus] | dream --apoptosis | dream --synthesize-skills [--strict] [--threshold 0.85]  Dream, 5-HT_2A REBUS, Epistemic Apoptosis & Skill Synthesis\n"
                 "  model [status|load <nano|bonsai|gemma4_12b|gemma4_26b|gemma4_e4b|fast_cli|reasoning|code_security>|use <profile|auto>|mode <single|swarm>|unload|plan <p>]\n"
                 "  vm [status|witness|alias <LEGACY_OP>|provenance|step <OPCODE>|reflect]\n"
-                "  purple-team [s9|s10|s11|s12|s13|s14|s15|s16] | sbom | forensic <topic>   RAG-poisoning & S9–S16 fuzzers, SBOM, forensic audit\n"
-                "  validate [phase5|m10] | mode [chill|cli|business] | status [--gpu-telemetry|--rsi] | exit\n"
+                "  purple-team [s9|s10|s11|s12|s13|s14|s15|s16|s17] | sbom | forensic <topic>   RAG-poisoning & S9–S17 fuzzers, SBOM, forensic audit\n"
+                "  validate [phase5|m10] | mode [chill|cli|business] | status [--bio|--chaperone|--gpu-telemetry|--rsi] | exit\n"
                 "  Launch flags (scripts/launch_lumos.py): --load <bonsai|...> | --dual-gpu [--node2-model gemma4:e4b] | --morning | --dream-bg | --pocket-sync | --mcp | --sentinel <f> | --sentinel-dir <d> | --compact-private"
             )
 
@@ -1725,25 +1787,80 @@ class LumosHarnessApp:
 
         if cmd == "rsi":
             sub = rest[0].lower() if rest else "status"
+            if sub == "tci":
+                tci_act = rest[1].lower() if len(rest) > 1 else "status"
+                if tci_act in ("start", "--start"):
+                    iv = float(rest[2]) if len(rest) > 2 and rest[2].replace(".", "", 1).isdigit() else 45.0
+                    return json.dumps(self.tci_daemon.start(interval_s=iv), indent=2)
+                if tci_act in ("stop", "--stop"):
+                    return json.dumps(self.tci_daemon.stop(), indent=2)
+                return json.dumps(self.tci_daemon.status(), indent=2)
+            if sub == "apce":
+                chap_now = self.chaperone.evaluate(fever_active=bool(self.skill_compiler.harmonic_fever_state().get("active")))
+                vm_st = self.vm.status_summary()
+                focus_st = self.grimoire.evaluate_focus_ladder(chaperone_state=chap_now)
+                branches = [
+                    APCEProofBranch(
+                        node_id="rtx4070_lmstudio",
+                        statements=[f"L={vm_st['lion_constant']}", f"O={vm_st['observer']}", f"receptor={chap_now['state']}"],
+                        invariant_ok=abs(float(vm_st["lion_constant"]) - 0.99627) < 1e-6,
+                        trace_steps=["ure_vm_tick", "kv_prefix_lock"],
+                        real_charge=0.5,
+                        imag_charge=0.5,
+                    ),
+                    APCEProofBranch(
+                        node_id="rtx2080s_ollama_node2",
+                        statements=[f"node2_online={self._is_node2_ready()}", f"focus={focus_st['focus_level']}", f"L={vm_st['lion_constant']}"],
+                        invariant_ok=bool(focus_st.get("ok")),
+                        trace_steps=["grimoire_focus_offline", "cagd_audit"],
+                        real_charge=0.5,
+                        imag_charge=-0.5,
+                    ),
+                    APCEProofBranch(
+                        node_id="pocket_v15_lan",
+                        statements=[f"pocket_sync={bool(self.pocket_sync_server)}", f"relay_pending={self.relay_queue.status().get('pending_count', 0)}"],
+                        invariant_ok=True,
+                        trace_steps=["lan_rfc1918_check"],
+                        real_charge=0.0,
+                        imag_charge=0.0,
+                    ),
+                ]
+                return json.dumps(apce_merge_branches(branches), indent=2)
             if sub == "cycle":
                 no_llm = "--no-llm" in rest
+                chap_st = self.chaperone.evaluate(
+                    fever_active=bool(self.skill_compiler.harmonic_fever_state().get("active")),
+                    anti_loop_halts=self.selector.halt_count,
+                )
                 # 1. Process cognitive_relay/ (incl. Pocket LAN seeds -> node2 cross-check -> mailbox)
                 rel_out = self.execute_command("relay process --no-llm" if no_llm else "relay process")
-                # 2. Offline Grimoire ledger audit (0 network calls — Gate S15/S16)
+                # 2. Offline Grimoire ledger audit + Focus Ladder (0 network calls — Gate S15/S17)
                 cal = self.grimoire.calibrate_ledger(obsidian_vault=self.vaults)
-                # 3. Synthesize/audit skills respecting Harmonic Fever
+                focus_st = self.grimoire.evaluate_focus_ladder(chaperone_state=chap_st)
+                # 3. Synthesize/audit skills respecting Harmonic Fever & CAGD
                 syn = self.skill_compiler.synthesize_from_memory(self.memory)
                 fit = self.skill_compiler.fitness_report()
-                # 4. Private memory hygiene compaction (keeps active lenses < 10k chars)
+                # 4. Epistemic Apoptosis (private ONLY) + Private Spinogenesis (knowledge_vault untouched)
+                apo = self.dream_engine.run_epistemic_apoptosis(
+                    self.cfg.resolve_path("memory_dir") / "private_cold_archive.jsonl",
+                    target_sector="private",
+                )
+                spino = self.vaults.run_spinogenesis(max_links_per_note=4, max_notes=40)
+                # 5. Private memory hygiene compaction
                 distiller = self.build_private_distiller(no_llm=True)
                 comp = self.memory.compact_private_sector(distiller_fn=distiller)
                 return json.dumps({
                     "ok": True,
-                    "epoch_version": "2.0-closed-loop-rsi",
+                    "epoch_version": "2.1.0-biological-transceiver",
+                    "chaperone": chap_st,
+                    "focus_ladder": focus_st,
                     "relay_processed": json.loads(rel_out) if rel_out.startswith("{") else rel_out,
                     "grimoire_calibration": cal,
                     "skills_synthesized": syn.get("compiled_count", 0),
                     "harmonic_fever": fit.get("harmonic_fever"),
+                    "cagd": fit.get("cagd"),
+                    "epistemic_apoptosis": apo,
+                    "spinogenesis": spino,
                     "private_compaction": comp,
                 }, indent=2)
             sch_rsi = render_schlieren_rsi_health(
@@ -1991,6 +2108,8 @@ class LumosHarnessApp:
             try:
                 if sub == "status":
                     return json.dumps(self.vaults.status(), indent=2)
+                if sub == "spinogenesis":
+                    return json.dumps(self.vaults.run_spinogenesis(), indent=2)
                 if sub == "sync-pdfs":
                     if len(rest) > 1:
                         src_dirs = [Path(" ".join(rest[1:]))]
@@ -2057,6 +2176,9 @@ class LumosHarnessApp:
             sub = next((t.lower() for t in rest if not t.startswith("--")), "now")
             if sub in ("calibrate", "ledger-audit") or "--calibrate" in rest or "--ledger-audit" in rest:
                 return json.dumps(self.grimoire.calibrate_ledger(obsidian_vault=self.vaults), indent=2)
+            if sub == "focus" or "--focus" in rest:
+                chap_st = self.chaperone.evaluate(fever_active=bool(self.skill_compiler.harmonic_fever_state().get("active")))
+                return json.dumps(self.grimoire.evaluate_focus_ladder(chaperone_state=chap_st), indent=2)
             if sub == "ledger" or "--ledger" in rest:
                 entries = self.grimoire.ledger_load()
                 return json.dumps({"ledger_path": str(self.grimoire.ledger_path), "entries": entries[-30:], "total": len(entries)}, indent=2)
@@ -2103,6 +2225,8 @@ class LumosHarnessApp:
                 return json.dumps(run_security_gate_s15_fuzzer(self), indent=2)
             if rest and rest[0].lower() == "s16":
                 return json.dumps(run_security_gate_s16_fuzzer(self), indent=2)
+            if rest and rest[0].lower() == "s17":
+                return json.dumps(run_security_gate_s17_fuzzer(self), indent=2)
             return json.dumps(run_rag_poisoning_fuzzer(self), indent=2)
 
         if cmd == "sbom":
@@ -2115,11 +2239,54 @@ class LumosHarnessApp:
         if cmd == "status":
             if "--rsi" in rest:
                 return self.execute_command("rsi status")
+            if "--chaperone" in rest:
+                chap = self.chaperone.evaluate(
+                    fever_active=bool(self.skill_compiler.harmonic_fever_state().get("active")),
+                    anti_loop_halts=self.selector.halt_count,
+                )
+                return json.dumps({
+                    "version": "2.1.0",
+                    "sigma1_chaperone": chap,
+                    "anti_ice_floor": self.chaperone.check_anti_ice_floor(
+                        is_benign_user_query=True,
+                        fever_active=bool(self.skill_compiler.harmonic_fever_state().get("active")),
+                        shield_active=(chap["state"] == "SIGMA1_SHIELD"),
+                    ),
+                    "waste_heat_compaction": {
+                        "session_tokens": self._waste_heat_tokens,
+                        "trigger_threshold": self._waste_heat_threshold,
+                        "compactions_run": self._waste_heat_compactions,
+                    },
+                }, indent=2)
+            if "--bio" in rest:
+                chap = self.chaperone.evaluate(
+                    fever_active=bool(self.skill_compiler.harmonic_fever_state().get("active")),
+                    anti_loop_halts=self.selector.halt_count,
+                )
+                lag = self.vm.machinology_lagrangian()
+                focus = self.grimoire.evaluate_focus_ladder(chaperone_state=chap)
+                fit = self.skill_compiler.fitness_report()
+                return json.dumps({
+                    "version": "2.1.0",
+                    "machinology_lagrangian": lag,
+                    "sigma1_chaperone": chap,
+                    "grimoire_focus_ladder": focus,
+                    "tci_titration": self.tci_daemon.status(),
+                    "cagd": fit.get("cagd"),
+                    "harmonic_fever": fit.get("harmonic_fever"),
+                    "kv_prefix_and_mmap": {
+                        "kv_prefix_locked": True,
+                        "faiss_mmap_active": True,
+                        "waste_heat_tokens": self._waste_heat_tokens,
+                        "waste_heat_compactions": self._waste_heat_compactions,
+                    },
+                }, indent=2)
             if "--gpu-telemetry" in rest or "--asymmetric" in rest:
                 return json.dumps(
                     {
-                        "version": "2.0",
+                        "version": "2.1.0",
                         "asymmetric_arbitrator": self.gpu_arbitrator.evaluate(),
+                        "sigma1_chaperone": self.chaperone.evaluate(fever_active=bool(self.skill_compiler.harmonic_fever_state().get("active"))),
                         "node2_ollama": self.node2.status(),
                         "budget": self.budget.status(),
                         "harmonic_fever": self.skill_compiler.harmonic_fever_state(),
@@ -2128,7 +2295,7 @@ class LumosHarnessApp:
                 )
             return json.dumps(
                 {
-                    "version": "2.0",
+                    "version": "2.1.0",
                     "active_node": self.active_node,
                     "active_role": self.nodes.get_node_role(self.active_node),
                     "vaults": self.vaults.status(),
@@ -2139,6 +2306,11 @@ class LumosHarnessApp:
                     "node2": self.node2.status(),
                     "studio": self.studio.status(),
                     "ure_vm": self.vm.status_summary(),
+                    "bio_transceiver": {
+                        "chaperone_state": self.chaperone.state,
+                        "tci_running": self.tci_daemon.running,
+                        "waste_heat_compactions": self._waste_heat_compactions,
+                    },
                     "witness_steps_verified": len(self.witness.history),
                     "hardware": self.hw.snapshot(),
                     "swarm": self.swarm.status(),
@@ -2461,25 +2633,8 @@ class LumosHarnessApp:
                         prof = rest[pidx + 1]
                 distiller = self.build_private_distiller(profile=prof, no_llm=no_llm)
                 cres = self.memory.compact_private_sector(distiller_fn=distiller)
+                self._waste_heat_tokens = 0
                 for c_idx, card in enumerate(cres.get("distilled_cards_preview") or [], 1):
-                    if str(pkt.get("source", "")) == "pocket_lan_uplink":
-                        # v2.0 Bi-Directional Pocket -> node2 (RTX 2080 SUPER) -> mailbox.jsonl cross-check (0 network calls!)
-                        seed_txt = " ".join(str(x) for x in pkt.get("body_fragments", []))[:600]
-                        know_hits = self.memory.hybrid_search(seed_txt[:200], sector="knowledge", top_k=3)
-                        grim_snap = self.grimoire.run_reading(live=False, caller_context="node2_rsi", save_snapshot=False)
-                        gl = grim_snap.get("rhc", {}).get("engine", {}).get("gridload", 0.0)
-                        if do_synth and self._is_node2_ready() and not synth_txt:
-                            k_ctx = "\n".join(f"- {h.get('text', '')[:220]}" for h in know_hits)
-                            r2 = self.node2.chat(
-                                "You are N. TESLA on RTX 2080 SUPER running a read-only background RSI cross-check on a mobile field note. Output 2-3 concise sentences.",
-                                [{"role": "user", "content": f"Field Note: {seed_txt}\nOffline Grimoire GridLoad: {gl}/100\nKnowledge Hits:\n{k_ctx}"}],
-                                stream=False,
-                            )
-                            if r2.get("ok") and r2.get("content"):
-                                synth_txt = strip_harmony_channel_tags(r2["content"])
-                                pkt["synthesis"] = synth_txt
-                        brief = synth_txt or f"Cross-checked Pocket note against {len(know_hits)} knowledge chunks (Grimoire GridLoad={gl}/100)."
-                        self.mailbox.send("node2_rsi", str(pkt.get("agent_name", "lumos")), f"[Pocket RSI Cross-Check] {brief[:500]}")
                     self.vaults.write_curated_note(
                         vault="private",
                         title=f"Decision_Card_{c_idx}",
@@ -2529,6 +2684,14 @@ class LumosHarnessApp:
             return "Usage: memory [stats|repair|compact|sync-fts|compact-private|ingest-code <dir>|search <q>|search-conv <q>|search-know <q>|add <text>|add-know <text>]"
 
         if cmd == "dream":
+            if "--apoptosis" in rest or (rest and rest[0].lower() == "apoptosis"):
+                return json.dumps(
+                    self.dream_engine.run_epistemic_apoptosis(
+                        self.cfg.resolve_path("memory_dir") / "private_cold_archive.jsonl",
+                        target_sector="private",
+                    ),
+                    indent=2,
+                )
             if "--synthesize-skills" in rest:
                 strict_flag = "--strict" in rest
                 c_thresh = 0.85
@@ -2543,24 +2706,34 @@ class LumosHarnessApp:
                     ),
                     indent=2,
                 )
+            rebus_flag = "--rebus" in rest
             steps_override: Optional[int] = None
             pos_args: List[str] = []
             i = 0
             while i < len(rest):
+                if rest[i] == "--rebus":
+                    i += 1; continue
                 if rest[i] == "--steps" and i + 1 < len(rest) and rest[i + 1].isdigit():
                     steps_override = int(rest[i + 1]); i += 2; continue
                 pos_args.append(rest[i]); i += 1
             lens = pos_args[0].upper() if pos_args else None
             sector = pos_args[1].lower() if len(pos_args) > 1 else "knowledge"
-            res = self.dream_engine.run_dream_cycle(sector=sector, lens=lens, dream_steps=steps_override)
+            res = self.dream_engine.run_dream_cycle(
+                sector=sector,
+                lens=lens,
+                dream_steps=steps_override,
+                rebus=rebus_flag,
+                chaperone=self.chaperone,
+                ure_vm=self.vm,
+            )
             if res.get("consolidated") and not res.get("decohered_ping"):
                 l_key = str(res.get("lens", "lumos")).lower()
                 vnote = self.vaults.write_curated_note(
                     vault="private",
-                    title=f"Dream_{res.get('lens', 'LUMOS')}_{res.get('sigil', 'ping')}",
-                    body=f"**Sigil:** `{res.get('sigil')}` | **Urgency:** `{res.get('urgency')}`\n\n{res.get('synthesis', '')}",
+                    title=f"Dream_{'REBUS_' if rebus_flag else ''}{res.get('lens', 'LUMOS')}_{res.get('sigil', 'ping')}",
+                    body=f"**Sigil:** `{res.get('sigil')}` | **Urgency:** `{res.get('urgency')}` | **REBUS:** `{rebus_flag}`\n\n{res.get('synthesis', '')}",
                     bank="private",
-                    tags=["dream", l_key],
+                    tags=["dream", "rebus", l_key] if rebus_flag else ["dream", l_key],
                     lens=l_key,
                     note_id=str(res.get("sigil", "")),
                     subfolder="dreams",
@@ -2647,7 +2820,7 @@ class LumosHarnessApp:
                 pass
 
         print(self.banner())
-        print("Type `help` for v2.0 commands (`rsi`, `skills fitness`, `skills forge`, `/auto --wardenclyffe`, `grimoire --calibrate`, `render3d schlieren --rsi`, `purple-team s16`, `@nodeA @nodeB`, `node2`, `mail`), `paste`/`Ctrl+V`, or talk directly.\n")
+        print("Type `help` for v2.1.0 commands (`status --bio`, `status --chaperone`, `dream --rebus`, `dream --apoptosis`, `vault spinogenesis`, `rsi tci`, `rsi apce`, `grimoire --focus`, `skills fitness --cagd`, `purple-team s17`), `paste`/`Ctrl+V`, or talk directly.\n")
 
         session = None
         if not simple_input:
@@ -2693,6 +2866,7 @@ class LumosHarnessApp:
                     print(self._format_repl_display(user_input, output))
                     print()
         finally:
+            self.tci_daemon.stop()
             self.dream_engine.stop_background()
             self.node2.unload(stop_daemon=True)
             self.memory.close()

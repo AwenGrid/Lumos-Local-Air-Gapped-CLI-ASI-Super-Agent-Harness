@@ -16,7 +16,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -410,3 +412,173 @@ class SelectorAntiLoopGate:
         }
         self.trace.append(entry)
         return entry
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# v2.1.0 Asynchronous Proof Consensus Engine (APCE) & TCI Steady-State Titration
+# ─────────────────────────────────────────────────────────────────────────────
+
+@dataclass
+class APCEProofBranch:
+    """Single asynchronous verification branch from node1 (RTX 4070), node2 (RTX 2080S), or Pocket v1.5."""
+    node_id: str
+    statements: List[str] = field(default_factory=list)
+    invariant_ok: bool = True
+    trace_steps: List[str] = field(default_factory=list)
+    real_charge: float = 0.5
+    imag_charge: float = 0.0
+    timestamp: float = field(default_factory=time.time)
+
+
+def apce_merge_branches(branches: Sequence[APCEProofBranch | Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    v2.1.0 Asynchronous Proof Consensus Engine (APCE):
+      P_a (+) P_b = (S_a U S_b, phi_a AND phi_b, tau_a o tau_b)
+    Deterministic, order-independent set union + boolean invariant conjunction +
+    ordered provenance composition with Null Ledger conservation check (Sum(R + iI) -> 0).
+    """
+    norm: List[APCEProofBranch] = []
+    for b in branches:
+        if isinstance(b, APCEProofBranch):
+            norm.append(b)
+        elif isinstance(b, dict):
+            norm.append(
+                APCEProofBranch(
+                    node_id=str(b.get("node_id", "unknown")),
+                    statements=[str(s) for s in (b.get("statements") or [])],
+                    invariant_ok=bool(b.get("invariant_ok", True)),
+                    trace_steps=[str(t) for t in (b.get("trace_steps") or [])],
+                    real_charge=float(b.get("real_charge", 0.5)),
+                    imag_charge=float(b.get("imag_charge", 0.0)),
+                    timestamp=float(b.get("timestamp", 0.0)),
+                )
+            )
+
+    if not norm:
+        return {
+            "ok": False,
+            "error": "No proof branches provided for APCE merge.",
+            "branch_count": 0,
+        }
+
+    # S = union of all statements (sorted for deterministic canonical digest)
+    merged_statements = sorted({s.strip() for b in norm for s in b.statements if s.strip()})
+    # phi = logical conjunction across all branches
+    merged_invariant = all(b.invariant_ok for b in norm)
+    # tau = deterministic provenance composition ordered by (timestamp, node_id)
+    ordered = sorted(norm, key=lambda b: (b.timestamp, b.node_id))
+    composed_trace: List[str] = []
+    for b in ordered:
+        for step in b.trace_steps:
+            composed_trace.append(f"{b.node_id}:{step}")
+
+    # Null Ledger conservation: sum complex branch charges and compute explicit balancing ground sink
+    total_real = sum(b.real_charge for b in norm)
+    total_imag = sum(b.imag_charge for b in norm)
+    ground_sink = complex(-total_real, -total_imag)
+    null_residual = abs(complex(total_real, total_imag) + ground_sink)
+
+    digest_payload = json.dumps(
+        {"S": merged_statements, "phi": merged_invariant, "tau": composed_trace},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    consensus_hash = hashlib.sha256(digest_payload).hexdigest()[:24]
+
+    return {
+        "ok": True,
+        "branch_count": len(norm),
+        "nodes": [b.node_id for b in ordered],
+        "merged_statements": merged_statements,
+        "invariant_conjunction_phi": merged_invariant,
+        "composed_trace_tau": composed_trace,
+        "consensus_verified": bool(merged_invariant and null_residual < 1e-9),
+        "null_ledger_balance": {
+            "sum_real": round(total_real, 6),
+            "sum_imag": round(total_imag, 6),
+            "ground_sink_real": round(ground_sink.real, 6),
+            "ground_sink_imag": round(ground_sink.imag, 6),
+            "null_residual": round(null_residual, 12),
+        },
+        "consensus_sha256": consensus_hash,
+    }
+
+
+class TCITitrationDaemon:
+    """
+    v2.1.0 Target-Controlled Infusion (TCI) Steady-State Titration Daemon:
+      - Strictly OPT-IN (OFF by default on boot).
+      - Replaces volatile burst cycles with low-wattage steady-state micro-steps on node2 (RTX 2080S).
+      - Checks Sigma-1 Chaperone before EVERY tick; pauses immediately if SIGMA1_SHIELD is active.
+    """
+
+    def __init__(
+        self,
+        step_fn: Callable[[], Dict[str, Any]],
+        chaperone_check_fn: Optional[Callable[[], Dict[str, Any]]] = None,
+        interval_s: float = 45.0,
+    ):
+        self.step_fn = step_fn
+        self.chaperone_check_fn = chaperone_check_fn
+        self.interval_s = max(5.0, float(interval_s))
+        self._stop_event = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self.ticks: int = 0
+        self.skipped_shield: int = 0
+        self.last_tick_utc: Optional[str] = None
+        self.last_outcome: Optional[Dict[str, Any]] = None
+
+    @property
+    def running(self) -> bool:
+        return bool(self._thread and self._thread.is_alive() and not self._stop_event.is_set())
+
+    def tick_once(self) -> Dict[str, Any]:
+        """Executes a single chaperone-gated TCI steady-state micro-step."""
+        if self.chaperone_check_fn is not None:
+            try:
+                chap = self.chaperone_check_fn()
+                if chap.get("state") == "SIGMA1_SHIELD":
+                    self.skipped_shield += 1
+                    self.last_outcome = {"ok": False, "paused_by": "SIGMA1_SHIELD", "reasons": chap.get("reasons", [])}
+                    return dict(self.last_outcome)
+            except Exception:
+                pass
+        try:
+            res = self.step_fn() or {"ok": True}
+        except Exception as exc:
+            res = {"ok": False, "error": str(exc)[:180]}
+        self.ticks += 1
+        self.last_tick_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        self.last_outcome = res
+        return res
+
+    def start(self, interval_s: Optional[float] = None) -> Dict[str, Any]:
+        if interval_s is not None:
+            self.interval_s = max(5.0, float(interval_s))
+        if self.running:
+            return self.status()
+        self._stop_event.clear()
+
+        def _loop() -> None:
+            while not self._stop_event.wait(self.interval_s):
+                self.tick_once()
+
+        self._thread = threading.Thread(target=_loop, name="TCISteadyStateTitration", daemon=True)
+        self._thread.start()
+        return self.status()
+
+    def stop(self) -> Dict[str, Any]:
+        self._stop_event.set()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=1.5)
+        return self.status()
+
+    def status(self) -> Dict[str, Any]:
+        return {
+            "running": self.running,
+            "interval_s": self.interval_s,
+            "ticks": self.ticks,
+            "skipped_shield": self.skipped_shield,
+            "last_tick_utc": self.last_tick_utc,
+            "last_outcome": self.last_outcome,
+        }

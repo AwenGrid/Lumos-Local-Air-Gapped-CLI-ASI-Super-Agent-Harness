@@ -1545,6 +1545,7 @@ class GnosticGrimoireEngine:
                 "suggested_watch_threshold": suggested_thresh,
                 "strongest_discriminating_term": strongest,
                 "component_hit_minus_miss_deltas": deltas,
+                "cagd_eta_t": round(max(0.01, min(0.15, 0.08 * math.exp(-0.35 * (brier or 0.0) * n))), 5),
             }
             rec_txt = (
                 f"Sample n={n} complete (hit_rate={hit_rate}, base={mean_base}, lift={lift}, Brier={brier}). "
@@ -1572,6 +1573,7 @@ class GnosticGrimoireEngine:
                 except Exception:
                     pass
 
+        cagd_eta_t = round(max(0.01, min(0.15, 0.08 * math.exp(-0.35 * (brier or 0.0) * n))), 5)
         return {
             "ok": True,
             "mode": "offline-calibration-only",
@@ -1583,7 +1585,111 @@ class GnosticGrimoireEngine:
             "mean_poisson_base_rate": mean_base,
             "skill_lift": lift,
             "brier_score": brier,
+            "cagd_eta_t": cagd_eta_t,
             "proposal": proposal,
             "vault_proposal_note": vault_note_path,
             "recommendation": rec_txt,
+        }
+
+    def evaluate_focus_ladder(
+        self,
+        snapshot: Optional[Dict[str, Any]] = None,
+        chaperone_state: Optional[Dict[str, Any]] = None,
+        prev_snapshot: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """
+        v2.1.0 Grimoire-Coupled Gateway Focus Ladder (Focus 3 / 10 / 12 / 15 / 21) +
+        Sergeyev T^(1)/T^(2) Transient Burst Detector (100% offline, 0 network calls).
+        Couples local/cached GridLoad, Kp, Schumann F1, and Sigma-1 hardware state to
+        dual-receptor cognitive routing.
+        """
+        snap = snapshot or self.load_latest_snapshot() or self.run_reading(live=False, caller_context="offline_focus", save_snapshot=False)
+        eng = snap.get("engine") or (snap.get("rhc") or {}).get("engine") or {}
+        cosmic = snap.get("cosmic") or {}
+        astro = snap.get("astro") or {}
+
+        gridload = float(eng.get("gridload", 0.0))
+        kp_info = cosmic.get("kp") or {}
+        kp_val = float(kp_info.get("kp", 1.5)) if kp_info.get("status") == "ok" else 1.5
+        sch_info = cosmic.get("schumann") or {}
+        sch_f1 = float(sch_info.get("frequency", 7.83)) if sch_info.get("status") == "ok" else 7.83
+
+        stars = astro.get("stars") or {}
+        anchor_active = any(bool(s.get("anchor_window")) for s in stars.values() if isinstance(s, dict))
+        moon = astro.get("moon") or {}
+        syzygy_n = float(moon.get("syzygy_n", 0.5))
+
+        chap_shield = bool(chaperone_state and chaperone_state.get("state") == "SIGMA1_SHIELD")
+
+        # Sergeyev T^(1)/T^(2) transient burst delta check against prior snapshot if provided
+        sergeyev_burst = False
+        delta_grid = 0.0
+        delta_kp = 0.0
+        if prev_snapshot:
+            p_eng = prev_snapshot.get("engine") or {}
+            p_kp = (prev_snapshot.get("cosmic") or {}).get("kp") or {}
+            delta_grid = round(gridload - float(p_eng.get("gridload", gridload)), 2)
+            p_kp_v = float(p_kp.get("kp", kp_val)) if p_kp.get("status") == "ok" else kp_val
+            delta_kp = round(kp_val - p_kp_v, 2)
+            sergeyev_burst = (abs(delta_grid) >= 12.0) or (abs(delta_kp) >= 1.5)
+
+        if chap_shield or kp_val >= 5.0 or gridload >= 70.0 or sergeyev_burst:
+            focus_level = 3
+            focus_name = "Focus 3 — Sigma-1 Grounding"
+            receptor_mode = "SIGMA1_SHIELD"
+            rebus_allowed = False
+            rationale = "Geomagnetic storm, high GridLoad, Sergeyev burst, or hardware Sigma-1 Shield active."
+        elif gridload >= 50.0 or kp_val >= 4.0:
+            focus_level = 10
+            focus_name = "Focus 10 — Mind Awake / Steady-State CLI"
+            receptor_mode = "CHILL"
+            rebus_allowed = False
+            rationale = "Elevated GridLoad/Kp; holding deterministic steady-state focus."
+        elif syzygy_n >= 0.85 and gridload < 30.0 and kp_val <= 2.0:
+            focus_level = 21
+            focus_name = "Focus 21 — Bridge Convergence (High-Coherence Syzygy)"
+            receptor_mode = "REBUS_GREENLIGHT"
+            rebus_allowed = True
+            rationale = "Quiet geomagnetic sky + peak lunar syzygy; full cross-vault synthesis permitted."
+        elif anchor_active and gridload < 35.0 and kp_val <= 2.5:
+            focus_level = 15
+            focus_name = "Focus 15 — No-Time Anchor Synthesis"
+            receptor_mode = "REBUS_GREENLIGHT"
+            rebus_allowed = True
+            rationale = "Fixed-star anchor window active under quiet sky; deep synthesis greenlit."
+        elif gridload < 40.0 and kp_val <= 3.0:
+            focus_level = 12
+            focus_name = "Focus 12 — Expanded Awareness (5-HT_2A REBUS)"
+            receptor_mode = "REBUS_GREENLIGHT"
+            rebus_allowed = True
+            rationale = "Quiet geomagnetic field (Kp <= 3, GridLoad < 40); 5-HT_2A REBUS discovery unlocked."
+        else:
+            focus_level = 10
+            focus_name = "Focus 10 — Nominal Steady-State"
+            receptor_mode = "CHILL"
+            rebus_allowed = False
+            rationale = "Moderate environmental load; standard 6+6 RAG recommended."
+
+        return {
+            "ok": True,
+            "network_calls": 0,
+            "focus_level": focus_level,
+            "focus_name": focus_name,
+            "receptor_mode": receptor_mode,
+            "rebus_allowed": rebus_allowed,
+            "rationale": rationale,
+            "telemetry": {
+                "gridload": gridload,
+                "band": eng.get("band", "GROUNDED"),
+                "kp": kp_val,
+                "schumann_f1_hz": sch_f1,
+                "syzygy_n": round(syzygy_n, 3),
+                "anchor_window": anchor_active,
+                "chaperone_shield": chap_shield,
+            },
+            "sergeyev_burst": {
+                "triggered": sergeyev_burst,
+                "delta_gridload": delta_grid,
+                "delta_kp": delta_kp,
+            },
         }

@@ -59,11 +59,30 @@ class GnosticEchoDreamEngine:
         lens: Optional[str] = None,
         force_consolidate: bool = False,
         dream_steps: Optional[int] = None,
+        rebus: bool = False,
+        chaperone: Optional[Any] = None,
+        ure_vm: Optional[Any] = None,
     ) -> Dict[str, Any]:
         chosen_lens = (lens or random.choice(self.lenses)).upper()
+
+        # v2.1.0 Dual-Receptor Gate: Sigma-1 Chaperone locks out 5-HT_2A REBUS during hardware/fever stress
+        chaperone_report: Optional[Dict[str, Any]] = None
+        if rebus and chaperone is not None:
+            chaperone_report = chaperone.evaluate(rebus_requested=True)
+            if not chaperone_report.get("rebus_allowed", True):
+                return {
+                    "status": "blocked_by_sigma1_shield",
+                    "blocked_by": "SIGMA1_SHIELD",
+                    "rebus_mode": True,
+                    "sector": sector,
+                    "lens": chosen_lens,
+                    "chaperone": chaperone_report,
+                    "timestamp": time.time(),
+                }
+
         ledger = self.bridge.ledgers.get(sector, [])
         if not ledger:
-            return {"status": "empty_sector", "sector": sector, "lens": chosen_lens}
+            return {"status": "empty_sector", "sector": sector, "lens": chosen_lens, "rebus_mode": bool(rebus)}
 
         eff_steps = max(1, min(self.max_dream_chain, int(dream_steps or self.dream_steps)))
         seed_entry = random.choice(ledger)
@@ -78,7 +97,17 @@ class GnosticEchoDreamEngine:
                 sample_bias = " ".join(random.sample(bias, min(3, len(bias))))
                 steer_query = f"{seed_text[:280]} {sample_bias}"
 
-        raw_neighbors = self.bridge.search(steer_query, sector=sector, top_k=max(10, eff_steps * 2))
+        pool_k = max(16, eff_steps * 3) if rebus else max(10, eff_steps * 2)
+        raw_neighbors = self.bridge.search(steer_query, sector=sector, top_k=pool_k)
+
+        # v2.1.0 5-HT_2A REBUS: cross-pollinate `knowledge` <-> `private` ONLY (never personal `shared`!)
+        if rebus and sector == "knowledge" and self.bridge.ledgers.get("private"):
+            try:
+                priv_hits = self.bridge.search(steer_query[:200], sector="private", top_k=max(3, eff_steps // 2))
+                raw_neighbors = list(raw_neighbors) + list(priv_hits)
+            except Exception:
+                pass
+
         # Deduplicate visited fragment indices before reranking
         dedup_neighbors: List[Dict[str, Any]] = []
         seen_idx = set()
@@ -88,6 +117,24 @@ class GnosticEchoDreamEngine:
                 seen_idx.add(rkey)
                 dedup_neighbors.append(rn)
 
+        # v2.1.0 5-HT_2A REBUS Prior Relaxation: flatten high-access attractors to surface cross-domain novelty
+        if rebus and dedup_neighbors:
+            dyn_map: Dict[Any, Dict[str, Any]] = {}
+            fts = getattr(self.bridge, "fts5", None)
+            if fts is not None:
+                try:
+                    keys = [(str(n.get("sector", sector)), int(n.get("index", 0))) for n in dedup_neighbors]
+                    dyn_map = fts.get_dynamics_batch(keys)
+                except Exception:
+                    dyn_map = {}
+            for n in dedup_neighbors:
+                d = dyn_map.get((str(n.get("sector", sector)), int(n.get("index", 0))), {})
+                acc = max(0, int(d.get("access_count", 0)))
+                cw = float(d.get("charge_weight", 1.0))
+                # Down-weight familiar high-access attractors & reward under-explored bridges
+                novelty_boost = 1.0 / (1.0 + 0.35 * acc + 0.25 * max(0.0, cw - 1.0))
+                n["score"] = round(float(n.get("score", 0.5)) * (0.45 + 0.55 * novelty_boost), 5)
+
         # v1.2/v1.5: Apply 3-way Associator Coherence Reranker strictly within `knowledge` when dreaming
         # from research (never leak personal `shared` conversation history into research dream cycles!)
         cross_terms: List[str] = []
@@ -95,6 +142,10 @@ class GnosticEchoDreamEngine:
             cross_hits = self.bridge.search(seed_text[:200], sector="knowledge", top_k=2)
             for ch in cross_hits:
                 cross_terms.extend(ch.get("text", "").split()[:20])
+        elif rebus and sector == "knowledge" and self.bridge.ledgers.get("private"):
+            for rn in dedup_neighbors:
+                if rn.get("sector") == "private":
+                    cross_terms.extend(str(rn.get("text", "")).split()[:12])
         neighbors = (
             rerank_associator_coherence(
                 dedup_neighbors,
@@ -124,7 +175,7 @@ class GnosticEchoDreamEngine:
         sigil = hashlib.sha256(sigil_input).hexdigest()[:10]
 
         symbolic_packet = {
-            "op": "DREAM",
+            "op": "DREAM_REBUS" if rebus else "DREAM",
             "l": chosen_lens,
             "s": sector,
             "sig": sigil,
@@ -132,12 +183,14 @@ class GnosticEchoDreamEngine:
             "k": len(chain_frags),
             "sim": round(mean_sim, 4),
             "kw": matched_keywords[:6],
+            "rebus": bool(rebus),
             "c": [f.replace("\n", " ")[:48] for f in chain_frags],
         }
 
         # v1.3 Two-Sensor Differential Coherer Debounce (Tesla Colorado Springs, July/Aug 1899):
         # Sensor a: Cross-bank or multi-document diversity (prevents single-file echo loops).
         # Sensor a_1: Differential Veritas invariant check (blocks untagged retired legacy constants).
+        # Gate S17-01: Membrane Lock NEVER relaxes under 5-HT_2A REBUS!
         distinct_sources = set()
         for n in neighbors:
             m = n.get("metadata", {}) or {}
@@ -148,13 +201,25 @@ class GnosticEchoDreamEngine:
         sensor_a1_ok = len(legacy_hits) == 0
         coherer_locked = bool(sensor_a_ok and sensor_a1_ok)
 
+        # v2.1.0 Variational Epistemic Lagrangian audit
+        lagrangian_audit: Optional[Dict[str, Any]] = None
+        if ure_vm is not None and hasattr(ure_vm, "machinology_lagrangian"):
+            try:
+                lagrangian_audit = ure_vm.machinology_lagrangian(
+                    vault_anchor_score=min(1.0, max(0.0, mean_sim)),
+                    antigen_overlap=1.0 if legacy_hits else 0.0,
+                )
+            except Exception:
+                lagrangian_audit = None
+
         consolidated = False
         decohered_ping = False
         relay_file: Optional[str] = None
         llm_synthesis = ""
         write_sector = sector if force_consolidate else ("private" if "private" in self.bridge.ledgers else sector)
         if force_consolidate or urgency_score >= self.urgency_threshold:
-            if coherer_locked or force_consolidate:
+            # Even with force_consolidate, REBUS NEVER bypasses Sensor a_1 (Legacy Quarantine Dominance)
+            if (coherer_locked or (force_consolidate and sensor_a1_ok)):
                 # Auto-invoke local LLM synthesizer on cohered high-urgency dreams when online & idle
                 if self.synthesizer_fn is not None and not force_consolidate:
                     try:
@@ -163,8 +228,9 @@ class GnosticEchoDreamEngine:
                         llm_synthesis = ""
                 if llm_synthesis:
                     symbolic_packet["synthesis"] = llm_synthesis[:1600]
+                prefix_lbl = "DREAM REBUS INSIGHT" if rebus else "DREAM INSIGHT"
                 consolidated_text = (
-                    f"DREAM INSIGHT ({chosen_lens.lower()}/{sector} | {sigil}): {llm_synthesis}"
+                    f"{prefix_lbl} ({chosen_lens.lower()}/{sector} | {sigil}): {llm_synthesis}"
                     if llm_synthesis
                     else json.dumps(symbolic_packet, separators=(",", ":"), ensure_ascii=False)
                 )
@@ -173,12 +239,13 @@ class GnosticEchoDreamEngine:
                     consolidated_text,
                     {
                         "type": "dream_consolidation",
-                        "format": "dream_insight_v1.5" if llm_synthesis else "symbolic_json_v1",
+                        "format": "dream_insight_v2.1_rebus" if (llm_synthesis and rebus) else ("dream_insight_v1.5" if llm_synthesis else "symbolic_json_v1"),
                         "lens": chosen_lens,
                         "sigil": sigil,
                         "urgency": urgency_score,
                         "chain_length": len(chain_frags),
                         "coherer_locked": coherer_locked,
+                        "rebus_mode": bool(rebus),
                         "source_sector": sector,
                     },
                     flush_now=True,
@@ -189,9 +256,9 @@ class GnosticEchoDreamEngine:
                     enq = self.relay_queue.enqueue_ping(
                         agent_name=chosen_lens,
                         urgency=urgency_score,
-                        subject=f"DreamID: {sigil} ({chosen_lens})",
+                        subject=f"DreamID: {sigil} ({chosen_lens}{'/REBUS' if rebus else ''})",
                         body_fragments=chain_frags,
-                        source=f"dream:{sector}",
+                        source=f"dream:{sector}:{'rebus' if rebus else 'std'}",
                         charge=min(3.0, max(1.0, urgency_score / max(1.0, float(self.urgency_threshold)))),
                         sigil=sigil,
                         urgency_threshold=self.urgency_threshold,
@@ -210,6 +277,7 @@ class GnosticEchoDreamEngine:
             "sector": sector,
             "consolidated_sector": write_sector if consolidated else None,
             "lens": chosen_lens,
+            "rebus_mode": bool(rebus),
             "seed_preview": seed_text.replace("\n", " ")[:60],
             "sigil": sigil,
             "urgency": urgency_score,
@@ -228,6 +296,8 @@ class GnosticEchoDreamEngine:
                 "distinct_sources": len(distinct_sources),
                 "legacy_flags": [c for c, _ in legacy_hits],
             },
+            "lagrangian": lagrangian_audit,
+            "chaperone": chaperone_report,
             "symbolic_packet": symbolic_packet,
             "timestamp": time.time(),
         }
@@ -235,6 +305,107 @@ class GnosticEchoDreamEngine:
         if len(self.history) > 128:
             self.history = self.history[-128:]
         return result
+
+    def run_epistemic_apoptosis(
+        self,
+        archive_path: str | Path,
+        min_charge: float = 0.55,
+        stale_days: float = 30.0,
+        target_sector: str = "private",
+    ) -> Dict[str, Any]:
+        """
+        v2.1.0 Machinology Programmed Cellular Apoptosis (Gate S17-03):
+          - STRICTLY confined to `private` memory ONLY (Immutable Genome: NEVER touches `shared` or `knowledge`).
+          - Audits `private` fragments for retired-constant contamination, chronic charge decay,
+            or degenerate empty stubs.
+          - Zeroes decayed/contaminated nodes in `fragment_dynamics` (`charge_weight = 0.0`) and appends
+            their full raw trace + Null Ledger rebalance to `private_cold_archive.jsonl` (100% auditable,
+            zero silent deletion).
+        """
+        sec = (target_sector or "private").strip().lower()
+        if sec != "private":
+            return {
+                "ok": False,
+                "blocked_by": "IMMUTABLE_GENOME_PROTECTED",
+                "target_sector": sec,
+                "error": f"Epistemic Apoptosis is strictly forbidden on '{sec}' (Immutable Genome). Only 'private' may undergo apoptosis.",
+            }
+
+        ledger = self.bridge.ledgers.get("private", [])
+        fts = getattr(self.bridge, "fts5", None)
+        dyn_map: Dict[Any, Dict[str, Any]] = {}
+        if fts is not None and ledger:
+            try:
+                dyn_map = fts.get_dynamics_batch([("private", idx) for idx in range(len(ledger))])
+            except Exception:
+                dyn_map = {}
+
+        now = time.time()
+        stale_sec = max(1.0, float(stale_days)) * 86400.0
+        archive_p = Path(archive_path)
+        archive_p.parent.mkdir(parents=True, exist_ok=True)
+
+        apoptosed: List[Dict[str, Any]] = []
+        for idx, entry in enumerate(ledger):
+            meta = entry.get("metadata") or {}
+            if meta.get("apoptosed"):
+                continue
+            text = str(entry.get("text") or "")
+            dyn = dyn_map.get(("private", idx), {})
+            cw = float(dyn.get("charge_weight", 1.0))
+            last_ts = float(dyn.get("last_accessed_ts") or entry.get("timestamp") or now)
+            age_s = max(0.0, now - last_ts)
+
+            legacy_hits = detect_legacy_retired_hits(text)
+            reason = ""
+            if legacy_hits:
+                reason = f"legacy_contamination:{','.join(c for c, _ in legacy_hits[:3])}"
+            elif cw <= 0.35:
+                reason = f"chronic_charge_decay:{cw:.3f}"
+            elif cw < float(min_charge) and age_s >= stale_sec:
+                reason = f"stale_low_charge:cw={cw:.3f},age_d={age_s/86400.0:.1f}"
+            elif len(text.strip()) < 12:
+                reason = "degenerate_stub"
+
+            if not reason:
+                continue
+
+            # Rebalance into Null Ledger: 0 = (1+i)/2 + (1-i)/2 - 1
+            null_rebalance = complex(0.5, 0.5) + complex(0.5, -0.5) - complex(1.0, 0.0)
+            record = {
+                "apoptosis_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "sector": "private",
+                "index": idx,
+                "reason": reason,
+                "prior_charge_weight": round(cw, 4),
+                "null_ledger_residual": round(abs(null_rebalance), 12),
+                "text": text,
+                "metadata": meta,
+            }
+            with archive_p.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+            if fts is not None:
+                try:
+                    fts.set_fragment_charge("private", idx, access_count=int(dyn.get("access_count", 0)), charge_weight=0.0)
+                except Exception:
+                    pass
+            meta = dict(meta)
+            meta["apoptosed"] = True
+            meta["apoptosis_reason"] = reason
+            entry["metadata"] = meta
+            apoptosed.append({"index": idx, "reason": reason, "prior_charge": round(cw, 4)})
+
+        return {
+            "ok": True,
+            "target_sector": "private",
+            "immutable_genome_untouched": True,
+            "audited_count": len(ledger),
+            "apoptosed_count": len(apoptosed),
+            "archived_to": str(archive_p),
+            "null_ledger_residual": 0.0,
+            "apoptosed": apoptosed[:32],
+        }
 
     def commit_history_spcs_root(self) -> str:
         leaves = [

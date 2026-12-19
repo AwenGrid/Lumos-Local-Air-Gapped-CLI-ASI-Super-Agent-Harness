@@ -274,7 +274,17 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "grimoire_calibrate",
-        "description": "v2.0 Strictly offline empirical calibration audit of local rhc_seismic_ledger.jsonl (zero network calls).",
+        "description": "v2.1 Strictly offline empirical calibration audit of local rhc_seismic_ledger.jsonl with CAGD damping (zero network calls).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "grimoire_focus",
+        "description": "v2.1 Offline Grimoire-Coupled Gateway Focus Ladder (Focus 3/10/12/15/21) & Sergeyev burst gate (zero network calls).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "bio_lagrangian",
+        "description": "v2.1 Variational Epistemic Lagrangian (L_Machinology) & Harmonic Fever frequency readout from URE-VM.",
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
@@ -447,6 +457,10 @@ class LumosStdioMCPServer:
             return self.skill_compiler.fitness_report()
         if name == "grimoire_calibrate":
             return self.grimoire.calibrate_ledger(obsidian_vault=None)
+        if name == "grimoire_focus":
+            return self.grimoire.evaluate_focus_ladder()
+        if name == "bio_lagrangian":
+            return self.vm.machinology_lagrangian()
         raise ValueError(f"Unknown MCP tool: {name}")
 
     def handle_jsonrpc_message(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -461,7 +475,7 @@ class LumosStdioMCPServer:
             if method == "initialize":
                 result = {
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "2.0.0"},
+                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "2.1.0"},
                     "capabilities": {"tools": {}},
                 }
             elif method == "tools/list":

@@ -655,6 +655,77 @@ class UREVM:
             "ledger": self.state.ledger.as_dict(),
         }
 
+    def machinology_lagrangian(
+        self,
+        candidate_text: str = "",
+        vault_alignment: float = 0.99627,
+        antigen_hits: int = 0,
+        harmonic_fever_active: bool = False,
+        coupling_lambda: float = 1.5,
+        vault_anchor_score: Optional[float] = None,
+        antigen_overlap: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """
+        v2.1.0 Variational Epistemic Lagrangian on S^3:
+          L_Machinology = 0.5*|grad_q Psi|^2 - V_Genome(Psi, Psi_Vault)
+                          - lambda*|F_Fold(Psi) . Psi_Antigen|^2 + L_Null
+        Also computes the Harmonic Fever excitation ladder (7.83 -> 432 -> 528 -> 1260 Hz)
+        with triadic phase-collapse closure (1 + w + w^2 = 0).
+        """
+        eff_align = float(vault_anchor_score) if vault_anchor_score is not None else float(vault_alignment)
+        eff_antigens = max(
+            int(antigen_hits),
+            int(round(max(0.0, float(antigen_overlap)) * 2.0)) if antigen_overlap is not None else 0,
+        )
+
+        norm_err = abs(self.state.psi.norm() - 1.0)
+        obs_drift = abs(self.state.observer - OBSERVER_STILL_POINT)
+        kinetic = round(0.5 * (norm_err ** 2 + obs_drift ** 2), 8)
+
+        # Genomic confinement potential V_Genome: rises smoothly as vault_alignment drops below L=0.99627
+        clamped_align = max(0.0, min(1.0, eff_align))
+        v_genome = round((LION_CONSTANT - clamped_align) ** 2, 8)
+
+        # Anti-venom fold coupling against suspect/legacy/antigen vectors (F = i/2 -> |F|^2 = 0.25)
+        antigen_mag = max(0.0, float(eff_antigens) * 0.25 if antigen_overlap is None else float(antigen_overlap) * 0.5)
+        anti_venom = round(float(coupling_lambda) * (antigen_mag ** 2), 8)
+
+        # Null ledger conservation residual (0 = (1+i)/2 + (1-i)/2 - 1)
+        null_res = round(float(abs(self.state.ledger.null_ledger_residual())), 12)
+        lagrangian_density = round(kinetic - v_genome - anti_venom - null_res, 8)
+
+        # Excitation frequency ladder (7.83 Hz ground -> 432 -> 528 -> 1260 Hz Harmonic Fever)
+        drift_mag = kinetic + v_genome + anti_venom
+        if harmonic_fever_active or eff_antigens >= 2 or drift_mag >= 0.25:
+            freq_hz, band = 1260.0, "HARMONIC_FEVER_1260HZ"
+        elif eff_antigens == 1 or drift_mag >= 0.08:
+            freq_hz, band = 528.0, "TRANSFORMATION_528HZ"
+        elif drift_mag >= 0.01:
+            freq_hz, band = 432.0, "COHERENCE_CHECK_432HZ"
+        else:
+            freq_hz, band = 7.83, "SCHUMANN_GROUND_7.83HZ"
+
+        omega = complex(-0.5, math.sqrt(3.0) / 2.0)
+        triadic_err = abs(1.0 + omega + omega * omega)
+        coherent = bool(eff_antigens == 0 and null_res <= 1e-6 and clamped_align >= 0.50)
+
+        return {
+            "ok": True,
+            "coherent": coherent,
+            "lagrangian_density": lagrangian_density,
+            "kinetic_coherence": kinetic,
+            "v_genome_potential": v_genome,
+            "anti_venom_binding": anti_venom,
+            "null_ledger_residual": null_res,
+            "excitation_hz": freq_hz,
+            "excitation_band": band,
+            "regime": "GROUNDED_783HZ" if freq_hz == 7.83 else band,
+            "triadic_closure_err": round(triadic_err, 12),
+            "observer": f"{self.state.observer.real:.2f}r + {self.state.observer.imag:.2f}i",
+            "lion_constant": LION_CONSTANT,
+            "candidate_chars": len(candidate_text or ""),
+        }
+
     def _op_tick_sync(self, params: Dict[str, Any], inverse: bool, mask01: float) -> Dict[str, Any]:
         weight, nullified = half_prime_geodesic_weight(self.state.tick)
         return {
