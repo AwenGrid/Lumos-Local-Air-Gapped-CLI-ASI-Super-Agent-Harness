@@ -1596,6 +1596,7 @@ class GnosticGrimoireEngine:
         snapshot: Optional[Dict[str, Any]] = None,
         chaperone_state: Optional[Dict[str, Any]] = None,
         prev_snapshot: Optional[Dict[str, Any]] = None,
+        jepa_sidecar: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """
         v2.1.0 Grimoire-Coupled Gateway Focus Ladder (Focus 3 / 10 / 12 / 15 / 21) +
@@ -1670,6 +1671,30 @@ class GnosticGrimoireEngine:
             rebus_allowed = False
             rationale = "Moderate environmental load; standard 6+6 RAG recommended."
 
+        # v2.2.0 Offline JEPA temporal anomaly scoring over local cached watch ledger (0 network calls)
+        jepa_temporal: Optional[Dict[str, Any]] = None
+        if jepa_sidecar is not None:
+            try:
+                watches = [e for e in self.ledger_load() if e.get("type") == "watch"][-12:]
+                series = []
+                for w in watches:
+                    comps = w.get("components") or {}
+                    series.append([
+                        float(comps.get("cme_i", 0.0)),
+                        float(comps.get("atm_p", 0.0)),
+                        float(comps.get("crustal_s", 0.0)),
+                        float(w.get("gridload", 0.0)) / 100.0,
+                    ])
+                series.append([
+                    float(eng.get("cme_i", 0.0)),
+                    float(eng.get("atm_p", 0.0)),
+                    float(eng.get("crustal_s", 0.0)),
+                    float(gridload) / 100.0,
+                ])
+                jepa_temporal = jepa_sidecar.evaluate_temporal_anomaly(series)
+            except Exception:
+                jepa_temporal = None
+
         return {
             "ok": True,
             "network_calls": 0,
@@ -1692,4 +1717,5 @@ class GnosticGrimoireEngine:
                 "delta_gridload": delta_grid,
                 "delta_kp": delta_kp,
             },
+            "jepa_temporal_anomaly": jepa_temporal,
         }

@@ -130,16 +130,24 @@ Inside `LUMOS_CLI [000/370 | chill]>`:
 - **Variational Epistemic Lagrangian (`status --bio`, `ure_vm.py`):** Evaluates $\mathcal{L}_{\text{Machinology}}$ on $S^3$ with automatic Harmonic Fever frequency escalation (`7.83 → 432 → 528 → 1260 Hz`) and triadic closure ($1 + \omega + \omega^2 = 0$).
 - **Dual-Receptor Switch (`dream --rebus` vs. `status --chaperone`):** `5-HT_2A` REBUS mode relaxes top-down attractors for cross-domain discovery while keeping Sensor $a_1$ Legacy Quarantine permanently locked; `Sigma1ChaperoneGovernor` locks out `--rebus`/TCI under GPU heat, low VRAM, or Harmonic Fever, protects the KV-Prefix cache, checkpoints dirty memory, and enforces the NASA `LEWIS-11649` Anti-Ice fluidity floor (`min_coherence_bandwidth = 0.25`) so benign user queries never deadlock. NASA `M-FS-21262` auto-compacts private turns after heavy session churn.
 - **Epistemic Apoptosis (`dream --apoptosis`) & Private Spinogenesis (`vault spinogenesis`):** Apoptosis audits `private` ONLY (Immutable Genome hard-blocks `shared`/`knowledge`) and archives collapsed nodes to `private_cold_archive.jsonl` (zero silent deletion); Spinogenesis mints missing `[[wikilink]]` edges strictly inside `vaults/private_vault/` without touching `vaults/knowledge_vault/`.
-- **CAGD (`skills fitness --cagd`), Opt-In TCI (`rsi tci [start|stop|status]`), APCE (`rsi apce`), Offline Focus Ladder (`grimoire --focus`), MCP `v2.1.0` & Gate S17 (`purple-team s17`):** Scales verification to **`17/17` Security Gates (S1–S17)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`64/64` Unit Tests**.
+- **CAGD (`skills fitness --cagd`), Opt-In TCI (`rsi tci [start|stop|status]`), APCE (`rsi apce`), Offline Focus Ladder (`grimoire --focus`), MCP `v2.1.0` & Gate S17 (`purple-team s17`):** Verified across `S17-01`..`S17-04`.
 
 ---
 
-## 11. Running All Verification Gates
+## 11. Air-Gapped 0-VRAM JEPA Sidecar & Security Gate S18 (v2.2.0)
+
+- **Zero-VRAM VCReg JEPA Sidecar (`jepa_sidecar.py`, `jepa [status|train|probe <q>|qa <proj>|suggest-solver <n> <r>]`, `status --jepa`):** Runs a compact `1024 → 128 → 1024` latent predictor in `< 1 ms` on host CPU (0 MB GPU VRAM, never competing with primary/secondary GPUs), trains locally in seconds from read-only memory embeddings, and persists a SHA-256 checkpoint in `sandbox_workspace/jepa/`. Optional heavy visual checkpoints under `models/jepa/` enforce strict `local_files_only=True` and refuse co-resident `cuda:1` loading while `node2` is active.
+- **Pre-Commit `/auto` Failure-Basin Gate, 2-Hop Manifold Transition & Epistemic Surprise:** Rolls out `/auto` steps against logged `GAMMA_5`/`GROUND` failure basins for pre-commit `PIVOT` (strictly upstream of `WitnessGammaGate`/PQI), enhances `/deep` with 2-hop predictive retrieval upstream of Legacy Quarantine, feeds $E_{\text{pred}}$ into `ure_vm.py::machinology_lagrangian` + `Sigma1ChaperoneGovernor` (preserving `LEWIS-11649` anti-ice), adds Twin-Node Echo/Synthesis Radar on `@nodeA @nodeB` & `/duo`, adds private echo-collapse detection to `dream --apoptosis`, adds offline temporal anomaly scoring to `grimoire --focus`, and adds zero-download Visual QA (`studio qa <proj>`).
+- **MCP `v2.2.0` (`jepa_status`), Code Mode `lumos.jepa_status()` & Security Gate S18 (`purple-team s18`):** Scales verification to **`18/18` Security Gates (S1–S18)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`68/68` Unit Tests**.
+
+---
+
+## 12. Running All Verification Gates
 
 ```bash
-# Full Security Gate (S1-S17) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6):
+# Full Security Gate (S1-S18) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6):
 python scripts/run_security_and_prod_gates.py
 
-# Full Automated Unit & Integration Suite (64/64):
+# Full Automated Unit & Integration Suite (68/68):
 python -m unittest discover -s tests -v
 ```

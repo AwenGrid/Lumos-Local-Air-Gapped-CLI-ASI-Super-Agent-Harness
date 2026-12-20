@@ -683,3 +683,26 @@ class SovereignMediaStudio:
             }
 
         return {"ok": False, "error": f"No rendered clips/*.mp4 or images/*.png found in project '{project_slug}' yet."}
+
+    def run_visual_qa(self, project_slug: str, jepa_sidecar: Any = None) -> Dict[str, Any]:
+        """
+        v2.2.0 Zero-Token Perceptual/Latent Visual QA (`studio qa <project>`):
+          Inspects rendered storyboard frames inside `sandbox_workspace/studio/<project>/images/`
+          with 0 MB VRAM and 0 network calls, flagging blank/blown-out frames and abrupt cuts.
+        """
+        proj_dir = self._safe_studio_path(project_slug)
+        if not proj_dir.exists():
+            return {"ok": False, "error": f"Project folder not found: {project_slug}"}
+        img_dir = proj_dir / "images"
+        imgs: List[Path] = []
+        if img_dir.exists():
+            for ext in ("*.png", "*.jpg", "*.jpeg", "*.webp"):
+                imgs.extend(sorted(img_dir.glob(ext)))
+        imgs = sorted(set(imgs))
+        if not imgs:
+            return {"ok": False, "error": f"No rendered images found inside {project_slug}/images/."}
+        if jepa_sidecar is None:
+            from .jepa_sidecar import JEPASidecarEngine
+            jepa_sidecar = JEPASidecarEngine(self.sandbox_root / "jepa")
+        qa = jepa_sidecar.verify_visual_qa(imgs)
+        return {"project": project_slug, **qa}

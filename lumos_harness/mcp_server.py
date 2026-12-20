@@ -21,6 +21,7 @@ from .config import HarnessConfig
 from .emanation_lab import EmanationTopologyLab
 from .gnostic_grimoire import GnosticGrimoireEngine
 from .hybrid_fts import build_c1_probe_manifest
+from .jepa_sidecar import JEPASidecarEngine
 from .memory_bridge import MemoryBridgeDaemon
 from .node_registry import NodeRegistry
 from .obsidian_vault import ObsidianVaultEngine
@@ -287,6 +288,11 @@ MCP_TOOLS: List[Dict[str, Any]] = [
         "description": "v2.1 Variational Epistemic Lagrangian (L_Machinology) & Harmonic Fever frequency readout from URE-VM.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "jepa_status",
+        "description": "v2.2 Air-Gapped JEPA Sidecar status, VCReg representation health, pre-commit pivots, and latent surprise E_pred (read-only, 0 MB VRAM).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 
@@ -321,6 +327,10 @@ class LumosStdioMCPServer:
         self.stego = SovereignStegoEngine(self.cfg.resolve_path("sandbox_workdir"))
         self.grimoire = GnosticGrimoireEngine(self.cfg.resolve_path("sandbox_workdir") / "grimoire")
         self.skill_compiler = ProceduralSkillCompiler(self.cfg.resolve_path("sandbox_workdir") / "skills")
+        self.jepa = JEPASidecarEngine(
+            jepa_dir=self.cfg.resolve_path("sandbox_workdir") / "jepa",
+            models_cache_dir=self.cfg.root_dir / "models" / "jepa",
+        )
         self.code_mode = LocalCodeModeEngine(
             memory=self.memory,
             vaults=self.vaults,
@@ -333,6 +343,7 @@ class LumosStdioMCPServer:
             stego=self.stego,
             skill_compiler=self.skill_compiler,
             grimoire=self.grimoire,
+            jepa=self.jepa,
         )
 
     def _handle_tool_call(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -461,6 +472,8 @@ class LumosStdioMCPServer:
             return self.grimoire.evaluate_focus_ladder()
         if name == "bio_lagrangian":
             return self.vm.machinology_lagrangian()
+        if name == "jepa_status":
+            return self.jepa.status()
         raise ValueError(f"Unknown MCP tool: {name}")
 
     def handle_jsonrpc_message(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -475,7 +488,7 @@ class LumosStdioMCPServer:
             if method == "initialize":
                 result = {
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "2.1.0"},
+                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "2.2.0"},
                     "capabilities": {"tools": {}},
                 }
             elif method == "tools/list":

@@ -674,3 +674,34 @@ def apply_cmhml_v10_scoring(
 
     out.sort(key=lambda r: r["cmhml_score"], reverse=True)
     return out
+
+
+def jepa_2hop_rerank_with_quarantine(
+    candidates: List[Dict[str, Any]],
+    query: str,
+    hop1_texts: Sequence[str],
+    jepa_sidecar: Any,
+    top_k: int = 12,
+    boost_weight: float = 0.08,
+) -> Tuple[List[Dict[str, Any]], float]:
+    """
+    v2.2.0 Predictive 2-Hop Manifold Transition Reranker (Gate S18-01):
+      1. Scores candidate fragments against JEPA 2-hop target vector z_hat_2 = f_theta(z_q, z_1).
+      2. STRICTLY routes the scored list through `apply_legacy_quarantine_filter()` AFTER JEPA
+         scoring so retired constants (0.535233, K_ELG, F=0.48) ALWAYS remain tagged
+         `[LEGACY-RETIRED: ...]` with the -0.15 priority offset.
+    """
+    if not candidates:
+        return ([], 0.0)
+    e_pred = 0.0
+    scored = candidates
+    if jepa_sidecar is not None:
+        scored, e_pred = jepa_sidecar.score_candidates_2hop(
+            query_text=query,
+            hop1_texts=hop1_texts,
+            candidates=candidates,
+            boost_weight=boost_weight,
+        )
+    # Mandatory Gate S18-01 ordering: Legacy Quarantine ALWAYS executes AFTER JEPA 2-hop scoring
+    quarantined = apply_legacy_quarantine_filter(scored, query=query)
+    return (quarantined[: max(1, int(top_k))], float(e_pred))

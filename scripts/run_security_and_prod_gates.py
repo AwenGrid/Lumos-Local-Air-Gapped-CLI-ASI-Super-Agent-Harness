@@ -50,6 +50,7 @@ from lumos_harness.purple_team import (
     run_security_gate_s15_fuzzer,
     run_security_gate_s16_fuzzer,
     run_security_gate_s17_fuzzer,
+    run_security_gate_s18_fuzzer,
 )
 from lumos_harness.sandbox import ZeroTrustSandbox, resolve_safe_path
 from lumos_harness.security_audit import static_code_security_scan
@@ -235,6 +236,12 @@ def run_security_gate(cfg: HarnessConfig) -> Dict[str, Any]:
     s17 = run_security_gate_s17_fuzzer(app)
     _add("S17", "Biological Transceiver REBUS/Sigma-1, Apoptosis Auditability, Spinogenesis & APCE/CAGD Gate", s17["all_passed"], {
         "passed": f"{s17['passed']}/{s17['total']}",
+    })
+
+    # S18: v2.2.0 JEPA Sidecar Legacy Quarantine, Immutable Genome, Air-Gap Cache & VRAM Arbitration Gate
+    s18 = run_security_gate_s18_fuzzer(app)
+    _add("S18", "JEPA Sidecar Legacy Quarantine, Immutable Genome, Air-Gap Cache & VRAM Arbitration Gate", s18["all_passed"], {
+        "passed": f"{s18['passed']}/{s18['total']}",
     })
 
     passed = sum(1 for c in checks if c["passed"])

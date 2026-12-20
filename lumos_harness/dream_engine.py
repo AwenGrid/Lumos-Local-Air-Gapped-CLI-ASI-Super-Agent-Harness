@@ -62,6 +62,7 @@ class GnosticEchoDreamEngine:
         rebus: bool = False,
         chaperone: Optional[Any] = None,
         ure_vm: Optional[Any] = None,
+        jepa_sidecar: Optional[Any] = None,
     ) -> Dict[str, Any]:
         chosen_lens = (lens or random.choice(self.lenses)).upper()
 
@@ -201,13 +202,22 @@ class GnosticEchoDreamEngine:
         sensor_a1_ok = len(legacy_hits) == 0
         coherer_locked = bool(sensor_a_ok and sensor_a1_ok)
 
-        # v2.1.0 Variational Epistemic Lagrangian audit
+        # v2.2.0 JEPA Epistemic Surprise E_pred + v2.1.0 Variational Epistemic Lagrangian audit
+        jepa_surprise_e = 0.0
+        if jepa_sidecar is not None and chain_frags:
+            try:
+                jp = jepa_sidecar.predict_2hop_vector(steer_query, chain_frags)
+                jepa_surprise_e = float(jp.get("e_pred", 0.0))
+            except Exception:
+                jepa_surprise_e = 0.0
+
         lagrangian_audit: Optional[Dict[str, Any]] = None
         if ure_vm is not None and hasattr(ure_vm, "machinology_lagrangian"):
             try:
                 lagrangian_audit = ure_vm.machinology_lagrangian(
                     vault_anchor_score=min(1.0, max(0.0, mean_sim)),
                     antigen_overlap=1.0 if legacy_hits else 0.0,
+                    jepa_surprise_e=jepa_surprise_e,
                 )
             except Exception:
                 lagrangian_audit = None
@@ -297,6 +307,7 @@ class GnosticEchoDreamEngine:
                 "legacy_flags": [c for c, _ in legacy_hits],
             },
             "lagrangian": lagrangian_audit,
+            "jepa_surprise_e": round(jepa_surprise_e, 5),
             "chaperone": chaperone_report,
             "symbolic_packet": symbolic_packet,
             "timestamp": time.time(),
@@ -312,6 +323,7 @@ class GnosticEchoDreamEngine:
         min_charge: float = 0.55,
         stale_days: float = 30.0,
         target_sector: str = "private",
+        jepa_sidecar: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """
         v2.1.0 Machinology Programmed Cellular Apoptosis (Gate S17-03):
@@ -345,6 +357,15 @@ class GnosticEchoDreamEngine:
         archive_p = Path(archive_path)
         archive_p.parent.mkdir(parents=True, exist_ok=True)
 
+        # v2.2.0 JEPA Latent Collapse / Echo-Chamber detection strictly on `private`
+        echo_collapsed: set[int] = set()
+        if jepa_sidecar is not None and len(ledger) >= 2:
+            try:
+                ec = jepa_sidecar.detect_private_echo_collapse([str(e.get("text") or "") for e in ledger])
+                echo_collapsed = set(ec.get("collapsed_indices") or [])
+            except Exception:
+                echo_collapsed = set()
+
         apoptosed: List[Dict[str, Any]] = []
         for idx, entry in enumerate(ledger):
             meta = entry.get("metadata") or {}
@@ -360,6 +381,8 @@ class GnosticEchoDreamEngine:
             reason = ""
             if legacy_hits:
                 reason = f"legacy_contamination:{','.join(c for c, _ in legacy_hits[:3])}"
+            elif idx in echo_collapsed:
+                reason = "jepa_latent_echo_collapse"
             elif cw <= 0.35:
                 reason = f"chronic_charge_decay:{cw:.3f}"
             elif cw < float(min_charge) and age_s >= stale_sec:

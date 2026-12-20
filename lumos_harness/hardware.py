@@ -313,6 +313,7 @@ class Sigma1ChaperoneGovernor:
         fever_active: Optional[bool] = None,
         anti_loop_halts: Optional[int] = None,
         simulated_telemetry: Optional[Dict[str, Any]] = None,
+        jepa_surprise_e: float = 0.0,
     ) -> Dict[str, Any]:
         req_rebus = bool(requested_rebus or rebus_requested)
         fev_act = bool(harmonic_fever_active or fever_active)
@@ -366,6 +367,8 @@ class Sigma1ChaperoneGovernor:
             triggers.append("HARMONIC_FEVER_ACTIVE")
         if g5_fails >= 2:
             triggers.append(f"GAMMA5_SATURATION({g5_fails})")
+        if float(jepa_surprise_e) >= 1.35:
+            triggers.append(f"JEPA_SURPRISE_SPIKE({float(jepa_surprise_e):.3f} >= 1.35)")
 
         checkpointed = False
         if triggers:

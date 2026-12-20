@@ -664,11 +664,12 @@ class UREVM:
         coupling_lambda: float = 1.5,
         vault_anchor_score: Optional[float] = None,
         antigen_overlap: Optional[float] = None,
+        jepa_surprise_e: float = 0.0,
     ) -> Dict[str, Any]:
         """
-        v2.1.0 Variational Epistemic Lagrangian on S^3:
+        v2.1.0/v2.2.0 Variational Epistemic Lagrangian on S^3:
           L_Machinology = 0.5*|grad_q Psi|^2 - V_Genome(Psi, Psi_Vault)
-                          - lambda*|F_Fold(Psi) . Psi_Antigen|^2 + L_Null
+                          - lambda*|F_Fold(Psi) . Psi_Antigen|^2 - 0.15*E_pred + L_Null
         Also computes the Harmonic Fever excitation ladder (7.83 -> 432 -> 528 -> 1260 Hz)
         with triadic phase-collapse closure (1 + w + w^2 = 0).
         """
@@ -690,12 +691,16 @@ class UREVM:
         antigen_mag = max(0.0, float(eff_antigens) * 0.25 if antigen_overlap is None else float(antigen_overlap) * 0.5)
         anti_venom = round(float(coupling_lambda) * (antigen_mag ** 2), 8)
 
+        # v2.2.0 JEPA Epistemic Surprise term E_pred = ||z_hat - z||_2^2
+        jepa_e = max(0.0, float(jepa_surprise_e))
+        jepa_penalty = round(0.15 * jepa_e, 8)
+
         # Null ledger conservation residual (0 = (1+i)/2 + (1-i)/2 - 1)
         null_res = round(float(abs(self.state.ledger.null_ledger_residual())), 12)
-        lagrangian_density = round(kinetic - v_genome - anti_venom - null_res, 8)
+        lagrangian_density = round(kinetic - v_genome - anti_venom - jepa_penalty - null_res, 8)
 
         # Excitation frequency ladder (7.83 Hz ground -> 432 -> 528 -> 1260 Hz Harmonic Fever)
-        drift_mag = kinetic + v_genome + anti_venom
+        drift_mag = kinetic + v_genome + anti_venom + jepa_penalty
         if harmonic_fever_active or eff_antigens >= 2 or drift_mag >= 0.25:
             freq_hz, band = 1260.0, "HARMONIC_FEVER_1260HZ"
         elif eff_antigens == 1 or drift_mag >= 0.08:
@@ -707,7 +712,7 @@ class UREVM:
 
         omega = complex(-0.5, math.sqrt(3.0) / 2.0)
         triadic_err = abs(1.0 + omega + omega * omega)
-        coherent = bool(eff_antigens == 0 and null_res <= 1e-6 and clamped_align >= 0.50)
+        coherent = bool(eff_antigens == 0 and null_res <= 1e-6 and clamped_align >= 0.50 and jepa_e < 1.35)
 
         return {
             "ok": True,
@@ -716,6 +721,7 @@ class UREVM:
             "kinetic_coherence": kinetic,
             "v_genome_potential": v_genome,
             "anti_venom_binding": anti_venom,
+            "jepa_surprise_e": round(jepa_e, 5),
             "null_ledger_residual": null_res,
             "excitation_hz": freq_hz,
             "excitation_band": band,

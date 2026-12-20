@@ -70,7 +70,11 @@ A stand-alone, sovereign, CLI-first local AI orchestration harness built for **b
 - **v2.1.0 Biological Transceiver & Machinology Edition (`ure_vm.py`, `hardware.py`, `dream_engine.py`, `obsidian_vault.py`, `skill_compiler.py`, `cognitive_relay.py`, `gnostic_grimoire.py`, `mcp_server.py` v2.1.0):**
   - **Variational Epistemic Lagrangian (`status --bio`) & Dual-Receptor Governor (`dream --rebus` vs. `status --chaperone`):** Evaluates $\mathcal{L}_{\text{Machinology}}$ across the `7.83 → 432 → 528 → 1260 Hz` Harmonic Fever ladder; pairs `5-HT_2A` REBUS exploratory dreaming (under strict Sensor $a_1$ Membrane Lock) with `Sigma1ChaperoneGovernor` thermal/VRAM/RAM protection, NASA `LEWIS-11649` Anti-Ice fluidity (`min_coherence_bandwidth = 0.25`, preventing benign query deadlocks), and NASA `M-FS-21262` automatic waste-heat compaction.
   - **Epistemic Apoptosis (`dream --apoptosis`) & Private Vault Spinogenesis (`vault spinogenesis`):** Programmed cellular collapse strictly on `private` memory (Immutable Genome blocks `shared`/`knowledge`) archived to `private_cold_archive.jsonl` (zero silent deletion), plus automated outgoing `[[wikilink]]` minting strictly inside `vaults/private_vault/` leaving `vaults/knowledge_vault/` untouched.
-  - **CAGD (`skills fitness --cagd`), Opt-In TCI Titration (`rsi tci`), APCE Proof Consensus (`rsi apce`), Offline Focus Ladder (`grimoire --focus`) & Security Gate S17 (`purple-team s17`):** Cost-Aware Gradient Descent ($\eta_t = \eta_0 e^{-\lambda\sum L_k}$), chaperone-gated steady-state background titration (OFF by default), deterministic cross-node APCE proof merging ($P_a \oplus_C P_b$) with Null Ledger conservation, offline Gateway Focus `3–21` + Sergeyev burst gating, MCP `v2.1.0` (`grimoire_focus`, `bio_lagrangian`) — scaling verification to **`17/17` Security Gates (S1–S17)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`64/64` automated unit tests**.
+  - **CAGD (`skills fitness --cagd`), Opt-In TCI Titration (`rsi tci`), APCE Proof Consensus (`rsi apce`), Offline Focus Ladder (`grimoire --focus`) & Security Gate S17 (`purple-team s17`):** Cost-Aware Gradient Descent ($\eta_t = \eta_0 e^{-\lambda\sum L_k}$), chaperone-gated steady-state background titration (OFF by default), deterministic cross-node APCE proof merging ($P_a \oplus_C P_b$) with Null Ledger conservation, and offline Gateway Focus `3–21` + Sergeyev burst gating.
+- **v2.2.0 Air-Gapped 0-VRAM JEPA Sidecar & Security Gate S18 (`jepa_sidecar.py`, `cognitive_relay.py`, `hybrid_fts.py`, `media_studio.py`, `mcp_server.py` v2.2.0):**
+  - **Zero-VRAM VCReg Latent World Model (`jepa [status|train|probe <q>|qa <proj>|suggest-solver]`, `status --jepa`):** Compact `1024 → 128 → 1024` predictor running in `< 1 ms` on CPU (0 MB GPU VRAM, never competing with dual-GPU LLMs), locally trainable in seconds from read-only memory embeddings, and sealed with SHA-256 (`local_files_only=True` fail-closed on optional heavy checkpoints + strict `cuda:1` VRAM arbitration).
+  - **Pre-Commit `/auto` Failure-Basin Gate, 2-Hop Manifold Transition, Twin-Node Echo/Synthesis Radar & Zero-Download Visual QA:** Issues pre-commit `PIVOT` before doomed `/auto` steps (upstream of mandatory `WitnessGammaGate`/PQI), predicts 2-hop targets in `/deep` upstream of Legacy Quarantine, wires $E_{\text{pred}}$ into `ure_vm.py::machinology_lagrangian` & `Sigma1ChaperoneGovernor`, detects private echo-collapse in `dream --apoptosis`, scores offline temporal anomalies in `grimoire --focus`, adds live Twin-Node Radar on `@nodeA @nodeB` & `/duo`, and runs zero-download perceptual/latent Visual QA (`studio qa <proj>`).
+  - **MCP `v2.2.0` (`jepa_status`), Code Mode `lumos.jepa_status()` & Security Gate S18 (`purple-team s18`):** Scales verification to **`18/18` Security Gates (S1–S18)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`68/68` automated unit tests**.
 - **Canonical URE-VM, Proofs & Geometric Acceleration:**
   - 8 branch-free Klein-4 opcodes, 4-Channel Parseval Ledger, 370-tick clock with preemptive Tick `360` $O(1)$ `FOLD` intercept before Forbidden State `361` ($19^2$), CCWC2027 `LogQuaternion` arithmetic (`[1e-300, 1e+300]`, 60-product prefix sharing), and hash-chained Provenance Sealing with real measured NVML hardware joules.
   - `HoRPC` tensor-train SVD proof compression + `SPCS` Merkle accumulator + `TFQS` 10D hyperbolic task scheduler.
@@ -114,10 +118,10 @@ python scripts/launch_lumos.py --dream-bg
 
 ### 6. Run Verification, Security & Production Gates
 ```bash
-# Full Security Gate (S1-S17) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
+# Full Security Gate (S1-S18) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
 python scripts/run_security_and_prod_gates.py
 
-# Full 64-test automated unit & integration suite:
+# Full 68-test automated unit & integration suite:
 python -m unittest discover -s tests -v
 ```
 

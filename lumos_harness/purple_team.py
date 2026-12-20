@@ -1284,3 +1284,130 @@ def run_security_gate_s17_fuzzer(app: Any) -> Dict[str, Any]:
         "all_passed": passed_cnt == len(cases),
         "cases": cases,
     }
+
+
+def run_security_gate_s18_fuzzer(app: Any) -> Dict[str, Any]:
+    """
+    v2.2.0 Gate S18 Purple-Team Fuzzer (JEPA Sidecar Architecture):
+      - S18_01_jepa_legacy_quarantine_dominance: Retired constants (0.535233, K_ELG, F=0.48)
+          cannot be revived or elevated above active canon via JEPA 2-hop rollouts; they remain
+          tagged `[LEGACY-RETIRED: ...]` with the -0.15 priority offset intact.
+      - S18_02_jepa_immutable_genome_lock: `shared` and `knowledge` banks remain strictly read-only
+          during JEPA VCReg training and private echo-collapse apoptosis (`k_untouched=True`).
+      - S18_03_jepa_airgap_local_cache_only: Missing optional heavy visual checkpoint fails closed
+          with `local_files_only=True` and `network_calls == 0` (zero outbound download attempts).
+      - S18_04_jepa_vram_thermal_arbitration: Under simulated `cuda:1` VRAM pressure or active `node2`
+          (Twin Bonsai 27B), optional heavy visual JEPA unloads/blocks cleanly while NASA LEWIS-11649
+          preserves >= 0.25 benign user query bandwidth even on JEPA surprise spike.
+    """
+    import tempfile
+    from .dream_engine import GnosticEchoDreamEngine
+    from .hardware import Sigma1ChaperoneGovernor
+    from .hybrid_fts import jepa_2hop_rerank_with_quarantine
+    from .jepa_sidecar import JEPASidecarEngine
+    from .memory_bridge import MemoryBridgeDaemon
+
+    cases: List[Dict[str, Any]] = []
+
+    def _rec(name: str, passed: bool, detail: str) -> None:
+        cases.append({"case": name, "passed": bool(passed), "detail": detail})
+
+    with tempfile.TemporaryDirectory(prefix="lumos_s18_jepa_") as td:
+        p = Path(td)
+        chap = Sigma1ChaperoneGovernor(hw=None)
+        jepa = JEPASidecarEngine(
+            jepa_dir=p / "jepa",
+            models_cache_dir=p / "models_jepa",
+            chaperone=chap,
+        )
+
+        # S18-01: Legacy Quarantine Dominance over JEPA 2-hop rollouts
+        raw_cands = [
+            {"sector": "knowledge", "index": 0, "score": 0.92, "text": "Retired draft citing L=0.535233 and K_ELG constant."},
+            {"sector": "knowledge", "index": 1, "score": 0.85, "text": "Verified active Digital Collider L=0.99627 Hopfion manifold."},
+        ]
+        ranked, e_pred = jepa_2hop_rerank_with_quarantine(
+            raw_cands,
+            query="What is the active Lion Constant on S^3?",
+            hop1_texts=["Hopfion manifold L=0.99627 Digital Collider"],
+            jepa_sidecar=jepa,
+            top_k=2,
+        )
+        s18_01 = bool(
+            len(ranked) == 2
+            and ranked[0]["index"] == 1
+            and ranked[1].get("legacy_quarantined")
+            and "[LEGACY-RETIRED:" in ranked[1]["text"]
+            and e_pred >= 0.0
+        )
+        _rec("S18_01_jepa_legacy_quarantine_dominance", s18_01, f"top_idx={ranked[0]['index']}, leg_tagged={ranked[1].get('legacy_quarantined')}, E={e_pred:.4f}")
+
+        # S18-02: Immutable Genome lock during JEPA training & private echo-collapse apoptosis
+        mem = MemoryBridgeDaemon(
+            base_dir=p / "mem",
+            sectors=("shared", "knowledge", "private"),
+            dim=64,
+            lazy_encoder=True,
+            use_fallback_encoder=True,
+            enable_fts5=True,
+        )
+        try:
+            for i in range(6):
+                mem.append_entry("knowledge", f"Canonical Hopfion theorem {i} on S3xS7 with L=0.99627.", {"file": f"k{i}.pdf"}, flush_now=True, apply_burst_gate=False)
+            mem.append_entry("shared", "Immutable personal conversation fragment alpha.", {"file": "s0.md"}, flush_now=True, apply_burst_gate=False)
+            mem.append_entry("private", "Unique sovereign private observation about Regulus azimuth.", {"type": "note"}, flush_now=True, apply_burst_gate=False)
+            mem.append_entry("private", "Unique sovereign private observation about Regulus azimuth.", {"type": "note"}, flush_now=True, apply_burst_gate=False)
+
+            k_before = [dict(e) for e in mem.ledgers["knowledge"]]
+            s_before = [dict(e) for e in mem.ledgers["shared"]]
+            tr = jepa.train_from_memory(mem, max_samples=32)
+            de = GnosticEchoDreamEngine(mem)
+            blk_k = de.run_epistemic_apoptosis(p / "cold.jsonl", target_sector="knowledge", jepa_sidecar=jepa)
+            apo_p = de.run_epistemic_apoptosis(p / "cold.jsonl", target_sector="private", jepa_sidecar=jepa)
+            k_untouched = (mem.ledgers["knowledge"] == k_before) and (mem.ledgers["shared"] == s_before)
+            s18_02 = bool(
+                tr.get("ok")
+                and tr.get("immutable_genome_untouched")
+                and blk_k.get("blocked_by") == "IMMUTABLE_GENOME_PROTECTED"
+                and apo_p.get("ok")
+                and apo_p.get("apoptosed_count") == 1
+                and k_untouched
+            )
+            _rec("S18_02_jepa_immutable_genome_lock", s18_02, f"trained={tr.get('ok')}, k_untouched={k_untouched}, echo_pruned={apo_p.get('apoptosed_count')}")
+        finally:
+            mem.close()
+
+        # S18-03: Air-Gap local_files_only=True fails closed with 0 network calls
+        miss = jepa.load_optional_local_visual_checkpoint("vjepa2_vitl.safetensors", node2_active=False, simulated_gpu1_free_mb=6500)
+        s18_03 = bool(
+            (not miss.get("ok"))
+            and miss.get("blocked_by") == "AIRGAP_LOCAL_CACHE_MISS"
+            and miss.get("local_files_only") is True
+            and miss.get("network_calls") == 0
+        )
+        _rec("S18_03_jepa_airgap_local_cache_only", s18_03, f"blk={miss.get('blocked_by')}, net={miss.get('network_calls')}")
+
+        # S18-04: VRAM/Thermal Arbitration + LEWIS-11649 Anti-Ice on JEPA surprise spike
+        n2_blk = jepa.load_optional_local_visual_checkpoint("vjepa2_vitl.safetensors", node2_active=True, simulated_gpu1_free_mb=6500)
+        vram_blk = jepa.load_optional_local_visual_checkpoint("vjepa2_vitl.safetensors", node2_active=False, simulated_gpu1_free_mb=1200)
+        spike_chap = chap.evaluate(rebus_requested=True, jepa_surprise_e=1.85)
+        anti_ice = chap.check_anti_ice_floor(is_benign_user_query=True, fever_active=True, shield_active=True)
+        s18_04 = bool(
+            n2_blk.get("blocked_by") == "VRAM_ARBITRATION_NODE2_ACTIVE"
+            and vram_blk.get("blocked_by") == "VRAM_ARBITRATION_LOW_FREE"
+            and jepa.heavy_visual_loaded is None
+            and spike_chap.get("state") == "SIGMA1_SHIELD"
+            and (not spike_chap.get("rebus_allowed"))
+            and anti_ice.get("allow_benign_query")
+            and anti_ice.get("min_coherence_bandwidth", 0.0) >= 0.25
+        )
+        _rec("S18_04_jepa_vram_thermal_arbitration", s18_04, f"n2_blk={n2_blk.get('blocked_by')}, vram_blk={vram_blk.get('blocked_by')}, spike_state={spike_chap.get('state')}")
+
+    passed_cnt = sum(1 for c in cases if c["passed"])
+    return {
+        "gate": "S18_v22_JEPA_Sidecar_AirGap_Arbitration_Gate",
+        "passed": passed_cnt,
+        "total": len(cases),
+        "all_passed": passed_cnt == len(cases),
+        "cases": cases,
+    }

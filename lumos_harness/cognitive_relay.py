@@ -413,6 +413,38 @@ class SelectorAntiLoopGate:
         self.trace.append(entry)
         return entry
 
+    def precommit_jepa_check(
+        self,
+        jepa_sidecar: Any,
+        active_lens: str,
+        tool_name: str,
+        action: str,
+        target: str,
+        basin_threshold: float = 0.72,
+    ) -> Dict[str, Any]:
+        """
+        v2.2.0 Pre-Commit JEPA Trajectory Failure-Basin Gate:
+        Evaluates candidate `/auto` step BEFORE spending LLM tokens or touching `sandbox_workspace/`.
+        Never overrides WitnessGammaGate or Pendinium PQI.
+        """
+        glyph, op_name = classify_step_glyph(tool_name, action)
+        if jepa_sidecar is None:
+            return {"ok": True, "decision": "ALLOW", "glyph": glyph, "operator": op_name, "e_pred": 0.0}
+        res = jepa_sidecar.evaluate_precommit_trajectory(
+            active_lens=active_lens,
+            glyph=glyph,
+            tool_name=tool_name,
+            action=action,
+            target=target,
+            failure_signatures=self.recent_failure_signatures(limit=12),
+            basin_threshold=basin_threshold,
+        )
+        if res.get("decision") == "PRECOMMIT_PIVOT":
+            self.pivot_count += 1
+        res["glyph"] = glyph
+        res["operator"] = op_name
+        return res
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # v2.1.0 Asynchronous Proof Consensus Engine (APCE) & TCI Steady-State Titration

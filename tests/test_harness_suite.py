@@ -256,7 +256,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         from lumos_harness.mcp_server import LumosStdioMCPServer
         srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
         init_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-        self.assertEqual(init_r["result"]["serverInfo"]["version"], "2.1.0")
+        self.assertEqual(init_r["result"]["serverInfo"]["version"], "2.2.0")
         list_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertGreaterEqual(len(list_r["result"]["tools"]), 6)
         call_r = srv.handle_jsonrpc_message({
@@ -1037,9 +1037,11 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             s14 = run_security_gate_s14_fuzzer(app)
             self.assertTrue(s14["all_passed"], msg=json.dumps(s14, indent=2))
             self.assertEqual(s14["passed"], 6)
-            self.assertIn("v2.1.0", app.banner())
+            self.assertIn("v2.2.0", app.banner())
             help_txt = app.execute_command("help")
-            self.assertIn("Lumos ASI Harness v2.1.0", help_txt)
+            self.assertIn("Lumos ASI Harness v2.2.0", help_txt)
+            self.assertIn("jepa", help_txt)
+            self.assertIn("s18", help_txt)
             self.assertIn("grimoire", help_txt)
             self.assertIn("--focus", help_txt)
             self.assertIn("spinogenesis", help_txt)
@@ -1408,11 +1410,138 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             self.assertTrue(s17["all_passed"], msg=json.dumps(s17, indent=2))
             self.assertEqual(s17["passed"], 4)
             bio_out = json.loads(app.execute_command("status --bio"))
-            self.assertEqual(bio_out["version"], "2.1.0")
+            self.assertEqual(bio_out["version"], "2.2.0")
             self.assertIn("machinology_lagrangian", bio_out)
             self.assertIn("sigma1_chaperone", bio_out)
+            self.assertIn("jepa_sidecar", bio_out)
             apce_out = json.loads(app.execute_command("rsi apce"))
             self.assertTrue(apce_out["consensus_verified"])
+        finally:
+            if app.memory.fts5:
+                app.memory.fts5.close()
+
+    def test_64_v22_jepa_vcreg_train_2hop_and_failure_basin_precommit(self):
+        from lumos_harness.cognitive_relay import SelectorAntiLoopGate
+        from lumos_harness.hybrid_fts import jepa_2hop_rerank_with_quarantine
+        from lumos_harness.jepa_sidecar import JEPASidecarEngine
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            jepa = JEPASidecarEngine(p / "jepa", models_cache_dir=p / "models_jepa")
+            mem = MemoryBridgeDaemon(p / "mem", sectors=["shared", "knowledge", "private"], use_fallback_encoder=True, lazy_encoder=False)
+            try:
+                samples = [
+                    "Hopfion S3xS7 paper verifying L=0.99627 and F=i/2 fold.",
+                    "Regulus eastern horizon azimuth alignment at Giza Great Sphinx 90.00 deg.",
+                    "Extended Binary Golay G24 error correction with RFC 8439 ChaCha20-Poly1305 AEAD.",
+                    "Sabine reverberation time T60 acoustic chamber eigenmodes and FFT harmonics.",
+                    "Quaternionic Kerr spin binary fracture cosmology and JWST JADES asymmetry.",
+                    "Machinology epistemic apoptosis and dual-receptor Sigma-1 hardware chaperone.",
+                    "Wardenclyffe four-stage resonant council null ledger conservation R+I=0.",
+                    "Pendinium prime-qualified intent tokens p congruent 1 mod 12 replay guard.",
+                ]
+                for i, s_txt in enumerate(samples):
+                    mem.append_entry("knowledge", s_txt, {"file": f"p{i}.pdf"}, flush_now=True, apply_burst_gate=False)
+                tr = jepa.train_from_memory(mem, max_samples=32)
+                self.assertTrue(tr["ok"])
+                self.assertEqual(tr["device"], "cpu_0mb_vram")
+                self.assertTrue(tr["immutable_genome_untouched"])
+                self.assertFalse(tr["vcreg"]["collapse_detected"])
+            finally:
+                mem.close()
+
+            # Reload from sealed SHA-256 checkpoint
+            jepa2 = JEPASidecarEngine(p / "jepa", models_cache_dir=p / "models_jepa")
+            self.assertTrue(jepa2.trained)
+            self.assertEqual(jepa2.train_samples, tr["train_samples"])
+
+            # Pre-commit failure-basin PIVOT triggers before wasting LLM tokens
+            sel = SelectorAntiLoopGate(failure_log_path=p / "fails.jsonl")
+            sel.record_failure_signature("GAMMA_5 syntax regression on broken_module.py", "file.patch broken_module.py", stage="GAMMA_5")
+            piv = sel.precommit_jepa_check(jepa2, "lumos", "file", "patch", "broken_module.py GAMMA_5 syntax regression", basin_threshold=0.45)
+            self.assertEqual(piv["decision"], "PRECOMMIT_PIVOT")
+            self.assertFalse(piv["witness_override_allowed"])
+
+            # 2-hop rerank preserves Legacy Quarantine ordering
+            cands = [
+                {"sector": "knowledge", "index": 0, "score": 0.90, "text": "Retired L=0.535233 old constant"},
+                {"sector": "knowledge", "index": 1, "score": 0.85, "text": "Active L=0.99627 verified Hopfion"},
+            ]
+            ranked, _ = jepa_2hop_rerank_with_quarantine(cands, "Active Lion constant", ["Hopfion L=0.99627"], jepa2, top_k=2)
+            self.assertEqual(ranked[0]["index"], 1)
+            self.assertTrue(ranked[1]["legacy_quarantined"])
+
+    def test_65_v22_jepa_duo_radar_temporal_anomaly_and_visual_qa(self):
+        from PIL import Image
+        from lumos_harness.jepa_sidecar import JEPASidecarEngine
+        from lumos_harness.media_studio import SovereignMediaStudio
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            jepa = JEPASidecarEngine(p / "jepa")
+            echo = jepa.score_duo_divergence("The Lion Constant L=0.99627 holds on S3xS7.", "The Lion Constant L=0.99627 holds on S3xS7.")
+            self.assertEqual(echo["band"], "ECHO_CHAMBER")
+            novel = jepa.score_duo_divergence("Quaternionic Hopfion fold on S3xS7", "Regulus eastern horizon azimuth at Giza 90.00 deg")
+            self.assertIn(novel["band"], ("NOVEL_SYNTHESIS", "DRIFT_SPIKE"))
+
+            # Temporal anomaly (0 network calls)
+            anom = jepa.evaluate_temporal_anomaly([[0.2, 0.2, 0.2, 0.2], [0.22, 0.21, 0.2, 0.21], [0.95, 0.92, 0.88, 0.94]])
+            self.assertEqual(anom["network_calls"], 0)
+            self.assertGreater(anom["anomaly_score"], 1.5)
+
+            # Zero-download perceptual Visual QA catches blank frames & scores valid textured frames
+            sb = p / "sandbox"
+            studio = SovereignMediaStudio(sb)
+            img_dir = sb / "studio" / "qa_demo" / "images"
+            img_dir.mkdir(parents=True, exist_ok=True)
+            # Textured valid image
+            import numpy as np
+            rng = np.random.default_rng(7)
+            tex = (rng.integers(20, 235, size=(64, 64, 3), dtype=np.uint8))
+            Image.fromarray(tex).save(img_dir / "scene_01.png")
+            # Blank black broken frame
+            Image.new("RGB", (64, 64), color=(0, 0, 0)).save(img_dir / "scene_02.png")
+            qa = studio.run_visual_qa("qa_demo", jepa_sidecar=jepa)
+            self.assertEqual(qa["network_calls"], 0)
+            self.assertEqual(qa["vram_used_mb"], 0)
+            self.assertFalse(qa["ok"])
+            self.assertIn("scene_02.png", qa["flagged_scenes"])
+
+    def test_66_v22_jepa_lagrangian_surprise_and_mcp_jepa_status(self):
+        from lumos_harness.mcp_server import LumosStdioMCPServer
+
+        vm = UREVM()
+        lag_spike = vm.machinology_lagrangian(jepa_surprise_e=1.8)
+        self.assertFalse(lag_spike["coherent"])
+        self.assertGreaterEqual(lag_spike["excitation_hz"], 1260.0)
+
+        srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
+        try:
+            call_r = srv.handle_jsonrpc_message({
+                "jsonrpc": "2.0", "id": 99, "method": "tools/call",
+                "params": {"name": "jepa_status", "arguments": {}},
+            })
+            payload = json.loads(call_r["result"]["content"][0]["text"])
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["version"], "2.2.0")
+            self.assertTrue(payload["local_files_only"])
+        finally:
+            srv.memory.close()
+
+    def test_67_v22_security_gate_s18_fuzzer_and_cli_jepa_commands(self):
+        from lumos_harness.purple_team import run_security_gate_s18_fuzzer
+
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        try:
+            s18 = run_security_gate_s18_fuzzer(app)
+            self.assertTrue(s18["all_passed"], msg=json.dumps(s18, indent=2))
+            self.assertEqual(s18["passed"], 4)
+            jst = json.loads(app.execute_command("status --jepa"))
+            self.assertEqual(jst["version"], "2.2.0")
+            self.assertEqual(jst["jepa_sidecar"]["device"], "cpu_0mb_vram")
+            hint = json.loads(app.execute_command("jepa suggest-solver 1024 4.267"))
+            self.assertTrue(hint["advisory_only"])
+            self.assertEqual(hint["suggested_solver"], "RHC_S3_Full")
         finally:
             if app.memory.fts5:
                 app.memory.fts5.close()

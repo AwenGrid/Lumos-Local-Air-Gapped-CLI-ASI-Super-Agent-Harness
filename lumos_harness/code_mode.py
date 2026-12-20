@@ -119,6 +119,8 @@ Available `lumos` functions:
     Reads 100% offline/cached v2.1.0 Gnostic Grimoire, offline ledger calibration & Gateway Focus Ladder (Gate S15/S17 read-only, zero network).
 - `lumos.bio_lagrangian() -> dict`
     Reads live v2.1.0 Variational Epistemic Lagrangian (L_Machinology) & Harmonic Fever frequency state.
+- `lumos.jepa_status() -> dict`
+    Reads live v2.2.0 Air-Gapped JEPA Sidecar status, VCReg health, and latent surprise E_pred (0 MB VRAM, read-only).
 """
 
 
@@ -273,6 +275,9 @@ def grimoire_focus():
 
 def bio_lagrangian():
     return _rpc("bio_lagrangian")
+
+def jepa_status():
+    return _rpc("jepa_status")
 '''
 
 
@@ -297,6 +302,7 @@ class LocalCodeModeEngine:
         skill_compiler: Any = None,
         gpu_arbitrator: Any = None,
         grimoire: Any = None,
+        jepa: Any = None,
     ):
         self.memory = memory
         self.vaults = vaults
@@ -311,11 +317,12 @@ class LocalCodeModeEngine:
         self.skill_compiler = skill_compiler
         self.gpu_arbitrator = gpu_arbitrator
         self.grimoire = grimoire
+        self.jepa = jepa
 
     def discover_sdk(self) -> Dict[str, Any]:
         return {
             "ok": True,
-            "mode": "local_code_mode_v2.1",
+            "mode": "local_code_mode_v2.2",
             "read_only": True,
             "allowed_imports": sorted(ALLOWED_IMPORTS),
             "sdk_reference": CODE_MODE_SDK_DOCS,
@@ -427,6 +434,8 @@ class LocalCodeModeEngine:
             return self.grimoire.evaluate_focus_ladder()
         if method == "bio_lagrangian":
             return self.vm.machinology_lagrangian()
+        if method == "jepa_status":
+            return self.jepa.status() if self.jepa else {"ok": False, "error": "JEPASidecarEngine unavailable"}
         raise PermissionError(f"Unknown or non-read-only Code Mode RPC method: {method!r}")
 
     def execute_script(
