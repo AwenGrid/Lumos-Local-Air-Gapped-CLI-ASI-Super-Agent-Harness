@@ -138,16 +138,24 @@ Inside `LUMOS_CLI [000/370 | chill]>`:
 
 - **Zero-VRAM VCReg JEPA Sidecar (`jepa_sidecar.py`, `jepa [status|train|probe <q>|qa <proj>|suggest-solver <n> <r>]`, `status --jepa`):** Runs a compact `1024 → 128 → 1024` latent predictor in `< 1 ms` on host CPU (0 MB GPU VRAM, never competing with primary/secondary GPUs), trains locally in seconds from read-only memory embeddings, and persists a SHA-256 checkpoint in `sandbox_workspace/jepa/`. Optional heavy visual checkpoints under `models/jepa/` enforce strict `local_files_only=True` and refuse co-resident `cuda:1` loading while `node2` is active.
 - **Pre-Commit `/auto` Failure-Basin Gate, 2-Hop Manifold Transition & Epistemic Surprise:** Rolls out `/auto` steps against logged `GAMMA_5`/`GROUND` failure basins for pre-commit `PIVOT` (strictly upstream of `WitnessGammaGate`/PQI), enhances `/deep` with 2-hop predictive retrieval upstream of Legacy Quarantine, feeds $E_{\text{pred}}$ into `ure_vm.py::machinology_lagrangian` + `Sigma1ChaperoneGovernor` (preserving `LEWIS-11649` anti-ice), adds Twin-Node Echo/Synthesis Radar on `@nodeA @nodeB` & `/duo`, adds private echo-collapse detection to `dream --apoptosis`, adds offline temporal anomaly scoring to `grimoire --focus`, and adds zero-download Visual QA (`studio qa <proj>`).
-- **MCP `v2.2.0` (`jepa_status`), Code Mode `lumos.jepa_status()` & Security Gate S18 (`purple-team s18`):** Scales verification to **`18/18` Security Gates (S1–S18)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`68/68` Unit Tests**.
+- **MCP `v2.2.0` (`jepa_status`), Code Mode `lumos.jepa_status()` & Security Gate S18 (`purple-team s18`):** Verified across `S18-01`..`S18-04`.
 
 ---
 
-## 12. Running All Verification Gates
+## 12. Tri-Bank `6 + 4 + 4` Library, `LazyJSONLLedger` & Obsidian Constellation (v2.3.0)
+
+- **4th Immutable Sector `library` + `LazyJSONLLedger` (`memory_bridge.py`, `scripts/import_library_faiss.py`):** Supports large external reference/book corpora (`360k+` chunks) in 16-bit MMAP FP16 FAISS + disk-backed `int64` byte-offset JSONL (~3 MB RAM, ~0.02s boot, 0 MB GPU VRAM). Zero-re-embedding importer converts compatible `1024d` `bge-large` FP32 archives straight to FP16 + SQLite FTS5.
+- **Tri-Bank `6 + 4 + 4` RAG (`prompt_engine.py`, `cli_repl.py`, MCP `v2.3.0`):** Balances `6` `shared` + `4` `knowledge` + `4` `library` below the KV-Prefix boundary (gracefully degrading to `6 + 6` when `library` is empty), adds `/lib <query>`, `memory search-lib <query>`, `dream [lens] library`, and MCP `search_library`.
+- **Obsidian 46-Hub Constellation & `vault sync-pings` (`obsidian_vault.py`):** Expands auto-wikilink concept hubs from `18` → `46` and imports legacy `.md` dream archives as curated volume digests + top individual `DreamID` notes paired with `private_vault/` Spinogenesis — scaling verification to **`18/18` Security Gates (S1–S18)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`70/70` Unit Tests**.
+
+---
+
+## 13. Running All Verification Gates
 
 ```bash
 # Full Security Gate (S1-S18) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6):
 python scripts/run_security_and_prod_gates.py
 
-# Full Automated Unit & Integration Suite (68/68):
+# Full Automated Unit & Integration Suite (70/70):
 python -m unittest discover -s tests -v
 ```

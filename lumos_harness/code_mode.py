@@ -82,7 +82,7 @@ NO `os`, `sys`, `subprocess`, `socket`, `open`, or network calls allowed. Print 
 
 Available `lumos` functions:
 - `lumos.memory_search(query: str, bank: str = "knowledge", top_k: int = 12) -> list[dict]`
-    Hybrid FTS5 + 16-bit FAISS + CMHML v10.0 + Legacy Quarantine search (`bank`: "knowledge"|"shared"|"all").
+    Hybrid FTS5 + 16-bit FAISS + CMHML v10.0 + Legacy Quarantine search (`bank`: "knowledge"|"library"|"shared"|"all").
 - `lumos.memory_deep(query: str, bank: str = "knowledge", top_k: int = 12, hops: int = 2) -> dict`
     2-hop CMHML recursive threading search.
 - `lumos.vault_search(query: str, vault: str = "knowledge", limit: int = 20) -> dict`
@@ -322,7 +322,7 @@ class LocalCodeModeEngine:
     def discover_sdk(self) -> Dict[str, Any]:
         return {
             "ok": True,
-            "mode": "local_code_mode_v2.2",
+            "mode": "local_code_mode_v2.3",
             "read_only": True,
             "allowed_imports": sorted(ALLOWED_IMPORTS),
             "sdk_reference": CODE_MODE_SDK_DOCS,

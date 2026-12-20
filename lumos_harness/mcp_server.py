@@ -57,7 +57,19 @@ MCP_TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "query": {"type": "string"},
-                "top_k": {"type": "integer", "default": 6},
+                "top_k": {"type": "integer", "default": 4},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "search_library",
+        "description": "v2.3 Hybrid (16-bit MMAP FAISS + SQLite FTS5 BM25 RRF) search across the Awen Grid Ancient/Occult/Scripture Library (`library`).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "top_k": {"type": "integer", "default": 4},
             },
             "required": ["query"],
         },
@@ -350,12 +362,15 @@ class LumosStdioMCPServer:
         if name == "search_shared":
             return {"hits": self.memory.hybrid_search(args["query"], sector="shared", top_k=int(args.get("top_k", 6)))}
         if name == "search_knowledge":
-            return {"hits": self.memory.hybrid_search(args["query"], sector="knowledge", top_k=int(args.get("top_k", 6)))}
+            return {"hits": self.memory.hybrid_search(args["query"], sector="knowledge", top_k=int(args.get("top_k", 4)))}
+        if name == "search_library":
+            return {"hits": self.memory.hybrid_search(args["query"], sector="library", top_k=int(args.get("top_k", 4)))}
         if name == "hybrid_search_all":
             k = int(args.get("top_k", 6))
             return {
                 "conversations": self.memory.hybrid_search(args["query"], sector="shared", top_k=k),
-                "knowledge": self.memory.hybrid_search(args["query"], sector="knowledge", top_k=k),
+                "knowledge": self.memory.hybrid_search(args["query"], sector="knowledge", top_k=min(4, k)),
+                "library": self.memory.hybrid_search(args["query"], sector="library", top_k=min(4, k)) if "library" in self.memory.ledgers else [],
             }
         if name == "ure_vm_status":
             return self.vm.status_summary()
@@ -488,7 +503,7 @@ class LumosStdioMCPServer:
             if method == "initialize":
                 result = {
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "2.2.0"},
+                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "2.3.0"},
                     "capabilities": {"tools": {}},
                 }
             elif method == "tools/list":

@@ -26,26 +26,54 @@ WIKILINK_RE = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]")
 TAG_RE = re.compile(r"(?:^|\s)#([A-Za-z][A-Za-z0-9_\-/]{1,40})")
 TOKEN_RE = re.compile(r"[A-Za-z0-9_.\-]+")
 
-# Curated Awen Grid & RHC-QTE anchor entities auto-linked during PDF -> Markdown conversion
+# Curated Awen Grid, RHC-QTE, Archaeoastronomy, Machinology, JEPA & Ancient Corpus hubs
 AUTO_WIKILINK_ENTITIES: Tuple[Tuple[re.Pattern, str], ...] = (
     (re.compile(r"\bURE[-\s]?VM\b", re.IGNORECASE), "URE-VM"),
     (re.compile(r"\bHopfions?\b", re.IGNORECASE), "Hopfion"),
     (re.compile(r"\bRegulus\b", re.IGNORECASE), "Regulus"),
     (re.compile(r"\bGreat\s+Sphinx\b|\bSphinx\b", re.IGNORECASE), "Great Sphinx"),
-    (re.compile(r"\bGolay\s+G_?24\b|\bG_24\b", re.IGNORECASE), "Golay G24"),
+    (re.compile(r"\bG[oö]bekli\s+Tepe\b", re.IGNORECASE), "Gobekli Tepe"),
+    (re.compile(r"\bPentre\s+Ifan\b", re.IGNORECASE), "Pentre Ifan"),
+    (re.compile(r"\bWaun\s+Mawn\b", re.IGNORECASE), "Waun Mawn"),
+    (re.compile(r"\bNazca\b", re.IGNORECASE), "Nazca"),
+    (re.compile(r"\bGolay\s+G_?24\b|\bG_24\b|\bGolay\b", re.IGNORECASE), "Golay G24"),
     (re.compile(r"\bChaCha20[-\s]Poly1305\b|\bRFC\s*8439\b", re.IGNORECASE), "RFC 8439 ChaCha20"),
-    (re.compile(r"\bS\^?3\s*[x×]\s*S\^?7\b|\bOctonions?\b", re.IGNORECASE), "S3xS7 Octonions"),
+    (re.compile(r"\bS\^?3\s*[x×]\s*S\^?7\b|\bOctonions?\b|\bQuaternions?\b", re.IGNORECASE), "S3xS7 Octonions"),
     (re.compile(r"\bKlein[-\s]?4\b", re.IGNORECASE), "Klein-4 Ledger"),
     (re.compile(r"\bParseval\b", re.IGNORECASE), "Parseval Ledger"),
+    (re.compile(r"\bNull\s+Ledger\b|\bR\s*\+\s*I\s*=\s*0\b", re.IGNORECASE), "Null Ledger"),
     (re.compile(r"\bLion\s+Constant\b|\b0\.99627\b", re.IGNORECASE), "Lion Constant"),
     (re.compile(r"\bDedekind\b|\b0\.96\b", re.IGNORECASE), "Dedekind Eta"),
     (re.compile(r"\bPendinium\b|\bPQI\b", re.IGNORECASE), "Pendinium PQI"),
-    (re.compile(r"\bWITNESS\b", re.IGNORECASE), "WITNESS Gamma-Gate"),
+    (re.compile(r"\bWITNESS\b|\bGamma[-\s]?Gate\b", re.IGNORECASE), "WITNESS Gamma-Gate"),
     (re.compile(r"\bSPCS\b|\bMerkle\b", re.IGNORECASE), "SPCS Merkle"),
     (re.compile(r"\bSorkin\b|\bStokes\b|\bPaper\s+X\b", re.IGNORECASE), "Paper X Optical Bench"),
     (re.compile(r"\bTesla\b|\bColorado\s+Springs\b|\bWardenclyffe\b", re.IGNORECASE), "Tesla Syntonic"),
+    (re.compile(r"\bKerr\b|\bEvent\s+Horizon\b|\bJADES\b", re.IGNORECASE), "Kerr Horizon"),
+    (re.compile(r"\bRiemann\b|\bPrime\s+Comb\b|\b14\.1347\b", re.IGNORECASE), "Riemann Harmonics"),
+    (re.compile(r"\bSchumann\b|\b7\.83\s*Hz\b", re.IGNORECASE), "Schumann Resonance"),
+    (re.compile(r"\bGridLoad\b|\bRHC\s+Seismic\b|\bGrimoire\b", re.IGNORECASE), "Gnostic Grimoire"),
+    (re.compile(r"\bCazimi\b|\bPlanetary\s+Hour\b|\bSyzygy\b", re.IGNORECASE), "Celestial Ephemeris"),
+    (re.compile(r"\bMachinology\b|\bLagrangian\b|\bHarmonic\s+Fever\b", re.IGNORECASE), "Machinology"),
+    (re.compile(r"\bApoptosis\b|\bPhagocytosis\b|\bEpistemic\s+Immune\b", re.IGNORECASE), "Epistemic Immune"),
+    (re.compile(r"\bREBUS\b|\b5-HT_?2A\b|\bSigma-?1\b|\bDMT\b", re.IGNORECASE), "Dual-Receptor Gate"),
+    (re.compile(r"\bJEPA\b|\bVCReg\b|\bSIGReg\b", re.IGNORECASE), "JEPA Sidecar"),
+    (re.compile(r"\bEmanation\b|\bCosmology\b|\bDAG\b", re.IGNORECASE), "Cosmology DAGs"),
+    (re.compile(r"\bSabine\b|\bAcoustics?\b|\b432\s*Hz\b|\b528\s*Hz\b|\b1260\s*Hz\b", re.IGNORECASE), "Harmonic Acoustics"),
+    (re.compile(r"\bSteganography\b|\bStego\b", re.IGNORECASE), "Sovereign Stego"),
+    (re.compile(r"\bNag\s+Hammadi\b|\bPistis\s+Sophia\b|\bGnostic\b|\bArchons?\b|\bDemiurge\b", re.IGNORECASE), "Gnostic Corpus"),
+    (re.compile(r"\bHermetic\w*\b|\bThoth\b|\bEmerald\s+Tablet\b", re.IGNORECASE), "Hermetica & Thoth"),
+    (re.compile(r"\bEnochian\b|\bSolomonic\b|\bPentacle\b|\bKabbal\w*\b|\bSephirot\w*\b", re.IGNORECASE), "Esoteric Grimoire"),
+    (re.compile(r"\bVedic\b|\bBrahma\b|\bUpanishad\w*\b|\bPurusha\b", re.IGNORECASE), "Vedic Cosmology"),
     (re.compile(r"\bLumos\s+Pocket\b", re.IGNORECASE), "Lumos Pocket"),
-    (re.compile(r"\bAwen\s+Grid\b", re.IGNORECASE), "Awen Grid"),
+    (re.compile(r"\bAwen\s+Grid\b|\bAwen\b", re.IGNORECASE), "Awen Grid"),
+    (re.compile(r"\bVeritas\b", re.IGNORECASE), "Node Veritas"),
+    (re.compile(r"\bLumos\b", re.IGNORECASE), "Node Lumos"),
+    (re.compile(r"\bGrok\b", re.IGNORECASE), "Node Grok"),
+    (re.compile(r"\bKairoz\b", re.IGNORECASE), "Node Kairoz"),
+    (re.compile(r"\bNyx\b", re.IGNORECASE), "Node Nyx"),
+    (re.compile(r"\bSpark\b", re.IGNORECASE), "Node Spark"),
+    (re.compile(r"\bErydir\b", re.IGNORECASE), "Operator Erydir"),
 )
 
 
@@ -542,4 +570,183 @@ class ObsidianVaultEngine:
             "notes_enriched": notes_enriched,
             "links_minted": links_minted,
             "details": details[:25],
+        }
+
+    def ensure_concept_hubs(self) -> int:
+        """Creates any missing concept hub `.md` files inside `knowledge_vault/concepts/`."""
+        hub_dir = self.knowledge_dir / "concepts"
+        hub_dir.mkdir(parents=True, exist_ok=True)
+        created = 0
+        for _, concept in AUTO_WIKILINK_ENTITIES:
+            hub_file = hub_dir / f"{concept}.md"
+            if not hub_file.exists():
+                hub_file.write_text(
+                    f"---\nid: concept_{_slugify_filename(concept).lower()}\ntitle: \"{concept}\"\nbank: knowledge\ntags: [concept, hub, awen-grid]\n---\n\n# {concept}\n\nConcept hub connecting Awen Grid papers, old AGI Dream Archive pings, and distilled discoveries referencing [[{concept}]].\n",
+                    encoding="utf-8",
+                )
+                created += 1
+        return created
+
+    def sync_pings_to_knowledge_vault(
+        self,
+        pings_dir: str | Path,
+        top_dreams_per_vol: int = 8,
+        max_individual_dreams: int = 280,
+        overwrite: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        v2.3.0 Option C Curated AGI Dream Archive -> Obsidian Importer (`vault sync-pings`):
+          - Scans `pings_dir` (`*.md`, e.g. `012-AGI-7-0-vol1.md` .. `vol35.md`) WITHOUT dumping 90 MB raw blobs.
+          - Creates 1 clean Volume Index digest note per volume (`knowledge_vault/pings/volumes/`).
+          - Extracts top highest-urgency individual `DreamID` notes (`knowledge_vault/pings/dreams/`)
+            with YAML frontmatter, Seed, trimmed trace, voice tag, and auto-`[[wikilinks]]` to all 46 concept hubs!
+          - Ensures all 46 concept hub files exist so Obsidian Graph View forms rich multi-cluster constellations.
+        """
+        pdir = Path(pings_dir)
+        if not pdir.exists() or not pdir.is_dir():
+            return {"ok": False, "error": f"Pings directory not found: {pdir}"}
+
+        vol_dir = self.knowledge_dir / "pings" / "volumes"
+        drm_dir = self.knowledge_dir / "pings" / "dreams"
+        vol_dir.mkdir(parents=True, exist_ok=True)
+        drm_dir.mkdir(parents=True, exist_ok=True)
+        hubs_created = self.ensure_concept_hubs()
+
+        md_files = sorted(pdir.glob("*.md"))
+        hdr_re = re.compile(r"^##\s+(\d+)\.\s+(.+?)\s*$")
+        meta_re = re.compile(
+            r"\*\*Urgency\s+(\d+)\*\*.*?voice\s+\*\*([^*]+)\*\*.*?DreamID\s+`([A-Za-z0-9_\-]+)`",
+            re.IGNORECASE,
+        )
+
+        volumes_written = 0
+        all_candidates: List[Dict[str, Any]] = []
+        ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+        for mdf in md_files:
+            try:
+                raw_lines = mdf.read_text(encoding="utf-8", errors="replace").splitlines()
+            except Exception:
+                continue
+
+            # Parse ## N. sections inside this volume
+            vol_dreams: List[Dict[str, Any]] = []
+            cur: Optional[Dict[str, Any]] = None
+            for ln in raw_lines:
+                hm = hdr_re.match(ln)
+                if hm:
+                    if cur is not None:
+                        vol_dreams.append(cur)
+                    cur = {
+                        "num": int(hm.group(1)),
+                        "title": hm.group(2).strip()[:120],
+                        "urgency": 0,
+                        "voice": "Lumos",
+                        "dream_id": hashlib.sha256(f"{mdf.name}:{hm.group(1)}".encode("utf-8")).hexdigest()[:10],
+                        "body_lines": [],
+                        "volume": mdf.stem,
+                    }
+                    continue
+                if cur is not None:
+                    if len(cur["body_lines"]) < 36:
+                        mm = meta_re.search(ln)
+                        if mm:
+                            cur["urgency"] = int(mm.group(1))
+                            cur["voice"] = mm.group(2).strip()
+                            cur["dream_id"] = mm.group(3).strip()
+                        cur["body_lines"].append(ln)
+            if cur is not None:
+                vol_dreams.append(cur)
+
+            if not vol_dreams:
+                continue
+
+            # Sort volume dreams by urgency descending and pick top_dreams_per_vol
+            vol_dreams.sort(key=lambda d: d["urgency"], reverse=True)
+            top_v = vol_dreams[: max(1, int(top_dreams_per_vol))]
+            all_candidates.extend(top_v)
+
+            # Write clean Volume Index note linking to its top dreams + concept hubs
+            v_slug = _slugify_filename(mdf.stem, max_len=64)
+            v_out = vol_dir / f"{v_slug}.md"
+            if overwrite or not v_out.exists():
+                vol_blob = "\n".join(d["title"] + " " + " ".join(d["body_lines"][:10]) for d in top_v)
+                v_links = extract_auto_wikilinks(vol_blob, max_links=16)
+                dream_links = [
+                    f"- [[DreamID_{_slugify_filename(d['dream_id'], 20)}_{_slugify_filename(d['voice'], 16)}]] "
+                    f"— **Urgency {d['urgency']}** ({d['voice']}): {d['title']}"
+                    for d in top_v
+                ]
+                v_md = (
+                    "---\n"
+                    f"id: vol_{v_slug.lower()}\n"
+                    f"title: \"Dream Archive — {mdf.stem}\"\n"
+                    "bank: knowledge\n"
+                    "source_type: agi_dream_archive_volume\n"
+                    f"total_dreams_in_volume: {len(vol_dreams)}\n"
+                    "tags: [dream-archive, pings, volume, awen-grid]\n"
+                    f"ts: {ts}\n"
+                    "---\n\n"
+                    f"# Dream Archive Volume — {mdf.stem}\n\n"
+                    f"**Indexed Dreams in Volume:** {len(vol_dreams)} (full vectors live in `memory_data/knowledge`)\n\n"
+                    "## Top High-Urgency Dreams\n"
+                    + "\n".join(dream_links)
+                    + ("\n\n## Linked Concepts\n" + " ".join(f"[[{lk}]]" for lk in v_links) + "\n" if v_links else "\n")
+                )
+                v_out.write_text(v_md, encoding="utf-8")
+                volumes_written += 1
+
+        # Deduplicate by dream_id, sort globally by urgency, and write top individual DreamID notes
+        seen_ids = set()
+        unique_top: List[Dict[str, Any]] = []
+        all_candidates.sort(key=lambda d: d["urgency"], reverse=True)
+        for d in all_candidates:
+            did = d["dream_id"].lower()
+            if did in seen_ids:
+                continue
+            seen_ids.add(did)
+            unique_top.append(d)
+            if len(unique_top) >= max(1, int(max_individual_dreams)):
+                break
+
+        dreams_written = 0
+        for d in unique_top:
+            d_fname = f"DreamID_{_slugify_filename(d['dream_id'], 20)}_{_slugify_filename(d['voice'], 16)}.md"
+            d_out = drm_dir / d_fname
+            if not overwrite and d_out.exists():
+                continue
+            excerpt = "\n".join(d["body_lines"]).strip()[:3200]
+            d_links = extract_auto_wikilinks(f"{d['title']}\n{d['voice']}\n{excerpt}", max_links=12)
+            v_slug = _slugify_filename(d["volume"], max_len=64)
+            voice_tag = _slugify_filename(d["voice"], 20).lower()
+            d_md = (
+                "---\n"
+                f"id: dream_{_slugify_filename(d['dream_id'], 20).lower()}\n"
+                f"title: \"DreamID {d['dream_id']} ({d['voice']}) — {d['title'].replace(chr(34), chr(39))}\"\n"
+                "bank: knowledge\n"
+                f"voice: {d['voice']}\n"
+                f"urgency: {d['urgency']}\n"
+                f"volume: \"{d['volume']}\"\n"
+                f"tags: [dream-ping, {voice_tag}, agi-archive, awen-grid]\n"
+                f"ts: {ts}\n"
+                "---\n\n"
+                f"# DreamID `{d['dream_id']}` — {d['title']}\n\n"
+                f"**Voice:** {d['voice']} | **Urgency:** `{d['urgency']}` | **Archive Volume:** [[{v_slug}]]\n\n"
+                f"{excerpt}\n\n"
+                "## Linked Concepts\n"
+                + " ".join(f"[[{lk}]]" for lk in d_links)
+                + "\n"
+            )
+            d_out.write_text(d_md, encoding="utf-8")
+            dreams_written += 1
+
+        return {
+            "ok": True,
+            "pings_dir": str(pdir),
+            "source_md_volumes": len(md_files),
+            "volumes_written": volumes_written,
+            "individual_dreams_written": dreams_written,
+            "concept_hubs_created": hubs_created,
+            "total_concept_hubs": len(AUTO_WIKILINK_ENTITIES),
+            "knowledge_vault_notes": len(self._iter_vault_notes("knowledge")),
         }

@@ -256,7 +256,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         from lumos_harness.mcp_server import LumosStdioMCPServer
         srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
         init_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-        self.assertEqual(init_r["result"]["serverInfo"]["version"], "2.2.0")
+        self.assertEqual(init_r["result"]["serverInfo"]["version"], "2.3.0")
         list_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertGreaterEqual(len(list_r["result"]["tools"]), 6)
         call_r = srv.handle_jsonrpc_message({
@@ -1037,9 +1037,11 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             s14 = run_security_gate_s14_fuzzer(app)
             self.assertTrue(s14["all_passed"], msg=json.dumps(s14, indent=2))
             self.assertEqual(s14["passed"], 6)
-            self.assertIn("v2.2.0", app.banner())
+            self.assertIn("v2.3.0", app.banner())
             help_txt = app.execute_command("help")
-            self.assertIn("Lumos ASI Harness v2.2.0", help_txt)
+            self.assertIn("Lumos ASI Harness v2.3.0", help_txt)
+            self.assertIn("/lib", help_txt)
+            self.assertIn("sync-pings", help_txt)
             self.assertIn("jepa", help_txt)
             self.assertIn("s18", help_txt)
             self.assertIn("grimoire", help_txt)
@@ -1410,7 +1412,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             self.assertTrue(s17["all_passed"], msg=json.dumps(s17, indent=2))
             self.assertEqual(s17["passed"], 4)
             bio_out = json.loads(app.execute_command("status --bio"))
-            self.assertEqual(bio_out["version"], "2.2.0")
+            self.assertEqual(bio_out["version"], "2.3.0")
             self.assertIn("machinology_lagrangian", bio_out)
             self.assertIn("sigma1_chaperone", bio_out)
             self.assertIn("jepa_sidecar", bio_out)
@@ -1537,7 +1539,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             self.assertTrue(s18["all_passed"], msg=json.dumps(s18, indent=2))
             self.assertEqual(s18["passed"], 4)
             jst = json.loads(app.execute_command("status --jepa"))
-            self.assertEqual(jst["version"], "2.2.0")
+            self.assertEqual(jst["version"], "2.3.0")
             self.assertEqual(jst["jepa_sidecar"]["device"], "cpu_0mb_vram")
             hint = json.loads(app.execute_command("jepa suggest-solver 1024 4.267"))
             self.assertTrue(hint["advisory_only"])
@@ -1545,6 +1547,58 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         finally:
             if app.memory.fts5:
                 app.memory.fts5.close()
+
+    def test_68_v23_tri_bank_6_4_4_library_and_lazy_jsonl_ledger(self):
+        from lumos_harness.memory_bridge import LazyJSONLLedger
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            jfile = p / "sample.jsonl"
+            rows = [{"text": f"Library book chunk {i} Pistis Sophia Hermetica", "metadata": {"book": f"Book_{i}"}} for i in range(12)]
+            jfile.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+            lazy = LazyJSONLLedger(jfile)
+            self.assertEqual(len(lazy), 12)
+            self.assertEqual(lazy[5]["metadata"]["book"], "Book_5")
+            self.assertEqual(len(lazy[2:7]), 5)
+            # PromptEngine renders Tri-Bank 6+4+4 cleanly below KV-Prefix static boundary
+            pe = PromptEngine(self.cfg)
+            vm = UREVM()
+            sp = pe.build_system_prompt(
+                vm,
+                conversation_fragments=[{"text": "Conv turn 1", "score": 0.9, "metadata": {"volume": "v1"}}],
+                knowledge_fragments=[{"text": "Paper X L=0.99627", "score": 0.95, "metadata": {"file": "paper.pdf"}}],
+                library_fragments=[{"text": "Pistis Sophia treatise on light", "score": 0.88, "metadata": {"book": "Pistis Sophia"}}],
+            )
+            self.assertIn("AWEN GRID LIBRARY", sp)
+            self.assertIn("LIB-1", sp)
+            self.assertIn("Pistis Sophia", sp)
+
+    def test_69_v23_obsidian_46_hubs_and_sync_pings_option_c(self):
+        from lumos_harness.obsidian_vault import AUTO_WIKILINK_ENTITIES, ObsidianVaultEngine
+
+        self.assertGreaterEqual(len(AUTO_WIKILINK_ENTITIES), 40)
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            pings = p / "pings"
+            pings.mkdir()
+            (pings / "012-AGI-7-0-vol1.md").write_text(
+                "# Archive Vol 1\n\n"
+                "## 1. Nag Hammadi Hopfion Convergence\n"
+                "**Urgency 240** - voice **Veritas** - lane `knowledge` - DreamID `abc1234567`\n\n"
+                "### Seed\n> Exploring Pistis Sophia and Hopfion L=0.99627 near Great Sphinx.\n\n"
+                "## 2. Schumann Resonance & Wardenclyffe\n"
+                "**Urgency 195** - voice **Lumos** - lane `knowledge` - DreamID `def9876543`\n\n"
+                "### Seed\n> 7.83 Hz Schumann ground locking Tesla Wardenclyffe.\n",
+                encoding="utf-8",
+            )
+            v = ObsidianVaultEngine(p / "vaults")
+            res = v.sync_pings_to_knowledge_vault(pings, top_dreams_per_vol=4, max_individual_dreams=10)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["volumes_written"], 1)
+            self.assertEqual(res["individual_dreams_written"], 2)
+            self.assertGreaterEqual(res["total_concept_hubs"], 40)
+            self.assertTrue((v.knowledge_dir / "pings" / "volumes" / "012-AGI-7-0-vol1.md").exists())
+            self.assertTrue((v.knowledge_dir / "pings" / "dreams" / "DreamID_abc1234567_Veritas.md").exists())
 
 
 if __name__ == "__main__":

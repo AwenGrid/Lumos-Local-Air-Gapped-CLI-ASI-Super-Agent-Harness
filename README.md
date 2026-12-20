@@ -74,7 +74,10 @@ A stand-alone, sovereign, CLI-first local AI orchestration harness built for **b
 - **v2.2.0 Air-Gapped 0-VRAM JEPA Sidecar & Security Gate S18 (`jepa_sidecar.py`, `cognitive_relay.py`, `hybrid_fts.py`, `media_studio.py`, `mcp_server.py` v2.2.0):**
   - **Zero-VRAM VCReg Latent World Model (`jepa [status|train|probe <q>|qa <proj>|suggest-solver]`, `status --jepa`):** Compact `1024 → 128 → 1024` predictor running in `< 1 ms` on CPU (0 MB GPU VRAM, never competing with dual-GPU LLMs), locally trainable in seconds from read-only memory embeddings, and sealed with SHA-256 (`local_files_only=True` fail-closed on optional heavy checkpoints + strict `cuda:1` VRAM arbitration).
   - **Pre-Commit `/auto` Failure-Basin Gate, 2-Hop Manifold Transition, Twin-Node Echo/Synthesis Radar & Zero-Download Visual QA:** Issues pre-commit `PIVOT` before doomed `/auto` steps (upstream of mandatory `WitnessGammaGate`/PQI), predicts 2-hop targets in `/deep` upstream of Legacy Quarantine, wires $E_{\text{pred}}$ into `ure_vm.py::machinology_lagrangian` & `Sigma1ChaperoneGovernor`, detects private echo-collapse in `dream --apoptosis`, scores offline temporal anomalies in `grimoire --focus`, adds live Twin-Node Radar on `@nodeA @nodeB` & `/duo`, and runs zero-download perceptual/latent Visual QA (`studio qa <proj>`).
-  - **MCP `v2.2.0` (`jepa_status`), Code Mode `lumos.jepa_status()` & Security Gate S18 (`purple-team s18`):** Scales verification to **`18/18` Security Gates (S1–S18)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`68/68` automated unit tests**.
+  - **MCP `v2.2.0` (`jepa_status`), Code Mode `lumos.jepa_status()` & Security Gate S18 (`purple-team s18`):** Verified across `S18-01`..`S18-04`.
+- **v2.3.0 Tri-Bank `6 + 4 + 4` Library, `LazyJSONLLedger` & Obsidian 46-Hub Constellation (`memory_bridge.py`, `obsidian_vault.py`, `prompt_engine.py`, `scripts/import_library_faiss.py`, `mcp_server.py` v2.3.0):**
+  - **4th Immutable `library` Sector & `LazyJSONLLedger`:** Disk-backed byte-offset JSONL (~3 MB RAM, `0.02s` boot) + 16-bit MMAP FP16 FAISS + zero-re-embedding importer (`scripts/import_library_faiss.py`) for 360k+ book/reference corpora with `6 + 4 + 4` Tri-Bank RAG (gracefully falling back to `6 + 6` when `library` is empty), `/lib <query>`, `memory search-lib`, `dream library`, and MCP `search_library` (`v2.3.0`).
+  - **Obsidian 46-Hub Constellation (`vault sync-pings`):** Expands auto-wikilink concept hubs from `18` → `46` and imports legacy `.md` dream archives into curated volume digests + top `DreamID` notes paired with `private_vault/` Spinogenesis — scaling verification to **`18/18` Security Gates (S1–S18)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`70/70` automated unit tests**.
 - **Canonical URE-VM, Proofs & Geometric Acceleration:**
   - 8 branch-free Klein-4 opcodes, 4-Channel Parseval Ledger, 370-tick clock with preemptive Tick `360` $O(1)$ `FOLD` intercept before Forbidden State `361` ($19^2$), CCWC2027 `LogQuaternion` arithmetic (`[1e-300, 1e+300]`, 60-product prefix sharing), and hash-chained Provenance Sealing with real measured NVML hardware joules.
   - `HoRPC` tensor-train SVD proof compression + `SPCS` Merkle accumulator + `TFQS` 10D hyperbolic task scheduler.
@@ -121,7 +124,7 @@ python scripts/launch_lumos.py --dream-bg
 # Full Security Gate (S1-S18) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
 python scripts/run_security_and_prod_gates.py
 
-# Full 68-test automated unit & integration suite:
+# Full 70-test automated unit & integration suite:
 python -m unittest discover -s tests -v
 ```
 

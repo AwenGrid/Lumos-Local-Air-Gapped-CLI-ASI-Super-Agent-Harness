@@ -177,6 +177,122 @@ def _create_faiss_index(dim: int, use_fp16: bool = True) -> Any:
     return faiss.IndexFlatIP(dim)
 
 
+class LazyJSONLLedger:
+    """
+    v2.3.0 Zero-RAM Disk-Backed JSONL Ledger (supports 360k+ Awen Grid Library chunks in ~3 MB RAM!).
+    Builds/caches `<sector>_offsets.npy` (int64 byte offsets) and serves O(1) random access via seek(),
+    with zero persistent open file handles on Windows.
+    """
+
+    def __init__(self, jsonl_path: Path):
+        self.path = Path(jsonl_path)
+        self.offsets_path = self.path.with_name(self.path.stem + "_offsets.npy")
+        self.meta_path = self.path.with_name(self.path.stem + "_offsets.meta.json")
+        self._offsets: np.ndarray = np.zeros(0, dtype=np.int64)
+        self._indexed_bytes: int = 0
+        self._load_or_build()
+
+    def _load_or_build(self) -> None:
+        if not self.path.exists():
+            self._offsets = np.zeros(0, dtype=np.int64)
+            self._indexed_bytes = 0
+            return
+        st = self.path.stat()
+        if self.offsets_path.exists() and self.meta_path.exists():
+            try:
+                meta = json.loads(self.meta_path.read_text(encoding="utf-8"))
+                if int(meta.get("size", -1)) == st.st_size and abs(float(meta.get("mtime", -1.0)) - st.st_mtime) < 1.0:
+                    self._offsets = np.load(self.offsets_path)
+                    self._indexed_bytes = st.st_size
+                    return
+            except Exception:
+                pass
+        offs: List[int] = []
+        with self.path.open("rb") as fh:
+            while True:
+                pos = fh.tell()
+                raw = fh.readline()
+                if not raw:
+                    break
+                if raw.strip():
+                    offs.append(pos)
+            self._indexed_bytes = fh.tell()
+        arr = np.asarray(offs, dtype=np.int64)
+        try:
+            np.save(self.offsets_path, arr)
+            self.meta_path.write_text(json.dumps({"size": st.st_size, "mtime": st.st_mtime, "count": len(arr)}), encoding="utf-8")
+            self._offsets = arr
+        except Exception:
+            self._offsets = arr
+
+    def __len__(self) -> int:
+        return int(len(self._offsets))
+
+    def __bool__(self) -> bool:
+        return len(self._offsets) > 0
+
+    def _read_at(self, idx: int) -> Dict[str, Any]:
+        off = int(self._offsets[idx])
+        with self.path.open("rb") as fh:
+            fh.seek(off)
+            raw = fh.readline().decode("utf-8", errors="replace").strip()
+        try:
+            val = json.loads(raw)
+            return val if isinstance(val, dict) else {"text": str(val), "metadata": {}}
+        except Exception:
+            return {"text": raw, "metadata": {}}
+
+    def __getitem__(self, idx: Any) -> Any:
+        if isinstance(idx, slice):
+            start, stop, step = idx.indices(len(self._offsets))
+            return [self._read_at(i) for i in range(start, stop, step)]
+        i = int(idx)
+        if i < 0:
+            i += len(self._offsets)
+        if i < 0 or i >= len(self._offsets):
+            raise IndexError(i)
+        return self._read_at(i)
+
+    def __iter__(self):
+        if not self.path.exists():
+            return
+        with self.path.open("r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                s = line.strip()
+                if not s:
+                    continue
+                try:
+                    val = json.loads(s)
+                    yield val if isinstance(val, dict) else {"text": str(val), "metadata": {}}
+                except Exception:
+                    continue
+
+    def append(self, _entry: Dict[str, Any]) -> None:
+        """Re-indexes newly appended trailing bytes after file append."""
+        if not self.path.exists():
+            return
+        new_offs: List[int] = []
+        with self.path.open("rb") as fh:
+            fh.seek(self._indexed_bytes)
+            while True:
+                pos = fh.tell()
+                raw = fh.readline()
+                if not raw:
+                    break
+                if raw.strip():
+                    new_offs.append(pos)
+            self._indexed_bytes = fh.tell()
+        if new_offs:
+            combined = np.concatenate([np.asarray(self._offsets, dtype=np.int64), np.asarray(new_offs, dtype=np.int64)])
+            self._offsets = combined
+            try:
+                st = self.path.stat()
+                np.save(self.offsets_path, combined)
+                self.meta_path.write_text(json.dumps({"size": st.st_size, "mtime": st.st_mtime, "count": len(combined)}), encoding="utf-8")
+            except Exception:
+                pass
+
+
 class MemoryBridgeDaemon:
     """RHF Memory Core v12.0 Dual-Index Daemon (JSONL + FAISS 1024d FP16/FP32)."""
 
@@ -325,17 +441,23 @@ class MemoryBridgeDaemon:
                 if not jpath.exists():
                     jpath.write_text("", encoding="utf-8")
 
-                entries: List[Dict[str, Any]] = []
-                with open(jpath, "r", encoding="utf-8") as f:
-                    for line in f:
-                        s = line.strip()
-                        if s:
-                            try:
-                                entries.append(json.loads(s))
-                            except json.JSONDecodeError:
-                                continue
-                self.ledgers[sector] = entries
-                jsonl_count = len(entries)
+                # v2.3.0 Lazy Disk-Backed Ledger for large immutable banks (e.g. 360k Awen Library -> ~3 MB RAM, 0.02s boot!)
+                if sector != "private" and jpath.stat().st_size >= 64 * 1024 * 1024:
+                    lazy_led = LazyJSONLLedger(jpath)
+                    self.ledgers[sector] = lazy_led
+                    jsonl_count = len(lazy_led)
+                else:
+                    entries: List[Dict[str, Any]] = []
+                    with open(jpath, "r", encoding="utf-8") as f:
+                        for line in f:
+                            s = line.strip()
+                            if s:
+                                try:
+                                    entries.append(json.loads(s))
+                                except json.JSONDecodeError:
+                                    continue
+                    self.ledgers[sector] = entries
+                    jsonl_count = len(entries)
 
                 if faiss is not None:
                     use_mmap = (
@@ -368,7 +490,7 @@ class MemoryBridgeDaemon:
                             index = self.indices[sector]
                         lag = jsonl_count - faiss_count
                         print(f"[Repair] '{sector}': FAISS behind JSONL ({faiss_count} < {jsonl_count}). Patching {lag} embeddings...")
-                        missing_texts = [e.get("text", "") for e in entries[faiss_count:]]
+                        missing_texts = [e.get("text", "") for e in self.ledgers[sector][faiss_count:]]
                         new_vecs = self._encode_batch(missing_texts)
                         index.add(new_vecs)
                         self._write_index_atomic(index, ipath)

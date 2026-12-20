@@ -171,6 +171,7 @@ class PromptEngine:
         rag_fragments: Optional[List[Dict[str, Any]]] = None,
         conversation_fragments: Optional[List[Dict[str, Any]]] = None,
         knowledge_fragments: Optional[List[Dict[str, Any]]] = None,
+        library_fragments: Optional[List[Dict[str, Any]]] = None,
         sandbox_mode: str = "zero-trust",
         include_tools: bool = True,
         compact_symbolic: bool = True,
@@ -308,7 +309,22 @@ class PromptEngine:
                 src_counter += 1
                 preamble_lines.append(f"[{tag}] ({src} | {mmode} | s={score:.3f}): {snippet}")
 
-        if rag_fragments and not (conversation_fragments or knowledge_fragments):
+        if library_fragments:
+            preamble_lines.append("")
+            preamble_lines.append(
+                f"=== AWEN GRID LIBRARY — ANCIENT / OCCULT / SCRIPTURE (TOP {len(library_fragments)} — HYBRID RRF) ==="
+            )
+            for idx, frag in enumerate(library_fragments[:6], 1):
+                score = frag.get("score", 0.0)
+                mmode = frag.get("match_mode", "dense")
+                meta = frag.get("metadata", {})
+                book = meta.get("book") or meta.get("file") or "library"
+                snippet = frag.get("text", "").replace("\n", " ")[:900]
+                tag = f"S{src_counter}" if citation_mode else f"LIB-{idx}"
+                src_counter += 1
+                preamble_lines.append(f"[{tag}] (library:{book} | {mmode} | s={score:.3f}): {snippet}")
+
+        if rag_fragments and not (conversation_fragments or knowledge_fragments or library_fragments):
             preamble_lines.append("")
             preamble_lines.append("=== RECALLED RHF MEMORY FRAGMENTS ===")
             for idx, frag in enumerate(rag_fragments[:6], 1):

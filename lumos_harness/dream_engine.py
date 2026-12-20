@@ -101,13 +101,26 @@ class GnosticEchoDreamEngine:
         pool_k = max(16, eff_steps * 3) if rebus else max(10, eff_steps * 2)
         raw_neighbors = self.bridge.search(steer_query, sector=sector, top_k=pool_k)
 
-        # v2.1.0 5-HT_2A REBUS: cross-pollinate `knowledge` <-> `private` ONLY (never personal `shared`!)
-        if rebus and sector == "knowledge" and self.bridge.ledgers.get("private"):
-            try:
-                priv_hits = self.bridge.search(steer_query[:200], sector="private", top_k=max(3, eff_steps // 2))
-                raw_neighbors = list(raw_neighbors) + list(priv_hits)
-            except Exception:
-                pass
+        # v2.1.0/v2.3.0 5-HT_2A REBUS: cross-pollinate `knowledge` <-> `library` <-> `private` ONLY (NEVER personal `shared`!)
+        if rebus and sector in ("knowledge", "library"):
+            if sector == "knowledge" and self.bridge.ledgers.get("library"):
+                try:
+                    lib_hits = self.bridge.search(steer_query[:200], sector="library", top_k=max(2, eff_steps // 2))
+                    raw_neighbors = list(raw_neighbors) + list(lib_hits)
+                except Exception:
+                    pass
+            elif sector == "library" and self.bridge.ledgers.get("knowledge"):
+                try:
+                    k_hits = self.bridge.search(steer_query[:200], sector="knowledge", top_k=max(2, eff_steps // 2))
+                    raw_neighbors = list(raw_neighbors) + list(k_hits)
+                except Exception:
+                    pass
+            if self.bridge.ledgers.get("private"):
+                try:
+                    priv_hits = self.bridge.search(steer_query[:200], sector="private", top_k=max(2, eff_steps // 3))
+                    raw_neighbors = list(raw_neighbors) + list(priv_hits)
+                except Exception:
+                    pass
 
         # Deduplicate visited fragment indices before reranking
         dedup_neighbors: List[Dict[str, Any]] = []

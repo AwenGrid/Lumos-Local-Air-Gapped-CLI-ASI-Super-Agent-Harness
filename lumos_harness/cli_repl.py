@@ -103,6 +103,7 @@ CLI_COMMANDS = [
     "/duo",
     "/cite",
     "/deep",
+    "/lib",
     "/code",
     "/auto",
     "/rollback",
@@ -498,13 +499,15 @@ class LumosHarnessApp:
         loaded_models = ", ".join(swarm_st["lmstudio_loaded_models"][:4]) or "None loaded (run `model load code_security`)"
         conv_cnt = mem_stats["sectors"].get("shared", {}).get("jsonl_fragments", 0)
         know_cnt = mem_stats["sectors"].get("knowledge", {}).get("jsonl_fragments", 0)
+        lib_cnt = mem_stats["sectors"].get("library", {}).get("jsonl_fragments", 0)
         priv_cnt = mem_stats["sectors"].get("private", {}).get("jsonl_fragments", 0)
         fts_ok = "FTS5+FP16 RRF" if mem_stats.get("fts5") else "FP16 FAISS"
+        rag_lbl = "6+4+4 RAG" if lib_cnt > 0 else "6+6 RAG"
 
         v_st = self.vaults.status()
         r_st = self.relay_queue.status()
         n2_online = self._is_node2_ready()
-        n2_label = f"ONLINE ({self.node2.active_model or 'ollama'} @ {self.node2.num_ctx:,} ctx)" if n2_online else "Standby (`node2 start gemma4:e4b`)"
+        n2_label = f"ONLINE ({self.node2.active_model or 'ollama'} @ {self.node2.num_ctx:,} ctx)" if n2_online else "Standby (`node2 start prism-ml-bonsai-27b`)"
         sk_cnt = self.skill_compiler.list_skills().get("count", 0)
         unread_cnt = len(self.mailbox.inbox(self.active_node, unread_only=True))
         chap_st = self.chaperone.evaluate(
@@ -515,10 +518,10 @@ class LumosHarnessApp:
         jepa_lbl = f"Trained({self.jepa.train_samples})" if self.jepa.trained else "Ready"
 
         return (
-            "\n┌──(lumos_asi_Operational_Harness v2.2.0)-[Awen Grid — JEPA Sidecar & Bio-Machinology]\n"
-            f"├─[⚡] RHF Memory Core v12.0 ({fts_ok} + MMAP + CMHML v10.0 + Associator + Legacy Quarantine) | Conversations: {conv_cnt:,} | Knowledge: {know_cnt:,} | Private: {priv_cnt:,} (6+6 RAG)\n"
+            "\n┌──(lumos_asi_Operational_Harness v2.3.0)-[Awen Grid — Tri-Bank 6+4+4 Library & JEPA]\n"
+            f"├─[⚡] RHF Memory Core v12.0 ({fts_ok} + MMAP + CMHML v10.0 + Legacy Quarantine) | Conv: {conv_cnt:,} | Know: {know_cnt:,} | Library: {lib_cnt:,} | Priv: {priv_cnt:,} ({rag_lbl})\n"
             f"├─[⚡] Obsidian Vaults | Knowledge: {v_st['knowledge_vault']['notes']} notes | Private: {v_st['private_vault']['notes']} notes | Relay: {r_st['pending_count']} pending | Mail({self.active_node.upper()}): {unread_cnt} unread\n"
-            f"├─[⚡] v2.2.0 JEPA + Bio-RSI | JEPA: {jepa_lbl} (0MB VRAM, E={self.jepa.last_surprise_e:.3f}) | Receptor: {chap_st['state']} | Skills: {sk_cnt} (Fever: {'ON' if self.skill_compiler.harmonic_fever_state().get('active') else 'Nominal'}) | TCI: {tci_lbl} | Budget: {self.budget.cfg.max_context_tokens:,} ctx\n"
+            f"├─[⚡] v2.3.0 JEPA + Bio-RSI | JEPA: {jepa_lbl} (0MB VRAM, E={self.jepa.last_surprise_e:.3f}) | Receptor: {chap_st['state']} | Skills: {sk_cnt} (Fever: {'ON' if self.skill_compiler.harmonic_fever_state().get('active') else 'Nominal'}) | TCI: {tci_lbl} | Budget: {self.budget.cfg.max_context_tokens:,} ctx\n"
             f"├─[⚡] Dual-GPU Twin-Node | Slot A (4070 LM Studio): {loaded_models} | Slot B (2080S Ollama): {n2_label}\n"
             f"├─[⚡] Nodes: {len(self.nodes.list_nodes())} lenses | Active Lens: {self.active_node.upper()} ({self.nodes.get_node_role(self.active_node)})\n"
             f"├─[⚡] Hardware | {gpu_str}\n"
@@ -526,10 +529,23 @@ class LumosHarnessApp:
             f"O = {vm_st['observer']} | L = {vm_st['lion_constant']} | Mode: {self.mode}\n"
         )
 
-    def _retrieve_dual_rag(self, query: str, node_name: Optional[str] = None) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-        conv_k = int(self.cfg.memory.get("rag_conversation_chunks", 6))
-        know_k = int(self.cfg.memory.get("rag_knowledge_chunks", 6))
+    def _retrieve_tri_rag(
+        self,
+        query: str,
+        node_name: Optional[str] = None,
+    ) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """
+        v2.3.0 Tri-Bank `6 + 4 + 4` Hybrid RAG Retrieval:
+          - 6 `shared` (Conversations: voice & relationship anchor)
+          - 4 `knowledge` (Your RHC-QTE papers & old AGI dream pings)
+          - 4 `library` (Awen Grid Ancient/Occult/Scripture Library)
+          Gracefully falls back to `6 + 6` when `library` sector is empty (e.g. fresh Public clone).
+        """
         mem_stats = self.memory.stats()
+        has_lib = mem_stats["sectors"].get("library", {}).get("faiss_vectors", 0) > 0
+        conv_k = int(self.cfg.memory.get("rag_conversation_chunks", 6))
+        know_k = int(self.cfg.memory.get("rag_knowledge_chunks", 4)) if has_lib else max(6, int(self.cfg.memory.get("rag_knowledge_chunks", 6)))
+        lib_k = int(self.cfg.memory.get("rag_library_chunks", 4)) if has_lib else 0
         use_hybrid = bool(self.cfg.memory.get("hybrid_fts5_enabled", True))
         bias_terms = self.nodes.get_symbolic_bias(node_name or self.active_node)
 
@@ -544,6 +560,11 @@ class LumosHarnessApp:
                 if mem_stats["sectors"].get("knowledge", {}).get("faiss_vectors", 0) > 0
                 else []
             )
+            raw_lib = (
+                self.memory.hybrid_search(query, sector="library", top_k=lib_k * 2, enable_associator_rerank=False)
+                if has_lib and lib_k > 0
+                else []
+            )
             know_terms = [w for h in raw_know[:4] for w in h.get("text", "").split()[:18]]
             conv_terms = [w for h in raw_conv[:4] for w in h.get("text", "").split()[:18]]
             from .hybrid_fts import apply_legacy_quarantine_filter, rerank_associator_coherence
@@ -555,7 +576,15 @@ class LumosHarnessApp:
                 rerank_associator_coherence(raw_know, query, node_bias_terms=bias_terms, cross_bank_terms=conv_terms, top_k=know_k),
                 query=query,
             )
-            return (conv_hits, know_hits)
+            lib_hits = (
+                apply_legacy_quarantine_filter(
+                    rerank_associator_coherence(raw_lib, query, node_bias_terms=bias_terms, cross_bank_terms=know_terms, top_k=lib_k),
+                    query=query,
+                )
+                if raw_lib
+                else []
+            )
+            return (conv_hits, know_hits, lib_hits)
 
         conv_hits = (
             self.memory.search(query, sector="shared", top_k=conv_k)
@@ -567,6 +596,15 @@ class LumosHarnessApp:
             if mem_stats["sectors"].get("knowledge", {}).get("faiss_vectors", 0) > 0
             else []
         )
+        lib_hits = (
+            self.memory.search(query, sector="library", top_k=lib_k)
+            if has_lib and lib_k > 0
+            else []
+        )
+        return (conv_hits, know_hits, lib_hits)
+
+    def _retrieve_dual_rag(self, query: str, node_name: Optional[str] = None) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        conv_hits, know_hits, _ = self._retrieve_tri_rag(query, node_name=node_name)
         return (conv_hits, know_hits)
 
     def dispatch_tool_call(
@@ -885,13 +923,14 @@ class LumosHarnessApp:
         self._refresh_sentinel()
         vm_rec = self.vm.step_tick("OBS_EVAL")
         node_name = self.nodes.normalize_name(node_override or self.active_node)
-        conv_hits, know_hits = self._retrieve_dual_rag(prompt_text, node_name=node_name)
+        conv_hits, know_hits, lib_hits = self._retrieve_tri_rag(prompt_text, node_name=node_name)
         node_prompt = self.nodes.get_node_prompt(node_name) if node_name != "lumos" else None
         sys_prompt = self.prompt_engine.build_system_prompt(
             self.vm,
             mode=self.mode,
             conversation_fragments=conv_hits,
             knowledge_fragments=know_hits,
+            library_fragments=lib_hits,
             sandbox_mode="zero-trust",
             active_node_name=node_name,
             active_node_prompt=node_prompt,
@@ -929,7 +968,8 @@ class LumosHarnessApp:
                 sys.stdout.write("]\n\n")
                 thinking_shown = False
             if not header_printed:
-                tag = "CITE 6+6" if citation_mode else "Hybrid 6+6"
+                rag_sz = "6+4+4" if lib_hits else "6+6"
+                tag = f"CITE {rag_sz}" if citation_mode else f"Hybrid {rag_sz}"
                 sys.stdout.write(f"[{node_name.upper()} | tick {self.vm.state.tick:03d} | {tag}]\n")
                 header_printed = True
             sys.stdout.write(tok)
@@ -1653,21 +1693,22 @@ class LumosHarnessApp:
 
         if cmd == "help":
             return (
-                "Commands (Lumos ASI Harness v2.2.0 — JEPA Sidecar & Biological Transceiver):\n"
-                "  chat <msg> | <freeform>         Hybrid 6+6 RAG chat (KV-Prefix Locked + MMAP FAISS + FTS5 + CMHML v10.0 + Associator + Legacy Quarantine)\n"
+                "Commands (Lumos ASI Harness v2.3.0 — Tri-Bank 6+4+4 Library, Obsidian Constellation & JEPA):\n"
+                "  chat <msg> | <freeform>         Tri-Bank 6+4+4 RAG chat (6 Conv + 4 Knowledge + 4 Ancient Library, KV-Prefix Locked + MMAP FAISS + FTS5 + Legacy Quarantine)\n"
+                "  /lib <query>                    Direct Hybrid search across the 360k Awen Grid Ancient/Occult/Scripture Library (`library` sector)\n"
                 "  @<nodeA> @<nodeB> <msg>         Live-Streaming Dual-GPU Twin-Node Room + JEPA Echo/Synthesis Radar (4070 + 2080S, 1 bounded round)\n"
                 "  /duo <A> <B> [--rounds 1..4] <msg>   Bounded live-streaming Twin-Node dialogue with JEPA Radar & SelectorAntiLoopGate\n"
                 "  node2 [status|start [model] [--ctx 35000|65000] [--kv q8_0|q4_0] [--lens n]|unload|stop]   RTX 2080 SUPER Ollama UUID-pinned engine\n"
                 "  mail [send <to> <msg>|inbox [node]|read [node]|clear [node]]   Persistent async node-to-node & Phone<->PC mailbox\n"
-                "  jepa [status|train|probe <q>|qa <proj>|suggest-solver <n> [ratio]]   v2.2.0 Air-Gapped 0-VRAM JEPA Sidecar (VCReg, 2-hop transition, Visual QA)\n"
+                "  jepa [status|train|probe <q>|qa <proj>|suggest-solver <n> [ratio]]   Air-Gapped 0-VRAM JEPA Sidecar (VCReg, 2-hop transition, Visual QA)\n"
                 "  grimoire [now|--live|--fresh|--hours|--json|--ledger|--predictions|--calibrate|--focus|--vault-save]  Air-Gap Grimoire + Focus 3-21, JEPA Anomaly & CAGD\n"
-                "  rsi [status|cycle [--no-llm]|tci [start [sec]|stop|status]|apce]   v2.2.0 Bio-RSI Epoch, Opt-In TCI Titration, JEPA Train & APCE Consensus\n"
+                "  rsi [status|cycle [--no-llm]|tci [start [sec]|stop|status]|apce]   Bio-RSI Epoch, Opt-In TCI Titration, JEPA Train & APCE Consensus\n"
                 "  /deep <query>                   2-Hop CMHML + JEPA Predictive Manifold retrieval + grounded chat (Legacy Quarantine locked)\n"
-                "  /code <task>                    Local Code Mode: 1-turn AST-screened Python script via `import lumos` SDK (v2.2)\n"
+                "  /code <task>                    Local Code Mode: 1-turn AST-screened Python script via `import lumos` SDK (v2.3)\n"
                 "  paste  (or Ctrl+V)              Read UTF-8 Windows clipboard and send directly\n"
                 "  /lens [node|list]               Switch active Awen Grid node lens (0 extra VRAM)\n"
                 "  /council [--wardenclyffe] [--threshold 0.99627] [--out <f>] [--nodes a,b,c] [--save] <q>   Live-streaming Wardenclyffe 4-stage / Zero-VRAM council\n"
-                "  /cite <query>                   Strict inline [S1..S12] citation mode\n"
+                "  /cite <query>                   Strict inline [S1..S14] citation mode\n"
                 "  /auto [--wardenclyffe] [--approve-writes] [--code-mode] [--json-tools] [--max-steps N] <task>  JEPA Pre-Commit + Wardenclyffe + WITNESS + Anti-Loop coding loop\n"
                 "  /rollback                       Restore sandbox files from pre-`/auto` snapshot\n"
                 "  /scratch [@out_N [start] [end]] Inspect parked large tool outputs (>200 lines) & `sandbox_workspace/exports/`\n"
@@ -1676,7 +1717,7 @@ class LumosHarnessApp:
                 "  skills [list|fitness [--cagd]|audit|forge <name> <goal>] | run-skill <name>   CAGD Closed-Loop Skill Fitness, Dry-Run Forging & Golay/AEAD execution\n"
                 "  code-mode [discover|run <py>]   Inspect `lumos` Code Mode SDK or run a direct AST-screened read-only script\n"
                 "  files [list [dir]|read <path> [s] [e]]  Inspect files inside sandbox_workspace/ (Gate S4)\n"
-                "  vault [status|sync-pdfs [dir]|spinogenesis|search <q>|read <v> <note>|links <v> <note> [depth]]  Obsidian dual-vault, [[wikilink]] graph & private Spinogenesis\n"
+                "  vault [status|sync-pdfs [dir]|sync-pings [dir]|spinogenesis|search <q>|read <v> <note>|links <v> <note> [depth]]  Obsidian dual-vault, 46 concept hubs, AGI ping archive & Spinogenesis\n"
                 "  relay [status|process [--no-llm]] | role [node]  Decoupled cognitive_relay/ queue & RHF_NODES admin/user write-lane check\n"
                 "  !<cmd> | shell <cmd>            Zero-trust piped shell (WSL2 bwrap --unshare-net / Windows)\n"
                 "  research [ephemeris [sites|site <n>|overlap [n]|sphinx [--limit N|--full|--out <f>]|<csv>]|topology [list|invariants <t>|compare <a> <b>|convergence]|ingest <sandbox_file> [--vault-sync]|codex [q]|corpus <q>|monograph <q>]\n"
@@ -1686,8 +1727,8 @@ class LumosHarnessApp:
                 "  audit [binary|scan] <path>      Read-only PE/ELF/entropy inspection & AST Python security scan\n"
                 "  refactor [ast|test|verify-sat] <arg>\n"
                 "  render3d [bench [N]|s3s7 [N] [--regime unitary|dissipative] [--auto-unload] [--export-receipt <f>]|schlieren [--rsi] [--frames N] [--width 48]|unzip [kerr_aM] [depth]|verify-dma|gui|kernels]\n"
-                "  memory [stats|repair|compact|sync-fts|compact-private [--no-llm]|export-pocket [--profile p] [--delta-since YYYY-MM-DD] [--out d]|pocket-status|ingest-code <dir>|search <q>|search-conv <q>|search-know <q>|add <t>|add-know <t>]\n"
-                "  dream [lens] [sector] [--steps N] [--rebus] | dream --apoptosis | dream --synthesize-skills [--strict] [--threshold 0.85]  Dream, REBUS, JEPA Collapse Apoptosis & Skill Synthesis\n"
+                "  memory [stats|repair|compact|sync-fts|compact-private [--no-llm]|export-pocket [--profile p] [--delta-since YYYY-MM-DD] [--out d]|pocket-status|ingest-code <dir>|search <q>|search-conv <q>|search-know <q>|search-lib <q>|add <t>|add-know <t>]\n"
+                "  dream [lens] [knowledge|library] [--steps N] [--rebus] | dream --apoptosis | dream --synthesize-skills [--strict]  Dream (knowledge/library), REBUS, JEPA Collapse Apoptosis & Skill Synthesis\n"
                 "  model [status|load <nano|bonsai|gemma4_12b|gemma4_26b|gemma4_e4b|fast_cli|reasoning|code_security>|use <profile|auto>|mode <single|swarm>|unload|plan <p>]\n"
                 "  vm [status|witness|alias <LEGACY_OP>|provenance|step <OPCODE>|reflect]\n"
                 "  purple-team [s9|s10|s11|s12|s13|s14|s15|s16|s17|s18] | sbom | forensic <topic>   RAG-poisoning & S9–S18 fuzzers, SBOM, forensic audit\n"
@@ -1998,6 +2039,14 @@ class LumosHarnessApp:
                 return "Usage: /cite <query>"
             return self.handle_chat(raw_rest, citation_mode=True)
 
+        if cmd == "/lib":
+            if not raw_rest:
+                return "Usage: /lib <query across the 360k Awen Grid Ancient/Occult/Scripture Library>"
+            if "library" not in self.memory.ledgers or not self.memory.ledgers["library"]:
+                return "[Library] `library` sector is empty. Run `scripts/import_library_faiss.py` to populate."
+            hits = self.memory.hybrid_search(raw_rest, sector="library", top_k=8)
+            return json.dumps({"query": raw_rest, "sector": "library", "count": len(hits), "hits": hits}, indent=2)
+
         if cmd == "/deep":
             if not raw_rest:
                 return "Usage: /deep <query>"
@@ -2186,6 +2235,12 @@ class LumosHarnessApp:
                     return json.dumps(self.vaults.status(), indent=2)
                 if sub == "spinogenesis":
                     return json.dumps(self.vaults.run_spinogenesis(), indent=2)
+                if sub == "sync-pings":
+                    p_dir = Path(" ".join(rest[1:])) if len(rest) > 1 else self.cfg.resolve_path("pings_dir")
+                    res_p = self.vaults.sync_pings_to_knowledge_vault(p_dir)
+                    sp_res = self.vaults.run_spinogenesis(max_links_per_note=8, max_notes=250)
+                    res_p["spinogenesis"] = {"notes_enriched": sp_res.get("notes_enriched"), "links_minted": sp_res.get("links_minted")}
+                    return json.dumps(res_p, indent=2)
                 if sub == "sync-pdfs":
                     if len(rest) > 1:
                         src_dirs = [Path(" ".join(rest[1:]))]
@@ -2322,7 +2377,7 @@ class LumosHarnessApp:
                 return self.execute_command("rsi status")
             if "--jepa" in rest:
                 return json.dumps({
-                    "version": "2.2.0",
+                    "version": "2.3.0",
                     "jepa_sidecar": self.jepa.status(),
                     "sigma1_chaperone": self.chaperone.evaluate(
                         fever_active=bool(self.skill_compiler.harmonic_fever_state().get("active")),
@@ -2336,7 +2391,7 @@ class LumosHarnessApp:
                     jepa_surprise_e=self.jepa.last_surprise_e,
                 )
                 return json.dumps({
-                    "version": "2.2.0",
+                    "version": "2.3.0",
                     "sigma1_chaperone": chap,
                     "anti_ice_floor": self.chaperone.check_anti_ice_floor(
                         is_benign_user_query=True,
@@ -2359,7 +2414,7 @@ class LumosHarnessApp:
                 focus = self.grimoire.evaluate_focus_ladder(chaperone_state=chap, jepa_sidecar=self.jepa)
                 fit = self.skill_compiler.fitness_report()
                 return json.dumps({
-                    "version": "2.2.0",
+                    "version": "2.3.0",
                     "jepa_sidecar": self.jepa.status(),
                     "machinology_lagrangian": lag,
                     "sigma1_chaperone": chap,
@@ -2377,7 +2432,7 @@ class LumosHarnessApp:
             if "--gpu-telemetry" in rest or "--asymmetric" in rest:
                 return json.dumps(
                     {
-                        "version": "2.2.0",
+                        "version": "2.3.0",
                         "asymmetric_arbitrator": self.gpu_arbitrator.evaluate(),
                         "sigma1_chaperone": self.chaperone.evaluate(
                             fever_active=bool(self.skill_compiler.harmonic_fever_state().get("active")),
@@ -2392,7 +2447,7 @@ class LumosHarnessApp:
                 )
             return json.dumps(
                 {
-                    "version": "2.2.0",
+                    "version": "2.3.0",
                     "active_node": self.active_node,
                     "active_role": self.nodes.get_node_role(self.active_node),
                     "vaults": self.vaults.status(),
@@ -2767,14 +2822,19 @@ class LumosHarnessApp:
                 return json.dumps(self.memory.ingest_codebase_ast(" ".join(rest[1:]), sector="knowledge"), indent=2)
             if sub == "search" and len(rest) > 1:
                 q = " ".join(rest[1:])
-                return json.dumps({
+                out_s = {
                     "conversations_top6": self.memory.hybrid_search(q, sector="shared", top_k=6),
-                    "knowledge_top6": self.memory.hybrid_search(q, sector="knowledge", top_k=6),
-                }, indent=2)
+                    "knowledge_top4": self.memory.hybrid_search(q, sector="knowledge", top_k=4),
+                }
+                if "library" in self.memory.ledgers and self.memory.ledgers["library"]:
+                    out_s["library_top4"] = self.memory.hybrid_search(q, sector="library", top_k=4)
+                return json.dumps(out_s, indent=2)
             if sub == "search-conv" and len(rest) > 1:
                 return json.dumps(self.memory.hybrid_search(" ".join(rest[1:]), sector="shared", top_k=6), indent=2)
             if sub == "search-know" and len(rest) > 1:
                 return json.dumps(self.memory.hybrid_search(" ".join(rest[1:]), sector="knowledge", top_k=6), indent=2)
+            if sub == "search-lib" and len(rest) > 1:
+                return json.dumps(self.memory.hybrid_search(" ".join(rest[1:]), sector="library", top_k=6), indent=2)
             if sub == "add" and len(rest) > 1:
                 entry = self.memory.append_entry("shared", " ".join(rest[1:]), {"type": "manual_note"}, flush_now=True)
                 return f"Stored fragment in 'shared': {entry['text'][:80]}"
@@ -2922,7 +2982,7 @@ class LumosHarnessApp:
                 pass
 
         print(self.banner())
-        print("Type `help` for v2.2.0 commands (`jepa`, `status --jepa`, `status --bio`, `studio qa <proj>`, `dream --rebus`, `dream --apoptosis`, `vault spinogenesis`, `rsi tci`, `rsi apce`, `grimoire --focus`, `purple-team s18`), `paste`/`Ctrl+V`, or talk directly.\n")
+        print("Type `help` for v2.3.0 commands (`/lib`, `vault sync-pings`, `vault spinogenesis`, `jepa`, `status --jepa`, `status --bio`, `studio qa <proj>`, `dream --rebus`, `grimoire --focus`, `purple-team s18`), `paste`/`Ctrl+V`, or talk directly.\n")
 
         session = None
         if not simple_input:
