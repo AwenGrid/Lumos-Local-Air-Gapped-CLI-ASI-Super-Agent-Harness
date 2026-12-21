@@ -162,16 +162,24 @@ Inside `LUMOS_CLI [000/370 | chill]>`:
 
 - **Triadic Cayley-JEPA $S^3$ Governor & Pre-Token Concept Rollout (`jepa_sidecar.py`, `jepa s3`, `jepa rollout [--hops N] <q>`, `/deep`, `/duo`):** Maintains an algebraically unit-norm session quaternion via the Quaternionic Cayley Rotor $N(\mathbf{v}) = (1+\mathbf{v})(1-\mathbf{v})^{-1} \in S^3$, persists SHA-256-sealed `session_state_s3.json` across restarts (rejecting tampered/non-unit states on boot — `S20-01`), early-stops multi-round `/duo` on Complex Fold phase-lock ($\cos\theta \ge 0.96$), and runs multi-hop continuous `1024d` + $S^3$ concept rollouts (`0` tokens, `0` MB VRAM) strictly under Legacy Quarantine.
 - **Extended Binary Golay $G_{24}$ Compaction Guard & Arctan Spiral Fold (`phase5_crypto.py`, `memory golay-audit`, `grimoire --focus`):** Protects `private` compacted Decision Cards and `cognitive_relay/` packets with `(24,12,8)` Golay codeword pairs (`1..3`-bit deterministic self-repair, `>3`-bit quarantine evacuation, hard Immutable Genome Lock on `shared`/`knowledge`/`library`), and adds branch-free `arctan_spiral_fold` anomaly normalization (`NaN`/`Inf`/`sigma=0` safe, `0` network calls).
-- **5-Step $S^3 \times S^7$ Phase-Lock Verification (`render3d s3s7 --verify-lock [--ticks N]`), Protocol E-O4c Codex (#49) & Security Gate S20 (`purple-team s20`):** Audits Dual-GPU VRAM arbitration, `||q||_2 = 1.0` + `snorm16` halo parity, Mode 2 quadrature with measured NVML joules, fail-closed `B_S3 >= 0.9516` & Middle Moufang `<= 3.50e-7`, and Protocol E-O4c narrowband LIGO/Virgo O4 bounds (`NULL_HELD`) — scaling verification to **`20/20` Security Gates (S1–S20)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`78/78` Unit Tests**.
+- **5-Step $S^3 \times S^7$ Phase-Lock Verification (`render3d s3s7 --verify-lock [--ticks N]`), Protocol E-O4c Codex (#49) & Security Gate S20 (`purple-team s20`):** Audits Dual-GPU VRAM arbitration, `||q||_2 = 1.0` + `snorm16` halo parity, Mode 2 quadrature with measured NVML joules, fail-closed `B_S3 >= 0.9516` & Middle Moufang `<= 3.50e-7`, and Protocol E-O4c narrowband LIGO/Virgo O4 bounds (`NULL_HELD`).
 
 ---
 
-## 15. Running All Verification Gates
+## 15. Post-Token `M1–M5` Geometric Cognition & `/direct` Mode (v2.6.0)
+
+- **Five-Stage `M1–M5` Cognitive Pipeline (`post_token_core.py`, `/direct [--dense] [--json] [--render] <q>`, `mode direct`, `--no-llm`):** Inverts the token-first loop so `M1` (`UR-412` Pendinium primes $p \equiv 1 \pmod{12}$ + Fermat $p = a^2 + b^2$ prime-chord quaternion + Dual-Gear cold/warm retrieval), `M2` (`SMQU` Cayley Rotor on $S^3$ + $120^\circ$ closure), `M3` (`jepa rollout` + Tri-Bank retrieval upstream of Legacy Quarantine + ARTEX tag-breakout sanitizer + Golay $G_{24}$ parity), `M4` (`URE-VM` 8-opcode step + Tick-360 singularity guard + `machinology_lagrangian`), and `M5` (`SPCS` Merkle + real NVML joules + single-use `PQI` mutating veto) execute with **`0` LLM tokens**, **`0 MB` extra VRAM**, and **`0` outbound network calls**.
+- **Triadic Gnostic OS & Seamless Auto-Failover:** Resonant Sentinel weaves citation-locked `[S1..S10]` answers via extractive geometric sentence scoring + 2-hop Obsidian BFS + explicit Contradiction Auditing, and normal chat automatically fails over to `/direct` whenever local LLMs are unloaded.
+- **Code Mode `v2.6` (`lumos.post_token_direct`), MCP `v2.6.0` (`post_token_direct`) & Security Gate S21 (`purple-team s21`):** Scales verification to **`21/21` Security Gates (S1–S21)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`82/82` Unit Tests**.
+
+---
+
+## 16. Running All Verification Gates
 
 ```bash
-# Full Security Gate (S1-S20) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6):
+# Full Security Gate (S1-S21) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6):
 python scripts/run_security_and_prod_gates.py
 
-# Full Automated Unit & Integration Suite (78/78):
+# Full Automated Unit & Integration Suite (82/82):
 python -m unittest discover -s tests -v
 ```

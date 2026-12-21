@@ -85,7 +85,10 @@ A stand-alone, sovereign, CLI-first local AI orchestration harness built for **b
 - **v2.5.0 Triadic Cayley-JEPA $S^3$ Governor, Pre-Token Concept Rollout, Golay $G_{24}$ Guard & 5-Step Phase-Lock (`jepa_sidecar.py`, `phase5_crypto.py`, `engine_3d.py`, `mcp_server.py` v2.5.0):**
   - **Cayley-JEPA $S^3$ Continuity & Continuous Concept Rollout (`jepa s3`, `jepa rollout [--hops N] <q>`, `/deep`, `/duo`):** True Quaternionic Cayley Rotor $N(\mathbf{v}) \in S^3$ session tracking + SHA-256-sealed `session_state_s3.json` continuity across restarts (`S20-01` tamper rejection), Complex Fold $F(e^{i\theta}) = \cos\theta$ `/duo` phase-lock early-stop, and `< 2 ms` 0-token, 0-VRAM multi-hop latent concept trajectories strictly under Legacy Quarantine.
   - **Golay $G_{24}$ Compaction Guard & Arctan Spiral Fold (`memory golay-audit`, `grimoire --focus`):** `(24,12,8)` 3-bit self-repair + `>3`-bit quarantine on `private` Decision Cards & `cognitive_relay/` (hard Immutable Genome Lock on `shared`/`knowledge`/`library`), plus `NaN`/`Inf`-safe branch-free `arctan_spiral_fold` normalization.
-  - **5-Step $S^3 \times S^7$ Phase-Lock Protocol (`render3d s3s7 --verify-lock`), Protocol E-O4c Codex (#49) & Security Gate S20 (`purple-team s20`):** Verifies `||q||_2 = 1.0`, `snorm16` halo parity, Mode 2 quadrature + real NVML joules, fail-closed `B_S3 >= 0.9516` & Middle Moufang `<= 3.50e-7`, and LIGO/Virgo O4 narrowband bounds (`NULL_HELD`) — scaling verification to **`20/20` Security Gates (S1–S20)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`78/78` automated unit tests**.
+  - **5-Step $S^3 \times S^7$ Phase-Lock Protocol (`render3d s3s7 --verify-lock`), Protocol E-O4c Codex (#49) & Security Gate S20 (`purple-team s20`):** Verifies `||q||_2 = 1.0`, `snorm16` halo parity, Mode 2 quadrature + real NVML joules, fail-closed `B_S3 >= 0.9516` & Middle Moufang `<= 3.50e-7`, and LIGO/Virgo O4 narrowband bounds (`NULL_HELD`).
+- **v2.6.0 Post-Token `M1–M5` Geometric Cognition, `UR-412` & `/direct` Zero-Token Core (`post_token_core.py`, `cli_repl.py`, `code_mode.py`, `mcp_server.py` v2.6.0):**
+  - **Five-Stage `M1–M5` Post-Token Pipeline (`/direct [--dense] [--json] [--render] <q>`, `mode direct`, `--no-llm`):** `M1` (`UR-412` Pendinium primes $p \equiv 1 \pmod{12}$ + Fermat $p = a^2 + b^2$ prime-chord quaternion + Dual-Gear cold/warm retrieval), `M2` (`SMQU` Cayley Rotor on $S^3$ + $120^\circ$ closure), `M3` (3-hop `jepa rollout` + Tri-Bank retrieval upstream of Legacy Quarantine + ARTEX tag-breakout sanitizer + Golay $G_{24}$ parity), `M4` (`URE-VM` 8-opcode step + Tick-360 singularity guard), and `M5` (`SPCS` Merkle + real NVML joules + single-use `PQI` mutating veto) executing with **`0` LLM tokens**, **`0 MB` extra VRAM**, and **`0` network calls**.
+  - **Triadic Gnostic OS, Seamless Offline Auto-Failover & Security Gate S21 (`purple-team s21`):** Extractive Geometric SentenceWeaver + 2-hop Obsidian BFS + Contradiction Auditing, automatic zero-crash failover to `/direct` when local LLMs are unloaded, `lumos.post_token_direct()`, and MCP `post_token_direct` — scaling verification to **`21/21` Security Gates (S1–S21)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`82/82` automated unit tests**.
 - **Canonical URE-VM, Proofs & Geometric Acceleration:**
   - 8 branch-free Klein-4 opcodes, 4-Channel Parseval Ledger, 370-tick clock with preemptive Tick `360` $O(1)$ `FOLD` intercept before Forbidden State `361` ($19^2$), CCWC2027 `LogQuaternion` arithmetic (`[1e-300, 1e+300]`, 60-product prefix sharing), and hash-chained Provenance Sealing with real measured NVML hardware joules.
   - `HoRPC` tensor-train SVD proof compression + `SPCS` Merkle accumulator + `TFQS` 10D hyperbolic task scheduler.
@@ -129,10 +132,10 @@ python scripts/launch_lumos.py --dream-bg
 
 ### 6. Run Verification, Security & Production Gates
 ```bash
-# Full Security Gate (S1-S20) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
+# Full Security Gate (S1-S21) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
 python scripts/run_security_and_prod_gates.py
 
-# Full 78-test automated unit & integration suite:
+# Full 82-test automated unit & integration suite:
 python -m unittest discover -s tests -v
 ```
 

@@ -120,7 +120,9 @@ Available `lumos` functions:
 - `lumos.bio_lagrangian() -> dict`
     Reads live v2.1.0 Variational Epistemic Lagrangian (L_Machinology) & Harmonic Fever frequency state.
 - `lumos.jepa_status() -> dict`
-    Reads live v2.2.0 Air-Gapped JEPA Sidecar status, VCReg health, and latent surprise E_pred (0 MB VRAM, read-only).
+    Reads live v2.6.0 Air-Gapped JEPA Sidecar status, VCReg health, and latent surprise E_pred (0 MB VRAM, read-only).
+- `lumos.post_token_direct(query: str, hops: int = 3) -> dict`
+    Executes v2.6.0 M1-M5 Post-Token Geometric Cognition (`UR-412` primes + Cayley S^3 + Tri-Bank + G_24 + SPCS) with 0 LLM tokens & 0 network calls.
 """
 
 
@@ -278,6 +280,9 @@ def bio_lagrangian():
 
 def jepa_status():
     return _rpc("jepa_status")
+
+def post_token_direct(query, hops=3):
+    return _rpc("post_token_direct", {{"query": query, "hops": int(hops)}})
 '''
 
 
@@ -303,6 +308,7 @@ class LocalCodeModeEngine:
         gpu_arbitrator: Any = None,
         grimoire: Any = None,
         jepa: Any = None,
+        post_token: Any = None,
     ):
         self.memory = memory
         self.vaults = vaults
@@ -318,11 +324,12 @@ class LocalCodeModeEngine:
         self.gpu_arbitrator = gpu_arbitrator
         self.grimoire = grimoire
         self.jepa = jepa
+        self.post_token = post_token
 
     def discover_sdk(self) -> Dict[str, Any]:
         return {
             "ok": True,
-            "mode": "local_code_mode_v2.5",
+            "mode": "local_code_mode_v2.6",
             "read_only": True,
             "allowed_imports": sorted(ALLOWED_IMPORTS),
             "sdk_reference": CODE_MODE_SDK_DOCS,
@@ -436,6 +443,15 @@ class LocalCodeModeEngine:
             return self.vm.machinology_lagrangian()
         if method == "jepa_status":
             return self.jepa.status() if self.jepa else {"ok": False, "error": "JEPASidecarEngine unavailable"}
+        if method == "post_token_direct":
+            if self.post_token is None:
+                return {"ok": False, "error": "PostTokenCognitiveCore unavailable"}
+            st = self.post_token.execute_direct(
+                query=str(params.get("query", "")),
+                caller_role=role,
+                hops=max(1, min(6, int(params.get("hops", 3)))),
+            )
+            return st.to_dict()
         raise PermissionError(f"Unknown or non-read-only Code Mode RPC method: {method!r}")
 
     def execute_script(

@@ -1,6 +1,6 @@
 {
   "harness_name": "Awen Grid Lumos ASI All-Purpose Super-Agent Harness",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "python_executable": "python",
   "inference": {
     "primary_backend": "lmstudio",

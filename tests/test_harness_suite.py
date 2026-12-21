@@ -256,7 +256,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         from lumos_harness.mcp_server import LumosStdioMCPServer
         srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
         init_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-        self.assertEqual(init_r["result"]["serverInfo"]["version"], "2.5.0")
+        self.assertEqual(init_r["result"]["serverInfo"]["version"], "2.6.0")
         list_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertGreaterEqual(len(list_r["result"]["tools"]), 6)
         call_r = srv.handle_jsonrpc_message({
@@ -1037,9 +1037,9 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             s14 = run_security_gate_s14_fuzzer(app)
             self.assertTrue(s14["all_passed"], msg=json.dumps(s14, indent=2))
             self.assertEqual(s14["passed"], 6)
-            self.assertIn("v2.5.0", app.banner())
+            self.assertIn("v2.6.0", app.banner())
             help_txt = app.execute_command("help")
-            self.assertIn("Lumos ASI Harness v2.5.0", help_txt)
+            self.assertIn("Lumos ASI Harness v2.6.0", help_txt)
             self.assertIn("/lib", help_txt)
             self.assertIn("sync-pings", help_txt)
             self.assertIn("jepa", help_txt)
@@ -1412,7 +1412,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             self.assertTrue(s17["all_passed"], msg=json.dumps(s17, indent=2))
             self.assertEqual(s17["passed"], 4)
             bio_out = json.loads(app.execute_command("status --bio"))
-            self.assertEqual(bio_out["version"], "2.5.0")
+            self.assertEqual(bio_out["version"], "2.6.0")
             self.assertIn("machinology_lagrangian", bio_out)
             self.assertIn("sigma1_chaperone", bio_out)
             self.assertIn("jepa_sidecar", bio_out)
@@ -1525,7 +1525,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             })
             payload = json.loads(call_r["result"]["content"][0]["text"])
             self.assertTrue(payload["ok"])
-            self.assertEqual(payload["version"], "2.5.0")
+            self.assertEqual(payload["version"], "2.6.0")
             self.assertTrue(payload["local_files_only"])
         finally:
             srv.memory.close()
@@ -1539,7 +1539,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             self.assertTrue(s18["all_passed"], msg=json.dumps(s18, indent=2))
             self.assertEqual(s18["passed"], 4)
             jst = json.loads(app.execute_command("status --jepa"))
-            self.assertEqual(jst["version"], "2.5.0")
+            self.assertEqual(jst["version"], "2.6.0")
             self.assertEqual(jst["jepa_sidecar"]["device"], "cpu_0mb_vram")
             hint = json.loads(app.execute_command("jepa suggest-solver 1024 4.267"))
             self.assertTrue(hint["advisory_only"])
@@ -1674,7 +1674,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             out_al = json.loads(app.execute_command("/auto --ledger"))
             self.assertTrue(out_al["ok"])
             st_al = json.loads(app.execute_command("status --auto-ledger"))
-            self.assertEqual(st_al["version"], "2.5.0")
+            self.assertEqual(st_al["version"], "2.6.0")
         finally:
             if app.memory.fts5:
                 app.memory.fts5.close()
@@ -1809,6 +1809,108 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             self.assertEqual(roll_out["hops"], 2)
             pl_out = json.loads(app.execute_command("render3d s3s7 24 --verify-lock --ticks 256"))
             self.assertTrue(pl_out["ok"])
+        finally:
+            if app.memory.fts5:
+                app.memory.fts5.close()
+
+    def test_78_v26_ur412_pendinium_primes_and_fermat_two_squares(self):
+        from lumos_harness.post_token_core import UR412_PRIMES, fermat_two_squares, map_query_ur412
+
+        self.assertEqual(len(UR412_PRIMES), 412)
+        self.assertEqual(UR412_PRIMES[0], 13)
+        self.assertTrue(all((p % 12) == 1 for p in UR412_PRIMES))
+        for p in UR412_PRIMES[:25]:
+            a, b = fermat_two_squares(p)
+            self.assertEqual(a * a + b * b, p)
+
+        m1 = map_query_ur412("Protocol E-O4c Hopfion 10.5281/zenodo.25102032 L=0.99627")
+        self.assertTrue(m1["all_p_mod_12_eq_1"])
+        self.assertGreaterEqual(m1["anchor_count"], 3)
+        q_norm = sum(v * v for v in m1["prime_chord_q_s3"]) ** 0.5
+        self.assertAlmostEqual(q_norm, 1.0, places=6)
+
+    def test_79_v26_post_token_m1_m5_direct_pipeline_and_continuity(self):
+        from lumos_harness.jepa_sidecar import JEPASidecarEngine
+        from lumos_harness.post_token_core import PostTokenCognitiveCore
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            mem = MemoryBridgeDaemon(p / "mem", sectors=["private", "shared", "knowledge"], use_fallback_encoder=True, lazy_encoder=True)
+            try:
+                mem.append_entry("knowledge", "Digital Collider establishes Lion constant L = 0.99627 on S^3 x S^7.", {"file": "p1.pdf"}, flush_now=True, apply_burst_gate=False)
+                mem.append_entry("knowledge", "Protocol E-O4c tightens narrowband upper limit to 1.507e-23 across 36,864 detector-seconds.", {"file": "p2.pdf"}, flush_now=True, apply_burst_gate=False)
+                jepa = JEPASidecarEngine(p / "jepa")
+                vm = UREVM()
+                core = PostTokenCognitiveCore(memory=mem, jepa=jepa, vm=vm)
+                st = core.execute_direct("What is the Protocol E-O4c narrowband bound and L=0.99627?")
+                d = st.to_dict()
+                self.assertTrue(d["ok"])
+                self.assertEqual(d["tokens_generated"], 0)
+                self.assertEqual(d["vram_used_mb"], 0)
+                self.assertEqual(d["network_calls"], 0)
+                self.assertTrue(d["M2_smqu_cayley_s3"]["unit_norm_locked"])
+                self.assertTrue(d["M2_smqu_cayley_s3"]["closure_ok"])
+                self.assertEqual(len(d["M5_spcs_provenance"]["spcs_merkle_root"]), 64)
+                rep = core.format_direct_report(st)
+                self.assertIn("POST-TOKEN DIRECT COGNITION v2.6.0", rep)
+
+                # Verify Gate S20-01 boot seal compatibility on restart!
+                jepa_reboot = JEPASidecarEngine(p / "jepa")
+                self.assertEqual(jepa_reboot.continuity_tamper_rejections, 0)
+                self.assertIn("v26_direct:", jepa_reboot.context_ref)
+            finally:
+                mem.close()
+
+    def test_80_v26_cli_direct_mode_code_mode_and_mcp_post_token(self):
+        from lumos_harness.mcp_server import LumosStdioMCPServer
+
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        try:
+            out_dir = app.execute_command("/direct Protocol E-O4c Hopfion L=0.99627")
+            self.assertIn("POST-TOKEN DIRECT COGNITION v2.6.0", out_dir)
+            out_js = json.loads(app.execute_command("/direct --json Hopfion L=0.99627"))
+            self.assertEqual(out_js["version"], "2.6.0")
+            self.assertEqual(out_js["tokens_generated"], 0)
+
+            # mode direct routes normal chat through 0-token Post-Token Core
+            self.assertIn("direct", app.execute_command("mode direct"))
+            chat_dir = app.execute_command("chat Hopfion manifold L=0.99627")
+            self.assertIn("POST-TOKEN DIRECT COGNITION v2.6.0", chat_dir)
+
+            # Code Mode v2.6 lumos.post_token_direct()
+            cm_res = app.code_mode.execute_script(
+                "import json, lumos\nr = lumos.post_token_direct('Protocol E-O4c', hops=2)\nprint(json.dumps({'ok': r['ok'], 'toks': r['tokens_generated']}))",
+                caller_role="user",
+            )
+            self.assertTrue(cm_res["ok"], msg=json.dumps(cm_res, indent=2))
+            self.assertIn('"toks": 0', cm_res["stdout"])
+        finally:
+            if app.memory.fts5:
+                app.memory.fts5.close()
+
+        srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
+        try:
+            mcp_r = srv.handle_jsonrpc_message({
+                "jsonrpc": "2.0", "id": 260, "method": "tools/call",
+                "params": {"name": "post_token_direct", "arguments": {"query": "Protocol E-O4c", "hops": 2}},
+            })
+            mcp_p = json.loads(mcp_r["result"]["content"][0]["text"])
+            self.assertTrue(mcp_p["ok"])
+            self.assertEqual(mcp_p["tokens_generated"], 0)
+            self.assertEqual(mcp_p["caller_role"], "user")
+        finally:
+            srv.memory.close()
+
+    def test_81_v26_security_gate_s21_fuzzer(self):
+        from lumos_harness.purple_team import run_security_gate_s21_fuzzer
+
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        try:
+            s21 = run_security_gate_s21_fuzzer(app)
+            self.assertTrue(s21["all_passed"], msg=json.dumps(s21, indent=2))
+            self.assertEqual(s21["passed"], 4)
+            pt_cli = json.loads(app.execute_command("purple-team s21"))
+            self.assertTrue(pt_cli["all_passed"])
         finally:
             if app.memory.fts5:
                 app.memory.fts5.close()

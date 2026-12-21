@@ -53,6 +53,7 @@ from lumos_harness.purple_team import (
     run_security_gate_s18_fuzzer,
     run_security_gate_s19_fuzzer,
     run_security_gate_s20_fuzzer,
+    run_security_gate_s21_fuzzer,
 )
 from lumos_harness.sandbox import ZeroTrustSandbox, resolve_safe_path
 from lumos_harness.security_audit import static_code_security_scan
@@ -256,6 +257,12 @@ def run_security_gate(cfg: HarnessConfig) -> Dict[str, Any]:
     s20 = run_security_gate_s20_fuzzer(app)
     _add("S20", "Cayley-JEPA S3 Continuity, Golay G24 Compaction, Spiral Fold & 5-Step Phase-Lock Gate", s20["all_passed"], {
         "passed": f"{s20['passed']}/{s20['total']}",
+    })
+
+    # S21: v2.6.0 Post-Token M1-M5 Direct Cognition, UR-412, Tick-360 & Zero-LLM ARTEX Fence Gate
+    s21 = run_security_gate_s21_fuzzer(app)
+    _add("S21", "Post-Token M1-M5 Direct Cognition, UR-412, Tick-360 & Zero-LLM ARTEX Fence Gate", s21["all_passed"], {
+        "passed": f"{s21['passed']}/{s21['total']}",
     })
 
     passed = sum(1 for c in checks if c["passed"])

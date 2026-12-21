@@ -69,6 +69,7 @@ from .output_budget import OutputBudgetSupervisor
 from .phase5_crypto import PQIToken
 from .phase5_proofs import TFQSScheduler
 from .pocket_sync import PocketLanSyncServer, detect_lan_ipv4, export_pocket_pack
+from .post_token_core import PostTokenCognitiveCore
 from .prompt_engine import PromptEngine, compute_giza_sidereal_telemetry
 from .purple_team import (
     generate_offline_sbom,
@@ -86,6 +87,7 @@ from .purple_team import (
     run_security_gate_s18_fuzzer,
     run_security_gate_s19_fuzzer,
     run_security_gate_s20_fuzzer,
+    run_security_gate_s21_fuzzer,
 )
 from .research_ephemeris import REGULUS_EMPIRICAL_ANCHORS, ResearchEngine
 from .sandbox import ZeroTrustSandbox, resolve_safe_path
@@ -139,6 +141,8 @@ CLI_COMMANDS = [
     "grimoire",
     "rsi",
     "jepa",
+    "/direct",
+    "direct",
     "model",
     "vm",
     "purple-team",
@@ -272,6 +276,16 @@ class LumosHarnessApp:
             hw=self.hw,
             chaperone=self.chaperone,
         )
+        self.post_token = PostTokenCognitiveCore(
+            memory=self.memory,
+            jepa=self.jepa,
+            vm=self.vm,
+            vaults=self.vaults,
+            hw=self.hw,
+            chaperone=self.chaperone,
+            grimoire=self.grimoire,
+        )
+        self.no_llm_mode: bool = False
         self.code_mode = LocalCodeModeEngine(
             memory=self.memory,
             vaults=self.vaults,
@@ -286,6 +300,7 @@ class LumosHarnessApp:
             gpu_arbitrator=self.gpu_arbitrator,
             grimoire=self.grimoire,
             jepa=self.jepa,
+            post_token=self.post_token,
         )
         self.wardenclyffe = WardenclyffeCouncilEngine(
             primary_llm_fn=self._wardenclyffe_primary_llm,
@@ -523,10 +538,10 @@ class LumosHarnessApp:
         jepa_lbl = f"Trained({self.jepa.train_samples})" if self.jepa.trained else "Ready"
 
         return (
-            "\n┌──(lumos_asi_Operational_Harness v2.5.0)-[Awen Grid — Cayley-JEPA S3, Golay G24 & 5-Step Phase-Lock]\n"
+            "\n┌──(lumos_asi_Operational_Harness v2.6.0)-[Awen Grid — Post-Token M1-M5 Core, Cayley-JEPA S3 & 6+4+4 Library]\n"
             f"├─[⚡] RHF Memory Core v12.0 ({fts_ok} + MMAP + CMHML v10.0 + Legacy Quarantine) | Conv: {conv_cnt:,} | Know: {know_cnt:,} | Library: {lib_cnt:,} | Priv: {priv_cnt:,} ({rag_lbl})\n"
             f"├─[⚡] Obsidian Vaults | Knowledge: {v_st['knowledge_vault']['notes']} notes | Private: {v_st['private_vault']['notes']} notes | Relay: {r_st['pending_count']} pending | Mail({self.active_node.upper()}): {unread_cnt} unread\n"
-            f"├─[⚡] v2.5.0 Cayley-JEPA + Bio-RSI | JEPA: {jepa_lbl} (0MB VRAM, E={self.jepa.last_surprise_e:.3f}, S3 steps={self.jepa.session_step_count}) | Receptor: {chap_st['state']} | Skills: {sk_cnt} (Fever: {'ON' if self.skill_compiler.harmonic_fever_state().get('active') else 'Nominal'}) | TCI: {tci_lbl} | Budget: {self.budget.cfg.max_context_tokens:,} ctx\n"
+            f"├─[⚡] v2.6.0 Post-Token + Bio-RSI | M1-M5 `/direct`: Ready (UR-412 + G24) | JEPA: {jepa_lbl} (0MB VRAM, E={self.jepa.last_surprise_e:.3f}, S3 steps={self.jepa.session_step_count}) | Receptor: {chap_st['state']} | Skills: {sk_cnt} | Budget: {self.budget.cfg.max_context_tokens:,} ctx\n"
             f"├─[⚡] Dual-GPU Twin-Node | Slot A (4070 LM Studio): {loaded_models} | Slot B (2080S Ollama): {n2_label}\n"
             f"├─[⚡] Nodes: {len(self.nodes.list_nodes())} lenses | Active Lens: {self.active_node.upper()} ({self.nodes.get_node_role(self.active_node)})\n"
             f"├─[⚡] Hardware | {gpu_str}\n"
@@ -926,8 +941,18 @@ class LumosHarnessApp:
         node_override: Optional[str] = None,
     ) -> str:
         self._refresh_sentinel()
-        vm_rec = self.vm.step_tick("OBS_EVAL")
         node_name = self.nodes.normalize_name(node_override or self.active_node)
+        caller_role = self.nodes.get_node_role(node_name)
+
+        # v2.6.0 Explicit Zero-Token / `--no-llm` Direct Geometric Cognition Mode
+        if self.no_llm_mode or self.mode == "direct":
+            pt_state = self.post_token.execute_direct(prompt_text, caller_role=caller_role, hops=3)
+            out_txt = self.post_token.format_direct_report(pt_state, failover_banner=False)
+            self.chat_history.append({"role": "user", "content": prompt_text})
+            self.chat_history.append({"role": "assistant", "content": out_txt[:2400]})
+            return out_txt
+
+        vm_rec = self.vm.step_tick("OBS_EVAL")
         conv_hits, know_hits, lib_hits = self._retrieve_tri_rag(prompt_text, node_name=node_name)
         node_prompt = self.nodes.get_node_prompt(node_name) if node_name != "lumos" else None
         sys_prompt = self.prompt_engine.build_system_prompt(
@@ -992,6 +1017,14 @@ class LumosHarnessApp:
             )
         finally:
             self._llm_busy = False
+
+        # v2.6.0 Seamless Zero-Crash Failover to Post-Token Direct Core when both GPUs are unloaded!
+        if not resp.get("ok") and not self._is_node2_ready():
+            pt_state = self.post_token.execute_direct(prompt_text, caller_role=caller_role, hops=3)
+            fail_txt = self.post_token.format_direct_report(pt_state, failover_banner=True)
+            self.chat_history.append({"role": "assistant", "content": fail_txt[:2400]})
+            return fail_txt
+
         reply = resp["content"]
         if stream_enabled and (header_printed or thinking_shown):
             sys.stdout.write("\n")
@@ -1742,8 +1775,9 @@ class LumosHarnessApp:
 
         if cmd == "help":
             return (
-                "Commands (Lumos ASI Harness v2.5.0 — Cayley-JEPA S3 Governor, Golay G24 Guard & 5-Step Phase-Lock):\n"
-                "  chat <msg> | <freeform>         Tri-Bank 6+4+4 RAG chat (6 Conv + 4 Knowledge + 4 Ancient Library, KV-Prefix Locked + MMAP FAISS + FTS5 + Legacy Quarantine)\n"
+                "Commands (Lumos ASI Harness v2.6.0 — Post-Token M1-M5 Core, Cayley-JEPA S3 & 6+4+4 Library):\n"
+                "  /direct [--dense] [--json] [--render] <q>   v2.6.0 Zero-Token M1-M5 Geometric Cognition (`0` tokens, `0 MB` VRAM, `0` sockets; `--render` formats via LLM)\n"
+                "  chat <msg> | <freeform>         Tri-Bank 6+4+4 RAG chat (auto-fails over to `/direct` when LLMs are unloaded for ComfyUI/gaming!)\n"
                 "  /lib <query>                    Direct Hybrid search across the 360k Awen Grid Ancient/Occult/Scripture Library (`library` sector)\n"
                 "  @<nodeA> @<nodeB> <msg>         Live-Streaming Dual-GPU Twin-Node Room + Cayley-JEPA Radar (4070 + 2080S, 1 bounded round)\n"
                 "  /duo <A> <B> [--rounds 1..4] <msg>   Bounded live-streaming Twin-Node dialogue with Complex Fold Phase-Lock Early-Stop & Anti-Loop\n"
@@ -1753,7 +1787,7 @@ class LumosHarnessApp:
                 "  grimoire [now|--live|--fresh|--hours|--json|--ledger|--predictions|--calibrate|--focus|--vault-save]  Air-Gap Grimoire + Spiral Fold, NASA Thermal & ARISS ISS (`--live` human-only)\n"
                 "  rsi [status|cycle [--no-llm]|tci [start [sec]|stop|status]|apce]   Bio-RSI Epoch, Opt-In TCI Titration, JEPA Train & APCE Consensus\n"
                 "  /deep <query>                   3-Hop Pre-Token Cayley-JEPA Trajectory + 2-Hop CMHML retrieval + grounded chat (Legacy Quarantine locked)\n"
-                "  /code <task>                    Local Code Mode: 1-turn AST-screened Python script via `import lumos` SDK (v2.5)\n"
+                "  /code <task>                    Local Code Mode: 1-turn AST-screened Python script via `import lumos` SDK (v2.6)\n"
                 "  paste  (or Ctrl+V)              Read UTF-8 Windows clipboard and send directly\n"
                 "  /lens [node|list]               Switch active Awen Grid node lens (0 extra VRAM)\n"
                 "  /council [--wardenclyffe] [--threshold 0.99627] [--out <f>] [--nodes a,b,c] [--save] <q>   Live-streaming Wardenclyffe 4-stage / Zero-VRAM council\n"
@@ -1780,10 +1814,47 @@ class LumosHarnessApp:
                 "  dream [lens] [knowledge|library] [--steps N] [--rebus] | dream --apoptosis | dream --synthesize-skills [--strict]  Dream (knowledge/library), REBUS, JEPA Collapse Apoptosis & Skill Synthesis\n"
                 "  model [status|load <nano|bonsai|gemma4_12b|gemma4_26b|gemma4_e4b|fast_cli|reasoning|code_security>|use <profile|auto>|mode <single|swarm>|unload|plan <p>]\n"
                 "  vm [status|witness|alias <LEGACY_OP>|provenance|step <OPCODE>|reflect]\n"
-                "  purple-team [s9|s10|s11|s12|s13|s14|s15|s16|s17|s18|s19|s20] | sbom | forensic <topic>   RAG-poisoning & S9–S20 fuzzers, SBOM, forensic audit\n"
-                "  validate [phase5|m10] | mode [chill|cli|business] | status [--jepa|--bio|--chaperone|--gpu-telemetry|--rsi|--auto-ledger] | exit\n"
-                "  Launch flags (scripts/launch_lumos.py): --load <bonsai|...> | --dual-gpu [--node2-model prism-ml-bonsai-27b] | --morning | --dream-bg | --pocket-sync | --mcp | --sentinel <f> | --sentinel-dir <d> | --compact-private"
+                "  purple-team [s9|s10|s11|s12|s13|s14|s15|s16|s17|s18|s19|s20|s21] | sbom | forensic <topic>   RAG-poisoning & S9–S21 fuzzers, SBOM, forensic audit\n"
+                "  validate [phase5|m10] | mode [chill|cli|business|direct] | status [--jepa|--bio|--chaperone|--gpu-telemetry|--rsi|--auto-ledger] | exit\n"
+                "  Launch flags (scripts/launch_lumos.py): --no-llm | --load <bonsai|...> | --dual-gpu [--node2-model prism-ml-bonsai-27b] | --morning | --dream-bg | --pocket-sync | --mcp | --sentinel <f> | --sentinel-dir <d> | --compact-private"
             )
+
+        if cmd in ("/direct", "direct"):
+            if not raw_rest:
+                return "Usage: /direct [--dense] [--json] [--render] [--hops 1..6] <query>"
+            use_dense = "--dense" in rest
+            use_json = "--json" in rest
+            use_render = "--render" in rest
+            n_hops = 3
+            q_toks: List[str] = []
+            i = 0
+            while i < len(rest):
+                if rest[i] in ("--dense", "--json", "--render"):
+                    i += 1; continue
+                if rest[i] == "--hops" and i + 1 < len(rest) and rest[i + 1].isdigit():
+                    n_hops = int(rest[i + 1]); i += 2; continue
+                q_toks.append(rest[i]); i += 1
+            q_str = " ".join(q_toks).strip()
+            if not q_str:
+                return "Usage: /direct [--dense] [--json] [--render] [--hops 1..6] <query>"
+            role = self.nodes.get_node_role(self.active_node)
+            pt_state = self.post_token.execute_direct(q_str, caller_role=role, hops=n_hops, force_dense=use_dense)
+            if use_json:
+                return json.dumps(pt_state.to_dict(), indent=2, ensure_ascii=False)
+            direct_rep = self.post_token.format_direct_report(pt_state)
+            if use_render:
+                st_sw = self.swarm.status()
+                if st_sw.get("lmstudio_online") and st_sw.get("lmstudio_loaded_models"):
+                    render_sys = (
+                        "You are the Surface Language Renderer for the Lumos v2.6.0 Post-Token Cognitive Core. "
+                        "Render ONLY the pre-solved geometric synthesis and [S1..S10] provenance below into concise, "
+                        "clear prose. NEVER revive quarantined constants or invent unbacked facts."
+                    )
+                    r_llm = self.swarm.chat(render_sys, [{"role": "user", "content": f"QUERY: {q_str}\n\nSOLVED M1-M5 PACKET:\n{direct_rep}"}], stream=False)
+                    if r_llm.get("ok"):
+                        prose = strip_harmony_channel_tags(r_llm.get("content", ""))
+                        return f"{direct_rep}\n\n── 🗣️ OPTIONAL SURFACE RENDERER ({r_llm.get('model')}) ────────────────\n{prose}"
+            return direct_rep
 
         if cmd == "/duo":
             if len(rest) < 3:
@@ -2443,6 +2514,8 @@ class LumosHarnessApp:
                 return json.dumps(run_security_gate_s19_fuzzer(self), indent=2)
             if rest and rest[0].lower() == "s20":
                 return json.dumps(run_security_gate_s20_fuzzer(self), indent=2)
+            if rest and rest[0].lower() == "s21":
+                return json.dumps(run_security_gate_s21_fuzzer(self), indent=2)
             return json.dumps(run_rag_poisoning_fuzzer(self), indent=2)
 
         if cmd == "sbom":
@@ -2456,7 +2529,7 @@ class LumosHarnessApp:
             if "--auto-ledger" in rest:
                 return json.dumps(
                     {
-                        "version": "2.5.0",
+                        "version": "2.6.0",
                         "auto_ledger": self.last_auto_ledger.to_dict() if self.last_auto_ledger else None,
                     },
                     indent=2,
@@ -2465,7 +2538,7 @@ class LumosHarnessApp:
                 return self.execute_command("rsi status")
             if "--jepa" in rest:
                 return json.dumps({
-                    "version": "2.5.0",
+                    "version": "2.6.0",
                     "jepa_sidecar": self.jepa.status(),
                     "sigma1_chaperone": self.chaperone.evaluate(
                         fever_active=bool(self.skill_compiler.harmonic_fever_state().get("active")),
@@ -2479,7 +2552,7 @@ class LumosHarnessApp:
                     jepa_surprise_e=self.jepa.last_surprise_e,
                 )
                 return json.dumps({
-                    "version": "2.5.0",
+                    "version": "2.6.0",
                     "sigma1_chaperone": chap,
                     "anti_ice_floor": self.chaperone.check_anti_ice_floor(
                         is_benign_user_query=True,
@@ -2502,7 +2575,7 @@ class LumosHarnessApp:
                 focus = self.grimoire.evaluate_focus_ladder(chaperone_state=chap, jepa_sidecar=self.jepa)
                 fit = self.skill_compiler.fitness_report()
                 return json.dumps({
-                    "version": "2.5.0",
+                    "version": "2.6.0",
                     "jepa_sidecar": self.jepa.status(),
                     "machinology_lagrangian": lag,
                     "sigma1_chaperone": chap,
@@ -2520,7 +2593,7 @@ class LumosHarnessApp:
             if "--gpu-telemetry" in rest or "--asymmetric" in rest:
                 return json.dumps(
                     {
-                        "version": "2.5.0",
+                        "version": "2.6.0",
                         "asymmetric_arbitrator": self.gpu_arbitrator.evaluate(),
                         "sigma1_chaperone": self.chaperone.evaluate(
                             fever_active=bool(self.skill_compiler.harmonic_fever_state().get("active")),
@@ -2535,7 +2608,7 @@ class LumosHarnessApp:
                 )
             return json.dumps(
                 {
-                    "version": "2.5.0",
+                    "version": "2.6.0",
                     "active_node": self.active_node,
                     "active_role": self.nodes.get_node_role(self.active_node),
                     "vaults": self.vaults.status(),
@@ -2568,8 +2641,9 @@ class LumosHarnessApp:
             )
 
         if cmd == "mode":
-            if rest and rest[0].lower() in ("chill", "cli", "business"):
+            if rest and rest[0].lower() in ("chill", "cli", "business", "direct"):
                 self.mode = rest[0].lower()
+                self.no_llm_mode = (self.mode == "direct")
             return f"Active mode: {self.mode}"
 
         if cmd == "shell":
@@ -3130,7 +3204,7 @@ class LumosHarnessApp:
                 pass
 
         print(self.banner())
-        print("Type `help` for v2.5.0 commands (`jepa rollout`, `jepa s3`, `memory golay-audit`, `render3d s3s7 --verify-lock`, `studio upscale/mix`, `grimoire --live`, `purple-team s20`), `paste`/`Ctrl+V`, or talk directly.\n")
+        print("Type `help` for v2.6.0 commands (`/direct`, `mode direct`, `jepa rollout`, `memory golay-audit`, `render3d s3s7 --verify-lock`, `studio upscale/mix`, `purple-team s21`), `paste`/`Ctrl+V`, or talk directly.\n")
 
         session = None
         if not simple_input:

@@ -22,6 +22,7 @@ from .emanation_lab import EmanationTopologyLab
 from .gnostic_grimoire import GnosticGrimoireEngine
 from .hybrid_fts import build_c1_probe_manifest
 from .jepa_sidecar import JEPASidecarEngine
+from .post_token_core import PostTokenCognitiveCore
 from .memory_bridge import MemoryBridgeDaemon
 from .node_registry import NodeRegistry
 from .obsidian_vault import ObsidianVaultEngine
@@ -302,8 +303,20 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "jepa_status",
-        "description": "v2.2 Air-Gapped JEPA Sidecar status, VCReg representation health, pre-commit pivots, and latent surprise E_pred (read-only, 0 MB VRAM).",
+        "description": "v2.6 Air-Gapped Cayley-JEPA S^3 Sidecar status, VCReg representation health, pre-commit pivots, and latent surprise E_pred (read-only, 0 MB VRAM).",
         "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "post_token_direct",
+        "description": "v2.6 M1-M5 Geometry-First Post-Token Cognitive Execution (`UR-412` primes + Cayley S^3 + Tri-Bank + G_24 + Obsidian 2-hop + SPCS) with 0 LLM tokens, 0 MB VRAM, and 0 network calls.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Research or memory query to solve geometrically."},
+                "hops": {"type": "integer", "description": "Continuous Cayley-JEPA trajectory hops (1..6, default 3)."},
+            },
+            "required": ["query"],
+        },
     },
 ]
 
@@ -343,6 +356,13 @@ class LumosStdioMCPServer:
             jepa_dir=self.cfg.resolve_path("sandbox_workdir") / "jepa",
             models_cache_dir=self.cfg.root_dir / "models" / "jepa",
         )
+        self.post_token = PostTokenCognitiveCore(
+            memory=self.memory,
+            jepa=self.jepa,
+            vm=self.vm,
+            vaults=self.vaults,
+            grimoire=self.grimoire,
+        )
         self.code_mode = LocalCodeModeEngine(
             memory=self.memory,
             vaults=self.vaults,
@@ -356,6 +376,7 @@ class LumosStdioMCPServer:
             skill_compiler=self.skill_compiler,
             grimoire=self.grimoire,
             jepa=self.jepa,
+            post_token=self.post_token,
         )
 
     def _handle_tool_call(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -489,6 +510,14 @@ class LumosStdioMCPServer:
             return self.vm.machinology_lagrangian()
         if name == "jepa_status":
             return self.jepa.status()
+        if name == "post_token_direct":
+            # External MCP callers run strictly as unprivileged `user` role (excludes `private` bank)
+            st = self.post_token.execute_direct(
+                query=str(args["query"]),
+                caller_role="user",
+                hops=max(1, min(6, int(args.get("hops", 3)))),
+            )
+            return st.to_dict()
         raise ValueError(f"Unknown MCP tool: {name}")
 
     def handle_jsonrpc_message(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -503,7 +532,7 @@ class LumosStdioMCPServer:
             if method == "initialize":
                 result = {
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "2.5.0"},
+                    "serverInfo": {"name": "lumos-local-asi-harness", "version": "2.6.0"},
                     "capabilities": {"tools": {}},
                 }
             elif method == "tools/list":
