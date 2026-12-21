@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -613,4 +614,229 @@ class TCITitrationDaemon:
             "skipped_shield": self.skipped_shield,
             "last_tick_utc": self.last_tick_utc,
             "last_outcome": self.last_outcome,
+        }
+
+
+# =============================================================================
+# v2.4.0 ARTEX-Inspired `/auto` Hardening (Clean-Room Pure Python):
+#   1. Untrusted-Data Fence with Tag-Breakout Neutralization (`build_untrusted_tool_frame`)
+#   2. Structured Exploration & SHA-256 Evidence Ledger (`AutoExplorationLedger`)
+# =============================================================================
+
+_UNTRUSTED_TAG_RE = re.compile(r"(?i)<(/?)\s*untrusted_tool_output\b")
+
+
+def _clean_attr(val: str, max_len: int = 120) -> str:
+    return re.sub(r'["<>`\r\n\t]+', " ", str(val or "")).strip()[:max_len]
+
+
+def build_untrusted_tool_frame(
+    tool_name: str,
+    action: str,
+    target: str,
+    raw_output: str,
+    max_chars: int = 8000,
+) -> Dict[str, Any]:
+    """
+    Wraps raw `/auto` tool output inside an explicit XML-style untrusted data boundary:
+      `<untrusted_tool_output tool="..." action="..." target="..." sha256="...">...</untrusted_tool_output>`
+    - Computes SHA-256 over the exact un-truncated raw output for provenance verification.
+    - Neutralizes any embedded `<untrusted_tool_output` or `</untrusted_tool_output>` tags
+      so hostile file contents or stdout can never break out of the data fence.
+    """
+    raw_s = str(raw_output if raw_output is not None else "")
+    full_sha = hashlib.sha256(raw_s.encode("utf-8", errors="replace")).hexdigest()
+    short_sha = full_sha[:16]
+    truncated = len(raw_s) > max_chars
+    body = raw_s[:max_chars] + ("\n...[truncated]..." if truncated else "")
+
+    sanitized_body, n_subs = _UNTRUSTED_TAG_RE.subn(r"&lt;\1untrusted_tool_output", body)
+    t_attr = _clean_attr(tool_name, 32)
+    a_attr = _clean_attr(action, 32)
+    tgt_attr = _clean_attr(target, 120)
+
+    framed = (
+        f'<untrusted_tool_output tool="{t_attr}" action="{a_attr}" target="{tgt_attr}" sha256="{short_sha}">\n'
+        f"{sanitized_body}\n"
+        f"</untrusted_tool_output>"
+    )
+    return {
+        "framed": framed,
+        "sha256": short_sha,
+        "sha256_full": full_sha,
+        "breakout_neutralized": n_subs > 0,
+        "breakout_count": n_subs,
+        "truncated": truncated,
+        "raw_len": len(raw_s),
+    }
+
+
+def frame_untrusted_tool_output(
+    tool_name: str,
+    action: str,
+    target: str,
+    raw_output: str,
+    max_chars: int = 8000,
+) -> str:
+    """Convenience wrapper returning the fenced `<untrusted_tool_output>` string directly."""
+    return build_untrusted_tool_frame(tool_name, action, target, raw_output, max_chars=max_chars)["framed"]
+
+
+class AutoExplorationLedger:
+    """
+    v2.4.0 Structured Exploration Graph & SHA-256 Evidence Ledger for `/auto`:
+      - Tracks every tried `(tool, action, target)` with deduplication counters so local LLMs
+        (Bonsai 27B) never blindly re-read the same files or repeat failed inspections.
+      - Records exact SHA-256 digests of raw tool outputs (`file.write`, `file.patch`,
+        `code.run_tests`, `audit`, `code_mode`, `shell`) and WitnessGammaGate TXIDs so
+        every `/auto` run closes with verifiable evidence rather than unbacked claims.
+    """
+
+    def __init__(self, task: str = ""):
+        self.task = str(task or "")[:240]
+        self.started_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        self.actions: List[Dict[str, Any]] = []
+        self._seen_counts: Dict[Tuple[str, str, str], int] = {}
+        self.evidence: List[Dict[str, Any]] = []
+        self.files_read: List[str] = []
+        self.files_mutated: List[str] = []
+        self.tests_run: List[Dict[str, Any]] = []
+        self.witness_txids: List[Dict[str, Any]] = []
+        self.breakouts_neutralized: int = 0
+
+    def already_tried(self, tool_name: str, action: str, target: str) -> int:
+        key = (str(tool_name).lower().strip(), str(action).lower().strip(), str(target).strip())
+        return self._seen_counts.get(key, 0)
+
+    def record_action(
+        self,
+        step: int,
+        tool_name: str,
+        action: str,
+        target: str,
+        raw_output: str,
+        ok: Optional[bool] = None,
+        breakout_neutralized: bool = False,
+    ) -> Dict[str, Any]:
+        t = str(tool_name).lower().strip()
+        a = str(action).lower().strip()
+        tgt = str(target).strip()
+        raw_s = str(raw_output if raw_output is not None else "")
+        full_sha = hashlib.sha256(raw_s.encode("utf-8", errors="replace")).hexdigest()
+        short_sha = full_sha[:16]
+
+        if ok is None:
+            low = raw_s.lower()
+            ok = not (
+                "[security gate blocked]" in low
+                or "[cat / pqi hold]" in low
+                or "traceback (most recent call last)" in low
+                or '"ok": false' in low
+                or '"returncode": 1' in low
+                or "failed (" in low
+            )
+
+        key = (t, a, tgt)
+        prev_cnt = self._seen_counts.get(key, 0)
+        self._seen_counts[key] = prev_cnt + 1
+        duplicate = prev_cnt > 0
+        if breakout_neutralized:
+            self.breakouts_neutralized += 1
+
+        preview = " ".join(raw_s.splitlines())[:140]
+        rec = {
+            "step": int(step),
+            "tool": t,
+            "action": a,
+            "target": tgt[:120],
+            "ok": bool(ok),
+            "sha256": short_sha,
+            "sha256_full": full_sha,
+            "duplicate": duplicate,
+            "attempt": prev_cnt + 1,
+            "breakout_neutralized": bool(breakout_neutralized),
+            "preview": preview,
+        }
+        self.actions.append(rec)
+
+        if t == "file" and a == "read" and tgt and tgt not in self.files_read:
+            self.files_read.append(tgt)
+        elif t == "file" and a in ("write", "patch") and tgt and tgt not in self.files_mutated:
+            self.files_mutated.append(tgt)
+        elif (t == "code" and a == "run_tests") or t == "audit":
+            self.tests_run.append({
+                "step": int(step),
+                "tool": f"{t}.{a}",
+                "target": tgt[:80],
+                "ok": bool(ok),
+                "sha256": short_sha,
+            })
+
+        if t in ("file", "code", "audit", "code_mode", "shell") or not ok:
+            self.evidence.append({
+                "step": int(step),
+                "op": f"{t}.{a}",
+                "target": tgt[:80],
+                "ok": bool(ok),
+                "sha256": short_sha,
+                "preview": preview[:96],
+            })
+        return rec
+
+    def record_witness(self, step: int, stages_passed: int, txid: str, files_modified: int) -> None:
+        self.witness_txids.append({
+            "step": int(step),
+            "stages_passed": int(stages_passed),
+            "txid": str(txid),
+            "files_modified": int(files_modified),
+        })
+
+    def render_compact_context(self, max_items: int = 12) -> str:
+        """Compact exploration state fed into `/auto` to prevent redundant reads and loops."""
+        if not self.actions:
+            return ""
+        lines = [
+            f"[EXPLORATION LEDGER | steps={len(self.actions)} | unique={len(self._seen_counts)} | "
+            f"files_read={len(self.files_read)} | mutated={len(self.files_mutated)} | tests={len(self.tests_run)}]"
+        ]
+        for rec in self.actions[-max_items:]:
+            st = "OK" if rec["ok"] else "ERR"
+            dup = f" (REPEAT #{rec['attempt']})" if rec["duplicate"] else ""
+            lines.append(
+                f"  - step {rec['step']}: {rec['tool']}.{rec['action']}({rec['target'] or '-'}) "
+                f"-> {st} [sha256={rec['sha256']}]{dup}"
+            )
+        if self.files_read:
+            lines.append("  Already inspected (do NOT re-read unless modified): " + ", ".join(self.files_read[:10]))
+        return "\n".join(lines)
+
+    def final_evidence_summary(self) -> str:
+        """SHA-256 evidence-backed closure block emitted at end of `/auto`."""
+        lines = [
+            f"[AUTO EVIDENCE LEDGER — SHA-256 VERIFIED | actions={len(self.actions)} | "
+            f"unique={len(self._seen_counts)} | files_read={len(self.files_read)} | "
+            f"mutated={len(self.files_mutated)} | tests={len(self.tests_run)} | "
+            f"tag_breakouts_blocked={self.breakouts_neutralized}]"
+        ]
+        for ev in self.evidence[-10:]:
+            st = "PASS" if ev["ok"] else "FAIL"
+            lines.append(f"  * step {ev['step']} {ev['op']}({ev['target'] or '-'}) [{st}] sha256={ev['sha256']}")
+        if self.witness_txids:
+            tx_str = ", ".join(f"s{w['step']}:{w['stages_passed']}/6({w['txid'][:10]})" for w in self.witness_txids[-6:])
+            lines.append(f"  * WITNESS TXIDs: {tx_str}")
+        return "\n".join(lines)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "task": self.task,
+            "started_utc": self.started_utc,
+            "action_count": len(self.actions),
+            "unique_action_count": len(self._seen_counts),
+            "files_read": list(self.files_read),
+            "files_mutated": list(self.files_mutated),
+            "tests_run": list(self.tests_run),
+            "evidence": list(self.evidence),
+            "witness_txids": list(self.witness_txids),
+            "breakouts_neutralized": self.breakouts_neutralized,
+            "actions": list(self.actions),
         }

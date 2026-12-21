@@ -77,7 +77,11 @@ A stand-alone, sovereign, CLI-first local AI orchestration harness built for **b
   - **MCP `v2.2.0` (`jepa_status`), Code Mode `lumos.jepa_status()` & Security Gate S18 (`purple-team s18`):** Verified across `S18-01`..`S18-04`.
 - **v2.3.0 Tri-Bank `6 + 4 + 4` Library, `LazyJSONLLedger` & Obsidian 46-Hub Constellation (`memory_bridge.py`, `obsidian_vault.py`, `prompt_engine.py`, `scripts/import_library_faiss.py`, `mcp_server.py` v2.3.0):**
   - **4th Immutable `library` Sector & `LazyJSONLLedger`:** Disk-backed byte-offset JSONL (~3 MB RAM, `0.02s` boot) + 16-bit MMAP FP16 FAISS + zero-re-embedding importer (`scripts/import_library_faiss.py`) for 360k+ book/reference corpora with `6 + 4 + 4` Tri-Bank RAG (gracefully falling back to `6 + 6` when `library` is empty), `/lib <query>`, `memory search-lib`, `dream library`, and MCP `search_library` (`v2.3.0`).
-  - **Obsidian 46-Hub Constellation (`vault sync-pings`):** Expands auto-wikilink concept hubs from `18` → `46` and imports legacy `.md` dream archives into curated volume digests + top `DreamID` notes paired with `private_vault/` Spinogenesis — scaling verification to **`18/18` Security Gates (S1–S18)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`70/70` automated unit tests**.
+  - **Obsidian 46-Hub Constellation (`vault sync-pings`):** Expands auto-wikilink concept hubs from `18` → `46` and imports legacy `.md` dream archives into curated volume digests + top `DreamID` notes paired with `private_vault/` Spinogenesis.
+- **v2.4.0 Keyless Orbital/Thermal Grimoire Feeds, `/auto` Untrusted-Data Fence + Exploration Ledger & Gate S19 (`gnostic_grimoire.py`, `cognitive_relay.py`, `cli_repl.py`, `purple_team.py`, `mcp_server.py` v2.4.0):**
+  - **Human-Only Keyless NASA EONET/FIRMS Thermal & CelesTrak ISS Feeds (`grimoire --live`):** Expands the `Gate S15` HTTPS scientific allowlist with `eonet.gsfc.nasa.gov` (keyless active wildfires), optional `firms.modaps.eosdis.nasa.gov` (via `FIRMS_MAP_KEY`, zero hardcoded keys), and `celestrak.org` (keyless ISS NORAD `25544` TLE + offline `ephem` overhead-pass geometry) while keeping AI/MCP/CodeMode/Auto/Dream 100% air-gapped (`0` network calls).
+  - **`/auto` Untrusted-Data Boundary & SHA-256 Exploration Ledger (`/auto --ledger`, `status --auto-ledger`):** Wraps all `/auto` tool outputs inside `<untrusted_tool_output ... sha256="...">` with embedded tag-breakout neutralization and tracks deduplicated tried actions + SHA-256/Witness evidence proofs so local LLMs avoid redundant reads and close with cryptographically verifiable findings.
+  - **Security Gate S19 (`purple-team s19`):** Scales verification to **`19/19` Security Gates (S1–S19)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`73/73` automated unit tests**.
 - **Canonical URE-VM, Proofs & Geometric Acceleration:**
   - 8 branch-free Klein-4 opcodes, 4-Channel Parseval Ledger, 370-tick clock with preemptive Tick `360` $O(1)$ `FOLD` intercept before Forbidden State `361` ($19^2$), CCWC2027 `LogQuaternion` arithmetic (`[1e-300, 1e+300]`, 60-product prefix sharing), and hash-chained Provenance Sealing with real measured NVML hardware joules.
   - `HoRPC` tensor-train SVD proof compression + `SPCS` Merkle accumulator + `TFQS` 10D hyperbolic task scheduler.
@@ -121,10 +125,10 @@ python scripts/launch_lumos.py --dream-bg
 
 ### 6. Run Verification, Security & Production Gates
 ```bash
-# Full Security Gate (S1-S18) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
+# Full Security Gate (S1-S19) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
 python scripts/run_security_and_prod_gates.py
 
-# Full 70-test automated unit & integration suite:
+# Full 73-test automated unit & integration suite:
 python -m unittest discover -s tests -v
 ```
 

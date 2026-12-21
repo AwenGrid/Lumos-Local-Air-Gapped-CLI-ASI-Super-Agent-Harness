@@ -55,6 +55,9 @@ GRIMOIRE_ALLOWED_HOSTS = frozenset({
     "services.swpc.noaa.gov",
     "earthquake.usgs.gov",
     "api.nasa.gov",
+    "eonet.gsfc.nasa.gov",
+    "firms.modaps.eosdis.nasa.gov",
+    "celestrak.org",
     "www.gdacs.org",
     "api.open-meteo.com",
     "marine-api.open-meteo.com",
@@ -64,8 +67,8 @@ GRIMOIRE_ALLOWED_HOSTS = frozenset({
 })
 
 GRIMOIRE_HEADERS = {
-    "User-Agent": "LumosGrimoire/1.9 (Awen Grid Sovereign Scientific Client)",
-    "Accept": "application/json, text/html;q=0.9",
+    "User-Agent": "LumosGrimoire/2.4 (Awen Grid Sovereign Scientific Client)",
+    "Accept": "application/json, text/plain;q=0.9, text/html;q=0.8",
 }
 
 DEFAULT_GRIMOIRE_CONFIG: Dict[str, Any] = {
@@ -76,6 +79,7 @@ DEFAULT_GRIMOIRE_CONFIG: Dict[str, Any] = {
     "watch_threshold": 70,
     "criterion_mag": 6.5,
     "nasa_api_key": "",  # Reads env NASA_API_KEY, else DEMO_KEY (never hardcode personal keys)
+    "firms_map_key": "",  # Optional NASA FIRMS MAP_KEY (reads env FIRMS_MAP_KEY; keyless EONET wildfires always active)
     "geomagnetic_lat": 27.0,
     "rain_normals_mm": [20, 15, 10, 5, 2, 1, 1, 1, 2, 5, 12, 18],
     "schumann_url": "https://schumannresonance.app",
@@ -241,6 +245,78 @@ def compute_gutenberg_richter_b(mags: List[float], min_mag: float = 4.5) -> Opti
     if mean_mag <= min_mag:
         return None
     return round(math.log10(math.e) / (mean_mag - (min_mag - 0.05)), 2)
+
+
+def compute_iss_pass_from_tle(
+    tle_text: str,
+    lat: float,
+    lon: float,
+    now_utc: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """
+    v2.4.0 Pure Offline Orbital Pass & Sub-Point Solver from a CelesTrak 2/3-line TLE (0 network calls).
+    Uses `ephem.readtle()` when available, with pure-Python TLE orbital-element parsing fallback.
+    """
+    lines = [ln.strip() for ln in str(tle_text or "").splitlines() if ln.strip()]
+    l1 = next((ln for ln in lines if ln.startswith("1 ")), "")
+    l2 = next((ln for ln in lines if ln.startswith("2 ")), "")
+    if not l1 or not l2:
+        return {"status": "error", "error": "invalid TLE lines"}
+    name = lines[0] if not lines[0].startswith("1 ") else "ISS (ZARYA)"
+
+    incl_deg = None
+    mean_motion = None
+    period_min = None
+    try:
+        incl_deg = round(float(l2[8:16].strip()), 2)
+        mean_motion = float(l2[52:63].strip())
+        if mean_motion > 0:
+            period_min = round(1440.0 / mean_motion, 2)
+    except Exception:
+        pass
+
+    now_dt = now_utc or datetime.now(timezone.utc)
+    out: Dict[str, Any] = {
+        "status": "ok",
+        "name": name,
+        "norad_id": 25544,
+        "inclination_deg": incl_deg,
+        "mean_motion_rev_day": round(mean_motion, 5) if mean_motion else None,
+        "period_min": period_min,
+        "network_calls": 0,
+    }
+    if ephem is not None:
+        try:
+            obs = ephem.Observer()
+            obs.lat, obs.lon = str(lat), str(lon)
+            obs.pressure = 0
+            obs.date = _to_edate(now_dt)
+            sat = ephem.readtle(name, l1, l2)
+            sat.compute(obs)
+            out.update({
+                "sublat_deg": round(degrees(sat.sublat), 2),
+                "sublon_deg": round(degrees(sat.sublong), 2),
+                "elevation_km": round(float(sat.elevation) / 1000.0, 1),
+                "alt_deg": round(degrees(sat.alt), 1),
+                "az_deg": round(degrees(sat.az), 1),
+                "az_compass": compass(degrees(sat.az)),
+                "above_horizon": bool(sat.alt > 0),
+                "range_km": round(float(sat.range) / 1000.0, 1),
+            })
+            try:
+                rt, raz, mt, malt, st, saz = obs.next_pass(sat)
+                out["next_pass"] = {
+                    "rise_utc": _safe_dt(rt).isoformat() if rt else None,
+                    "max_utc": _safe_dt(mt).isoformat() if mt else None,
+                    "set_utc": _safe_dt(st).isoformat() if st else None,
+                    "max_alt_deg": round(degrees(malt), 1) if malt is not None else None,
+                    "rise_az_compass": compass(degrees(raz)) if raz is not None else None,
+                }
+            except Exception:
+                out["next_pass"] = None
+        except Exception as exc:
+            out["ephem_note"] = str(exc)[:100]
+    return out
 
 
 def compute_rhc_seismic_engine(
@@ -986,6 +1062,99 @@ class GnosticGrimoireEngine:
         notable.sort(key=lambda x: 0 if x["level"] == "Red" else 1)
         return {"status": "ok", "counts": counts, "by_type": by_type, "notable": notable[:6], "cached": cached}
 
+    def _firms_key(self, cfg: Dict[str, Any]) -> str:
+        return str(cfg.get("firms_map_key") or os.environ.get("FIRMS_MAP_KEY") or "").strip()
+
+    def _fetch_thermal_anomalies(self, cfg: Dict[str, Any], fresh: bool) -> Dict[str, Any]:
+        """
+        v2.4.0 Human-CLI Allowlisted Thermal/Wildfire Anomalies:
+          - Primary: 100% keyless NASA EONET open wildfires feed (`eonet.gsfc.nasa.gov`).
+          - Optional augmentation: NASA FIRMS VIIRS 24h CSV (`firms.modaps.eosdis.nasa.gov`)
+            when user provides `firms_map_key` in `grimoire_config.json` or env `FIRMS_MAP_KEY`.
+        """
+        loc = cfg["location"]
+        radius_km = float(cfg.get("home_radius_km", 500))
+        data, err, cached = self._get_cached_http(
+            "https://eonet.gsfc.nasa.gov/api/v3/events?category=wildfires&status=open&limit=25",
+            ttl=1800,
+            fresh=fresh,
+        )
+        events: List[Dict[str, Any]] = []
+        if isinstance(data, dict):
+            for ev in data.get("events", []):
+                geoms = ev.get("geometry") or []
+                if not geoms:
+                    continue
+                g = geoms[-1]
+                coords = g.get("coordinates") or []
+                if len(coords) >= 2 and isinstance(coords[0], (int, float)) and isinstance(coords[1], (int, float)):
+                    ev_lon, ev_lat = float(coords[0]), float(coords[1])
+                    d_km = round(haversine_km(float(loc["lat"]), float(loc["lon"]), ev_lat, ev_lon))
+                    events.append({
+                        "id": ev.get("id"),
+                        "title": str(ev.get("title") or "Wildfire")[:80],
+                        "date": str(g.get("date") or "")[:19],
+                        "lat": round(ev_lat, 2),
+                        "lon": round(ev_lon, 2),
+                        "km": d_km,
+                    })
+        events.sort(key=lambda e: e["km"])
+        near = [e for e in events if e["km"] <= radius_km]
+
+        firms_hotspots: Optional[int] = None
+        firms_mode = "eonet_keyless"
+        fkey = self._firms_key(cfg)
+        if fkey:
+            lat_c, lon_c = float(loc["lat"]), float(loc["lon"])
+            d_deg = max(1.0, min(5.0, radius_km / 111.0))
+            west = max(-180.0, lon_c - d_deg)
+            east = min(180.0, lon_c + d_deg)
+            south = max(-90.0, lat_c - d_deg)
+            north = min(90.0, lat_c + d_deg)
+            furl = (
+                f"https://firms.modaps.eosdis.nasa.gov/api/area/csv/{fkey}/VIIRS_SNPP_NRT/"
+                f"{west:.2f},{south:.2f},{east:.2f},{north:.2f}/1"
+            )
+            csv_txt, _, _ = self._get_cached_http(furl, as_json=False, ttl=1800, fresh=fresh)
+            if isinstance(csv_txt, str) and "latitude" in csv_txt.lower():
+                rows = [ln for ln in csv_txt.splitlines() if ln.strip()]
+                firms_hotspots = max(0, len(rows) - 1)
+                firms_mode = "eonet+firms_viirs"
+
+        if not isinstance(data, dict) and firms_hotspots is None:
+            return {"status": "error", "error": err or "thermal feed unavailable"}
+
+        return {
+            "status": "ok",
+            "mode": firms_mode,
+            "open_events": len(events),
+            "within_radius": len(near),
+            "nearest_km": events[0]["km"] if events else None,
+            "nearest_title": events[0]["title"] if events else None,
+            "firms_hotspots_24h": firms_hotspots,
+            "top5": events[:5],
+            "cached": cached,
+        }
+
+    def _fetch_celestrak_iss(self, cfg: Dict[str, Any], now_utc: datetime, fresh: bool) -> Dict[str, Any]:
+        """
+        v2.4.0 Human-CLI Allowlisted CelesTrak ISS (NORAD 25544) Keyless Orbital Pass Feed.
+        Fetches TLE from `celestrak.org` (TTL 3600s) and computes local overhead geometry offline.
+        """
+        tle_txt, err, cached = self._get_cached_http(
+            "https://celestrak.org/NORAD/elements/gp.php?CATNR=25544&FORMAT=tle",
+            as_json=False,
+            ttl=3600,
+            fresh=fresh,
+        )
+        if not tle_txt:
+            return {"status": "error", "error": err or "celestrak TLE unavailable"}
+        loc = cfg["location"]
+        res = compute_iss_pass_from_tle(str(tle_txt), float(loc["lat"]), float(loc["lon"]), now_utc=now_utc)
+        res["cached"] = cached
+        res["source"] = "celestrak.org"
+        return res
+
     def _fetch_weather(self, cfg: Dict[str, Any], fresh: bool) -> Dict[str, Any]:
         loc = cfg["location"]
         url = (
@@ -1247,6 +1416,8 @@ class GnosticGrimoireEngine:
                 "donki": lambda: self._fetch_donki_cme(cfg, fresh),
                 "usgs": lambda: self._fetch_usgs(cfg, fresh),
                 "gdacs": lambda: self._fetch_gdacs(fresh),
+                "thermal": lambda: self._fetch_thermal_anomalies(cfg, fresh),
+                "iss": lambda: self._fetch_celestrak_iss(cfg, now_utc, fresh),
                 "weather": lambda: self._fetch_weather(cfg, fresh),
                 "marine": lambda: self._fetch_marine(cfg, fresh),
                 "schumann": lambda: self._fetch_schumann(cfg, fresh),
@@ -1265,7 +1436,7 @@ class GnosticGrimoireEngine:
             prev = self.load_latest_snapshot()
             if isinstance(prev, dict) and prev.get("mode") == "human-live-allowlisted":
                 mode_label = "offline-with-cached-telemetry"
-                for sec in ("cosmic", "earth", "local"):
+                for sec in ("cosmic", "earth", "orbital", "local"):
                     for k, v in (prev.get(sec) or {}).items():
                         if isinstance(v, dict):
                             results[k] = v
@@ -1287,7 +1458,7 @@ class GnosticGrimoireEngine:
 
         snapshot: Dict[str, Any] = {
             "ok": True,
-            "version": "1.9-grimoire",
+            "version": "2.4-grimoire",
             "mode": mode_label,
             "timestamp_utc": now_utc.isoformat(),
             "timestamp_local": now_local.strftime("%A %d %B %Y · %H:%M %Z"),
@@ -1337,7 +1508,8 @@ class GnosticGrimoireEngine:
                 "visible_planets": visible,
             },
             "cosmic": {k: R(k) for k in ("kp", "kp_forecast", "wind", "mag", "xray", "flare", "protons", "scales", "f107", "neo", "donki", "schumann", "hartland")},
-            "earth": {"usgs": R("usgs"), "gdacs": R("gdacs")},
+            "earth": {"usgs": R("usgs"), "gdacs": R("gdacs"), "thermal": R("thermal")},
+            "orbital": {"iss": R("iss")},
             "local": {"weather": R("weather"), "marine": R("marine")},
             "rhc": {
                 "engine": engine,
@@ -1368,7 +1540,7 @@ class GnosticGrimoireEngine:
 
         lines: List[str] = [
             "╔════════════════════════════════════════════════════════════════════╗",
-            "║     GNOSTIC GRIMOIRE v1.9 — Y DARLLENIAD O'R TIR (Awen Grid)       ║",
+            "║     GNOSTIC GRIMOIRE v2.4 — Y DARLLENIAD O'R TIR (Awen Grid)       ║",
             f"║  Mode: {snap['mode']:<28}  Fetch: {snap['fetch_ms']:>4} ms              ║",
             "╚════════════════════════════════════════════════════════════════════╝",
             f"📅 {snap['timestamp_local']} | 📍 {loc['name']} ({loc['lat']}, {loc['lon']})",
@@ -1415,16 +1587,18 @@ class GnosticGrimoireEngine:
                     f"{h['start_local']} → {h['end_local']} · {h['tone_hz']:.0f} Hz{cur}"
                 )
 
-        # Cosmic / Earth / Local summary when live or cached
+        # Cosmic / Earth / Orbital / Local summary when live or cached
         kp = snap["cosmic"].get("kp", {})
         wind = snap["cosmic"].get("wind", {})
         mag = snap["cosmic"].get("mag", {})
         xray = snap["cosmic"].get("xray", {})
         sch = snap["cosmic"].get("schumann", {})
         usgs = snap["earth"].get("usgs", {})
+        thermal = snap["earth"].get("thermal", {})
+        iss = (snap.get("orbital") or {}).get("iss", {})
         wx = snap["local"].get("weather", {})
-        if any(d.get("status") == "ok" for d in (kp, wind, usgs, wx, sch)):
-            lines.append("\n── ☀️ COSMIC · 🌍 EARTH · 🌊 LOCAL TELEMETRY ─────────────────────────")
+        if any(d.get("status") == "ok" for d in (kp, wind, usgs, wx, sch, thermal, iss)):
+            lines.append("\n── ☀️ COSMIC · 🌍 EARTH · 🛰️ ORBITAL · 🌊 LOCAL TELEMETRY ────────────")
             if kp.get("status") == "ok":
                 lines.append(f"  Kp {kp['kp']:.1f} ({kp['label']}) · Wind {fnum(wind.get('speed'), '.0f')} km/s · Bz {fnum(mag.get('bz'), '+.1f')} nT · X-ray {xray.get('cls', '—')}")
             if sch.get("status") == "ok":
@@ -1433,6 +1607,22 @@ class GnosticGrimoireEngine:
                 lines.append(
                     f"  USGS M4.5+ (7d): {usgs['count']} events · max M{usgs['max_mag']:.1f} · "
                     f"shallow {usgs['shallow_sig']} · GR b={usgs.get('b_value') or 'n<30'} · M_eq={usgs['m_equiv']}"
+                )
+            if thermal.get("status") == "ok":
+                firms_part = f" · FIRMS 24h={thermal['firms_hotspots_24h']}" if thermal.get("firms_hotspots_24h") is not None else ""
+                near_part = f" · nearest {thermal['nearest_km']} km ({thermal.get('nearest_title', '')[:32]})" if thermal.get("nearest_km") is not None else ""
+                lines.append(
+                    f"  Thermal ({thermal.get('mode', 'eonet_keyless')}): {thermal.get('open_events', 0)} open wildfires "
+                    f"({thermal.get('within_radius', 0)} local){near_part}{firms_part}"
+                )
+            if iss.get("status") == "ok":
+                np_info = iss.get("next_pass") or {}
+                np_txt = f" · next pass {str(np_info.get('rise_utc', ''))[:16]}Z (max {np_info.get('max_alt_deg')}°)" if np_info.get("rise_utc") else ""
+                vis_lbl = "ABOVE HORIZON" if iss.get("above_horizon") else "below"
+                lines.append(
+                    f"  🛰️ CelesTrak ISS: sub ({fnum(iss.get('sublat_deg'))}°, {fnum(iss.get('sublon_deg'))}°) · "
+                    f"alt {fnum(iss.get('alt_deg'))}° {iss.get('az_compass', '')} ({vis_lbl}) · "
+                    f"period {fnum(iss.get('period_min'))}m{np_txt}"
                 )
             if wx.get("status") == "ok":
                 cur = wx.get("current", {})
