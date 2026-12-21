@@ -37,7 +37,7 @@ from .config import HarnessConfig
 from .dream_engine import GnosticEchoDreamEngine, SentinelDirectoryWatcher
 from .dual_gpu_nodes import AsymmetricGPUArbitrator, NodeMailbox, SecondaryOllamaNode
 from .emanation_lab import EmanationTopologyLab
-from .engine_3d import QuaternionicPhaseEngine3D, run_s3_s7_coupled_benchmark
+from .engine_3d import QuaternionicPhaseEngine3D, run_s3_s7_coupled_benchmark, run_s3_s7_five_step_phaselock_gate
 from .gnostic_grimoire import GnosticGrimoireEngine
 from .hardware import HardwareOrchestrator, Sigma1ChaperoneGovernor
 from .jepa_sidecar import JEPASidecarEngine
@@ -85,6 +85,7 @@ from .purple_team import (
     run_security_gate_s17_fuzzer,
     run_security_gate_s18_fuzzer,
     run_security_gate_s19_fuzzer,
+    run_security_gate_s20_fuzzer,
 )
 from .research_ephemeris import REGULUS_EMPIRICAL_ANCHORS, ResearchEngine
 from .sandbox import ZeroTrustSandbox, resolve_safe_path
@@ -522,10 +523,10 @@ class LumosHarnessApp:
         jepa_lbl = f"Trained({self.jepa.train_samples})" if self.jepa.trained else "Ready"
 
         return (
-            "\n┌──(lumos_asi_Operational_Harness v2.4.0)-[Awen Grid — Hardened Auto, Orbital/Thermal Grimoire & 6+4+4 Library]\n"
+            "\n┌──(lumos_asi_Operational_Harness v2.5.0)-[Awen Grid — Cayley-JEPA S3, Golay G24 & 5-Step Phase-Lock]\n"
             f"├─[⚡] RHF Memory Core v12.0 ({fts_ok} + MMAP + CMHML v10.0 + Legacy Quarantine) | Conv: {conv_cnt:,} | Know: {know_cnt:,} | Library: {lib_cnt:,} | Priv: {priv_cnt:,} ({rag_lbl})\n"
             f"├─[⚡] Obsidian Vaults | Knowledge: {v_st['knowledge_vault']['notes']} notes | Private: {v_st['private_vault']['notes']} notes | Relay: {r_st['pending_count']} pending | Mail({self.active_node.upper()}): {unread_cnt} unread\n"
-            f"├─[⚡] v2.4.0 JEPA + Bio-RSI | JEPA: {jepa_lbl} (0MB VRAM, E={self.jepa.last_surprise_e:.3f}) | Receptor: {chap_st['state']} | Skills: {sk_cnt} (Fever: {'ON' if self.skill_compiler.harmonic_fever_state().get('active') else 'Nominal'}) | TCI: {tci_lbl} | Budget: {self.budget.cfg.max_context_tokens:,} ctx\n"
+            f"├─[⚡] v2.5.0 Cayley-JEPA + Bio-RSI | JEPA: {jepa_lbl} (0MB VRAM, E={self.jepa.last_surprise_e:.3f}, S3 steps={self.jepa.session_step_count}) | Receptor: {chap_st['state']} | Skills: {sk_cnt} (Fever: {'ON' if self.skill_compiler.harmonic_fever_state().get('active') else 'Nominal'}) | TCI: {tci_lbl} | Budget: {self.budget.cfg.max_context_tokens:,} ctx\n"
             f"├─[⚡] Dual-GPU Twin-Node | Slot A (4070 LM Studio): {loaded_models} | Slot B (2080S Ollama): {n2_label}\n"
             f"├─[⚡] Nodes: {len(self.nodes.list_nodes())} lenses | Active Lens: {self.active_node.upper()} ({self.nodes.get_node_role(self.active_node)})\n"
             f"├─[⚡] Hardware | {gpu_str}\n"
@@ -1206,16 +1207,29 @@ class LumosHarnessApp:
             transcript += f"\n\n{nb.upper()}: {reply_b}"
 
             radar = self.jepa.score_duo_divergence(reply_a, reply_b)
-            radar_line = f"[JEPA Twin-Node Radar | {radar['band']} | E_pred={radar['e_pred']} | cos={radar['cosine_similarity']}]"
+            radar_line = (
+                f"[JEPA Twin-Node Radar | {radar['band']} | Sentinel={radar.get('resonant_sentinel')} | "
+                f"F(cos)={radar.get('complex_fold_cos')} | E_pred={radar['e_pred']}]"
+            )
             sections.append(radar_line)
             if do_stream:
                 sys.stdout.write(f"\n{radar_line}\n")
                 sys.stdout.flush()
 
+            if rd < n_rounds and radar.get("early_stop_recommended"):
+                es_msg = f"[Resonant Sentinel] Phase-lock achieved (F(e^iθ)=cos θ >= 0.96 at Round {rd}/{n_rounds}); early-stopping redundant rounds."
+                sections.append(es_msg)
+                if do_stream:
+                    sys.stdout.write(f"{es_msg}\n")
+                    sys.stdout.flush()
+                break
+
             sel = self.selector.evaluate_step(rd, "duo", f"{na}_{nb}", prompt_text[:80], reply_a + reply_b)
             if sel["decision"] == "HALT_ROLLBACK":
                 sections.append(f"[Selector Anti-Loop] Bounded room halted cleanly: {sel['reason']}")
                 break
+
+        self.jepa.save_session_state(context_ref=f"duo:{na}:{nb}")
 
         self.chat_history.append({"role": "user", "content": f"@{na} @{nb} {prompt_text}"})
         full_duo = "\n\n".join(sections)
@@ -1679,7 +1693,11 @@ class LumosHarnessApp:
             "chat_history": self.chat_history,
         }
         path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-        return f"[Session] Saved branch `{safe_name}` ({len(self.chat_history)} messages, tick {self.vm.state.tick:03d}) -> {path.name}"
+        self.jepa.save_session_state(
+            context_ref=f"branch:{safe_name}|lens:{self.active_node}|tick:{self.vm.state.tick:03d}",
+            memory_buffer_meta={"messages": len(self.chat_history), "private_frags": len(self.memory.ledgers.get("private", []))},
+        )
+        return f"[Session] Saved branch `{safe_name}` ({len(self.chat_history)} messages, tick {self.vm.state.tick:03d}, S^3 state sealed) -> {path.name}"
 
     def load_session(self, name: str) -> str:
         safe_name = "".join(c for c in name if c.isalnum() or c in ("-", "_"))
@@ -1724,18 +1742,18 @@ class LumosHarnessApp:
 
         if cmd == "help":
             return (
-                "Commands (Lumos ASI Harness v2.4.0 — Hardened /auto, Orbital/Thermal Grimoire & 6+4+4 Library):\n"
+                "Commands (Lumos ASI Harness v2.5.0 — Cayley-JEPA S3 Governor, Golay G24 Guard & 5-Step Phase-Lock):\n"
                 "  chat <msg> | <freeform>         Tri-Bank 6+4+4 RAG chat (6 Conv + 4 Knowledge + 4 Ancient Library, KV-Prefix Locked + MMAP FAISS + FTS5 + Legacy Quarantine)\n"
                 "  /lib <query>                    Direct Hybrid search across the 360k Awen Grid Ancient/Occult/Scripture Library (`library` sector)\n"
-                "  @<nodeA> @<nodeB> <msg>         Live-Streaming Dual-GPU Twin-Node Room + JEPA Echo/Synthesis Radar (4070 + 2080S, 1 bounded round)\n"
-                "  /duo <A> <B> [--rounds 1..4] <msg>   Bounded live-streaming Twin-Node dialogue with JEPA Radar & SelectorAntiLoopGate\n"
+                "  @<nodeA> @<nodeB> <msg>         Live-Streaming Dual-GPU Twin-Node Room + Cayley-JEPA Radar (4070 + 2080S, 1 bounded round)\n"
+                "  /duo <A> <B> [--rounds 1..4] <msg>   Bounded live-streaming Twin-Node dialogue with Complex Fold Phase-Lock Early-Stop & Anti-Loop\n"
                 "  node2 [status|start [model] [--ctx 35000|65000] [--kv q8_0|q4_0] [--lens n]|unload|stop]   RTX 2080 SUPER Ollama UUID-pinned engine\n"
                 "  mail [send <to> <msg>|inbox [node]|read [node]|clear [node]]   Persistent async node-to-node & Phone<->PC mailbox\n"
-                "  jepa [status|train|probe <q>|qa <proj>|suggest-solver <n> [ratio]]   Air-Gapped 0-VRAM JEPA Sidecar (VCReg, 2-hop transition, Visual QA)\n"
-                "  grimoire [now|--live|--fresh|--hours|--json|--ledger|--predictions|--calibrate|--focus|--vault-save]  Air-Gap Grimoire + Keyless NASA EONET/FIRMS Thermal & CelesTrak ISS (`--live` human-only)\n"
+                "  jepa [status|s3|train|rollout [--hops N] <q>|probe <q>|qa <proj>|suggest-solver <n> [r]]   Triadic Cayley-JEPA S^3 Governor & Post-Token Concept Rollout\n"
+                "  grimoire [now|--live|--fresh|--hours|--json|--ledger|--predictions|--calibrate|--focus|--vault-save]  Air-Gap Grimoire + Spiral Fold, NASA Thermal & ARISS ISS (`--live` human-only)\n"
                 "  rsi [status|cycle [--no-llm]|tci [start [sec]|stop|status]|apce]   Bio-RSI Epoch, Opt-In TCI Titration, JEPA Train & APCE Consensus\n"
-                "  /deep <query>                   2-Hop CMHML + JEPA Predictive Manifold retrieval + grounded chat (Legacy Quarantine locked)\n"
-                "  /code <task>                    Local Code Mode: 1-turn AST-screened Python script via `import lumos` SDK (v2.4)\n"
+                "  /deep <query>                   3-Hop Pre-Token Cayley-JEPA Trajectory + 2-Hop CMHML retrieval + grounded chat (Legacy Quarantine locked)\n"
+                "  /code <task>                    Local Code Mode: 1-turn AST-screened Python script via `import lumos` SDK (v2.5)\n"
                 "  paste  (or Ctrl+V)              Read UTF-8 Windows clipboard and send directly\n"
                 "  /lens [node|list]               Switch active Awen Grid node lens (0 extra VRAM)\n"
                 "  /council [--wardenclyffe] [--threshold 0.99627] [--out <f>] [--nodes a,b,c] [--save] <q>   Live-streaming Wardenclyffe 4-stage / Zero-VRAM council\n"
@@ -1754,15 +1772,15 @@ class LumosHarnessApp:
                 "  research [ephemeris [sites|site <n>|overlap [n]|sphinx [--limit N|--full|--out <f>]|<csv>]|topology [list|invariants <t>|compare <a> <b>|convergence]|ingest <sandbox_file> [--vault-sync]|codex [q]|corpus <q>|monograph <q>]\n"
                 "  stego [hide <cover> <out> <pass> <msg>|extract <file> <pass>|detect <file>]  ChaCha20-Poly1305+Golay PNG/WAV LSB stego & forensics\n"
                 "  acoustics [sabine <V> <S> <a>|inverse <T60> <S> [--vol V|--alpha a]|rir <Lx> <Ly> <Lz> [a]|fft <wav>]  Sabine/RIR/FFT DSP\n"
-                "  studio [status|plan [--scenes N] [--clip-s S] <idea>|render <proj> [images|video|audio|voice|all] [--vertical] [--style zimage|anime]|qa <proj>|voice <proj> [bm_george]|chain <clip> <out.png>|assemble <proj>]\n"
+                "  studio [status|plan [--scenes N] [--clip-s S] <idea>|render <proj> [images|video|audio|voice|all] [--vertical] [--style zimage|anime] [--video a14b|5b] [--force]|upscale <proj> [--vertical] [--fps 24]|mix <proj> [--music f] [--voice f]|qa <proj> [--strips]|voice <proj> [bm_george]|chain <clip> <out.png>|assemble <proj>]\n"
                 "  audit [binary|scan] <path>      Read-only PE/ELF/entropy inspection & AST Python security scan\n"
                 "  refactor [ast|test|verify-sat] <arg>\n"
-                "  render3d [bench [N]|s3s7 [N] [--regime unitary|dissipative] [--auto-unload] [--export-receipt <f>]|schlieren [--rsi] [--frames N] [--width 48]|unzip [kerr_aM] [depth]|verify-dma|gui|kernels]\n"
-                "  memory [stats|repair|compact|sync-fts|compact-private [--no-llm]|export-pocket [--profile p] [--delta-since YYYY-MM-DD] [--out d]|pocket-status|ingest-code <dir>|search <q>|search-conv <q>|search-know <q>|search-lib <q>|add <t>|add-know <t>]\n"
+                "  render3d [bench [N]|s3s7 [N] [--verify-lock [--ticks N]] [--regime unitary|dissipative] [--auto-unload] [--export-receipt <f>]|schlieren [--rsi] [--frames N] [--width 48]|unzip [kerr_aM] [depth]|verify-dma|gui|kernels]\n"
+                "  memory [stats|repair|compact|sync-fts|compact-private [--no-llm]|golay-audit|export-pocket [--profile p] [--delta-since YYYY-MM-DD] [--out d]|pocket-status|ingest-code <dir>|search <q>|search-conv <q>|search-know <q>|search-lib <q>|add <t>|add-know <t>]\n"
                 "  dream [lens] [knowledge|library] [--steps N] [--rebus] | dream --apoptosis | dream --synthesize-skills [--strict]  Dream (knowledge/library), REBUS, JEPA Collapse Apoptosis & Skill Synthesis\n"
                 "  model [status|load <nano|bonsai|gemma4_12b|gemma4_26b|gemma4_e4b|fast_cli|reasoning|code_security>|use <profile|auto>|mode <single|swarm>|unload|plan <p>]\n"
                 "  vm [status|witness|alias <LEGACY_OP>|provenance|step <OPCODE>|reflect]\n"
-                "  purple-team [s9|s10|s11|s12|s13|s14|s15|s16|s17|s18|s19] | sbom | forensic <topic>   RAG-poisoning & S9–S19 fuzzers, SBOM, forensic audit\n"
+                "  purple-team [s9|s10|s11|s12|s13|s14|s15|s16|s17|s18|s19|s20] | sbom | forensic <topic>   RAG-poisoning & S9–S20 fuzzers, SBOM, forensic audit\n"
                 "  validate [phase5|m10] | mode [chill|cli|business] | status [--jepa|--bio|--chaperone|--gpu-telemetry|--rsi|--auto-ledger] | exit\n"
                 "  Launch flags (scripts/launch_lumos.py): --load <bonsai|...> | --dual-gpu [--node2-model prism-ml-bonsai-27b] | --morning | --dream-bg | --pocket-sync | --mcp | --sentinel <f> | --sentinel-dir <d> | --compact-private"
             )
@@ -1892,9 +1910,23 @@ class LumosHarnessApp:
             sub = rest[0].lower() if rest else "status"
             if sub == "status":
                 return json.dumps(self.jepa.status(), indent=2)
+            if sub == "s3":
+                return json.dumps(self.jepa.status().get("cayley_s3_session"), indent=2)
             if sub == "train":
                 max_s = int(rest[1]) if len(rest) > 1 and rest[1].isdigit() else 384
                 return json.dumps(self.jepa.train_from_memory(self.memory, max_samples=max_s), indent=2)
+            if sub == "rollout" and len(rest) > 1:
+                n_hops = 3
+                q_toks: List[str] = []
+                i = 1
+                while i < len(rest):
+                    if rest[i] == "--hops" and i + 1 < len(rest) and rest[i + 1].isdigit():
+                        n_hops = int(rest[i + 1]); i += 2; continue
+                    q_toks.append(rest[i]); i += 1
+                q_str = " ".join(q_toks).strip()
+                if not q_str:
+                    return "Usage: jepa rollout [--hops 1..6] <query>"
+                return json.dumps(self.jepa.rollout_concept_trajectory(q_str, memory=self.memory, hops=n_hops), indent=2)
             if sub == "probe" and len(rest) > 1:
                 q_str = " ".join(rest[1:])
                 raw_hits = self.memory.hybrid_search(q_str, sector="knowledge", top_k=10)
@@ -1920,7 +1952,7 @@ class LumosHarnessApp:
                 n_v = int(rest[1]) if len(rest) > 1 and rest[1].isdigit() else 1024
                 rat = float(rest[2]) if len(rest) > 2 else 4.267
                 return json.dumps(self.jepa.suggest_solver_hint(n_v, rat), indent=2)
-            return "Usage: jepa [status | train [max_samples] | probe <query> | qa <studio_project> | suggest-solver <n_vars> [clause_ratio]]"
+            return "Usage: jepa [status | s3 | train [max_samples] | rollout [--hops 1..6] <query> | probe <query> | qa <studio_project> | suggest-solver <n_vars> [clause_ratio]]"
 
         if cmd == "rsi":
             sub = rest[0].lower() if rest else "status"
@@ -2097,8 +2129,17 @@ class LumosHarnessApp:
                 top_k=10,
             )
             probe = build_c1_probe_manifest(j_hits)
+            traj = self.jepa.rollout_concept_trajectory(raw_rest, memory=self.memory, hops=3, top_k_per_hop=1)
+            wp_lines = []
+            for wp in traj.get("waypoints", []):
+                anc = (wp.get("anchors") or [{}])[0]
+                wp_lines.append(
+                    f"  Hop {wp['hop']} (q_S3={wp['q_s3']}, F_cos={wp['complex_fold_cos']}): {anc.get('preview', 'pure latent waypoint')}"
+                )
+            traj_block = "\n".join(wp_lines)
             enriched = (
-                f"{raw_rest}\n\n[2-HOP CMHML + JEPA MANIFEST ({len(j_hits)} hits | E_pred={e_pred:.4f})]:\n"
+                f"{raw_rest}\n\n[PRE-TOKEN 3-HOP CAYLEY-JEPA TRAJECTORY (0 tokens, {traj['elapsed_ms']}ms)]:\n{traj_block}\n\n"
+                f"[2-HOP CMHML + JEPA MANIFEST ({len(j_hits)} hits | E_pred={e_pred:.4f})]:\n"
                 f"{probe['manifest_text']}"
             )
             return self.handle_chat(enriched, citation_mode=True)
@@ -2400,6 +2441,8 @@ class LumosHarnessApp:
                 return json.dumps(run_security_gate_s18_fuzzer(self), indent=2)
             if rest and rest[0].lower() == "s19":
                 return json.dumps(run_security_gate_s19_fuzzer(self), indent=2)
+            if rest and rest[0].lower() == "s20":
+                return json.dumps(run_security_gate_s20_fuzzer(self), indent=2)
             return json.dumps(run_rag_poisoning_fuzzer(self), indent=2)
 
         if cmd == "sbom":
@@ -2413,7 +2456,7 @@ class LumosHarnessApp:
             if "--auto-ledger" in rest:
                 return json.dumps(
                     {
-                        "version": "2.4.0",
+                        "version": "2.5.0",
                         "auto_ledger": self.last_auto_ledger.to_dict() if self.last_auto_ledger else None,
                     },
                     indent=2,
@@ -2422,7 +2465,7 @@ class LumosHarnessApp:
                 return self.execute_command("rsi status")
             if "--jepa" in rest:
                 return json.dumps({
-                    "version": "2.4.0",
+                    "version": "2.5.0",
                     "jepa_sidecar": self.jepa.status(),
                     "sigma1_chaperone": self.chaperone.evaluate(
                         fever_active=bool(self.skill_compiler.harmonic_fever_state().get("active")),
@@ -2436,7 +2479,7 @@ class LumosHarnessApp:
                     jepa_surprise_e=self.jepa.last_surprise_e,
                 )
                 return json.dumps({
-                    "version": "2.4.0",
+                    "version": "2.5.0",
                     "sigma1_chaperone": chap,
                     "anti_ice_floor": self.chaperone.check_anti_ice_floor(
                         is_benign_user_query=True,
@@ -2459,7 +2502,7 @@ class LumosHarnessApp:
                 focus = self.grimoire.evaluate_focus_ladder(chaperone_state=chap, jepa_sidecar=self.jepa)
                 fit = self.skill_compiler.fitness_report()
                 return json.dumps({
-                    "version": "2.4.0",
+                    "version": "2.5.0",
                     "jepa_sidecar": self.jepa.status(),
                     "machinology_lagrangian": lag,
                     "sigma1_chaperone": chap,
@@ -2477,7 +2520,7 @@ class LumosHarnessApp:
             if "--gpu-telemetry" in rest or "--asymmetric" in rest:
                 return json.dumps(
                     {
-                        "version": "2.4.0",
+                        "version": "2.5.0",
                         "asymmetric_arbitrator": self.gpu_arbitrator.evaluate(),
                         "sigma1_chaperone": self.chaperone.evaluate(
                             fever_active=bool(self.skill_compiler.harmonic_fever_state().get("active")),
@@ -2492,7 +2535,7 @@ class LumosHarnessApp:
                 )
             return json.dumps(
                 {
-                    "version": "2.4.0",
+                    "version": "2.5.0",
                     "active_node": self.active_node,
                     "active_role": self.nodes.get_node_role(self.active_node),
                     "vaults": self.vaults.status(),
@@ -2691,14 +2734,18 @@ class LumosHarnessApp:
                     return json.dumps(self.studio.create_storyboard_plan(idea_str, scenes=n_sc, clip_seconds=c_sec, llm_fn=llm_cb), indent=2)
                 if sub == "render" and len(rest) > 1:
                     is_vert = "--vertical" in rest or "--9:16" in rest
+                    is_force = "--force" in rest
                     style_arg: Optional[str] = None
+                    video_arg: str = "auto"
                     pos: List[str] = []
                     i = 1
                     while i < len(rest):
-                        if rest[i] in ("--vertical", "--9:16"):
+                        if rest[i] in ("--vertical", "--9:16", "--force"):
                             i += 1; continue
                         if rest[i] == "--style" and i + 1 < len(rest):
                             style_arg = rest[i + 1]; i += 2; continue
+                        if rest[i] == "--video" and i + 1 < len(rest):
+                            video_arg = rest[i + 1]; i += 2; continue
                         pos.append(rest[i]); i += 1
                     proj_arg = pos[0]
                     stg = pos[1].lower() if len(pos) > 1 else "all"
@@ -2710,10 +2757,49 @@ class LumosHarnessApp:
                             safety_check_fn=self.hw.check_safety_gates,
                             vertical=is_vert,
                             image_style=style_arg,
+                            video_profile=video_arg,
+                            force=is_force,
                         ),
                         indent=2,
                     )
+                if sub == "upscale" and len(rest) > 1:
+                    proj_arg = rest[1]
+                    is_vert: Optional[bool] = True if ("--vertical" in rest or "--9:16" in rest) else (False if "--landscape" in rest else None)
+                    is_force = "--force" in rest
+                    fps_v = 24
+                    if "--fps" in rest:
+                        fi = rest.index("--fps")
+                        if fi + 1 < len(rest) and rest[fi + 1].isdigit():
+                            fps_v = int(rest[fi + 1])
+                    return json.dumps(
+                        self.studio.upscale_clips(
+                            proj_arg,
+                            vertical=is_vert,
+                            target_fps=fps_v,
+                            force=is_force,
+                            unload_llm_fn=self._unload_all_vram_including_node2,
+                        ),
+                        indent=2,
+                    )
+                if sub == "mix" and len(rest) > 1:
+                    proj_arg = rest[1]
+                    m_rel = v_rel = vid_rel = None
+                    i = 2
+                    while i < len(rest):
+                        if rest[i] == "--music" and i + 1 < len(rest):
+                            m_rel = rest[i + 1]; i += 2; continue
+                        if rest[i] == "--voice" and i + 1 < len(rest):
+                            v_rel = rest[i + 1]; i += 2; continue
+                        if rest[i] == "--video" and i + 1 < len(rest):
+                            vid_rel = rest[i + 1]; i += 2; continue
+                        i += 1
+                    return json.dumps(
+                        self.studio.mix_master_audio(proj_arg, music_rel=m_rel, voice_rel=v_rel, video_rel=vid_rel),
+                        indent=2,
+                    )
                 if sub == "qa" and len(rest) > 1:
+                    if "--strips" in rest:
+                        return json.dumps(self.studio.build_clip_strips(rest[1]), indent=2)
                     return json.dumps(self.studio.run_visual_qa(rest[1], jepa_sidecar=self.jepa), indent=2)
                 if sub == "voice" and len(rest) > 1:
                     v_name = rest[2] if len(rest) > 2 else "bm_george"
@@ -2724,7 +2810,7 @@ class LumosHarnessApp:
                     return json.dumps(self.studio.assemble_rough_cut(rest[1]), indent=2)
             except (PermissionError, ValueError) as exc:
                 return f"[STUDIO GATE] {exc}"
-            return "Usage: studio [status | plan [--scenes N] [--clip-s S] <idea> | render <proj> [images|video|audio|voice|all] | voice <proj> [bm_george] | chain <clip.mp4> <out.png> | assemble <proj>]"
+            return "Usage: studio [status | plan [--scenes N] [--clip-s S] <idea> | render <proj> [images|video|audio|voice|all] [--vertical] [--video a14b|5b] [--force] | upscale <proj> [--vertical] [--fps 24] | mix <proj> [--music f] [--voice f] | qa <proj> [--strips] | voice <proj> [bm_george] | chain <clip.mp4> <out.png> | assemble <proj>]"
 
         if cmd == "audit":
             self.vm.step_tick("NULL_LEDG")
@@ -2781,6 +2867,8 @@ class LumosHarnessApp:
                 grid_n = 32
                 regime = "unitary"
                 auto_unload = "--auto-unload" in rest
+                verify_lock = "--verify-lock" in rest
+                ticks_n = 2000
                 receipt_path: Optional[str] = None
                 i = 1
                 while i < len(rest):
@@ -2790,6 +2878,9 @@ class LumosHarnessApp:
                     elif t == "--regime" and i + 1 < len(rest):
                         regime = rest[i + 1]
                         i += 1
+                    elif t == "--ticks" and i + 1 < len(rest) and rest[i + 1].isdigit():
+                        ticks_n = int(rest[i + 1])
+                        i += 1
                     elif t == "--full-cuda":
                         grid_n = 128
                     elif t == "--export-receipt" and i + 1 < len(rest):
@@ -2798,6 +2889,16 @@ class LumosHarnessApp:
                     i += 1
                 if auto_unload:
                     self.node2.unload(stop_daemon=False)
+                if verify_lock:
+                    res = run_s3_s7_five_step_phaselock_gate(
+                        cfg=self.cfg,
+                        hw=self.hw,
+                        grid_size=grid_n,
+                        ticks=ticks_n,
+                        auto_unload=auto_unload,
+                        export_receipt_path=receipt_path,
+                    )
+                    return json.dumps(res, indent=2)
                 res = run_s3_s7_coupled_benchmark(
                     cfg=self.cfg,
                     hw=self.hw,
@@ -2824,6 +2925,8 @@ class LumosHarnessApp:
                 return json.dumps(out_c, indent=2)
             if sub == "sync-fts":
                 return json.dumps(self.memory.sync_fts5_all(), indent=2)
+            if sub == "golay-audit":
+                return json.dumps(self.memory.audit_private_golay24(), indent=2)
             if sub == "compact-private":
                 no_llm = "--no-llm" in rest
                 prof = "auto"
@@ -3027,7 +3130,7 @@ class LumosHarnessApp:
                 pass
 
         print(self.banner())
-        print("Type `help` for v2.4.0 commands (`grimoire --live`, `/auto --ledger`, `status --auto-ledger`, `/lib`, `vault sync-pings`, `jepa`, `purple-team s19`), `paste`/`Ctrl+V`, or talk directly.\n")
+        print("Type `help` for v2.5.0 commands (`jepa rollout`, `jepa s3`, `memory golay-audit`, `render3d s3s7 --verify-lock`, `studio upscale/mix`, `grimoire --live`, `purple-team s20`), `paste`/`Ctrl+V`, or talk directly.\n")
 
         session = None
         if not simple_input:
@@ -3073,6 +3176,13 @@ class LumosHarnessApp:
                     print(self._format_repl_display(user_input, output))
                     print()
         finally:
+            try:
+                self.jepa.save_session_state(
+                    context_ref=f"shutdown|lens:{self.active_node}|tick:{self.vm.state.tick:03d}",
+                    memory_buffer_meta={"private_frags": len(self.memory.ledgers.get("private", []))},
+                )
+            except Exception:
+                pass
             self.tci_daemon.stop()
             self.dream_engine.stop_background()
             self.node2.unload(stop_daemon=True)

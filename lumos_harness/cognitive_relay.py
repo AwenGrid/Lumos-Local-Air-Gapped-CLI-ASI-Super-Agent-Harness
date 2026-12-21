@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from .phase5_crypto import arctan_spiral_fold, seal_packet_golay24, verify_or_repair_packet_golay24
+
 
 # Four-Glyph Execution Tracing Operators (Post-Transformer RHF Spec)
 GLYPH_RECURSION = "🜂"   # Memory/history loop routing
@@ -137,6 +139,7 @@ class CognitiveRelayQueue:
             "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "retry_count": 0,
         }
+        packet = seal_packet_golay24(packet, sector="cognitive_relay")
         tmp = target.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(packet, indent=2, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, target)
@@ -176,6 +179,7 @@ class CognitiveRelayQueue:
         processed: List[str] = []
         quarantined: List[str] = []
         retried: List[str] = []
+        repaired_g24: int = 0
         required_keys = ("agent_name", "urgency", "subject", "body_fragments")
 
         for fp in sorted(self.relay_dir.glob("*.json"))[:max_items]:
@@ -189,21 +193,35 @@ class CognitiveRelayQueue:
                 quarantined.append(fp.name)
                 continue
 
+            # v2.5.0 Golay G_24 syndrome audit & 3-bit repair before passing packet downstream
+            g_chk = verify_or_repair_packet_golay24(pkt, sector="cognitive_relay", quarantine_dir=None)
+            if not g_chk["ok"]:
+                self._move_atomic(fp, self.quarantine_dir)
+                quarantined.append(fp.name)
+                continue
+            if g_chk["status"] == "REPAIRED_G24":
+                pkt = g_chk["record"]
+                repaired_g24 += 1
+                fp.write_text(json.dumps(pkt, indent=2, ensure_ascii=False), encoding="utf-8")
+
             try:
                 ok = True if handler is None else bool(handler(pkt))
                 if ok:
                     # Persist any in-place synthesis/enrichment added by handler before atomic move
                     if handler is not None:
+                        pkt = seal_packet_golay24(pkt, sector="cognitive_relay")
                         fp.write_text(json.dumps(pkt, indent=2, ensure_ascii=False), encoding="utf-8")
                     self._move_atomic(fp, self.processed_dir)
                     processed.append(fp.name)
                 else:
                     pkt["retry_count"] = int(pkt.get("retry_count", 0)) + 1
+                    pkt = seal_packet_golay24(pkt, sector="cognitive_relay")
                     fp.write_text(json.dumps(pkt, indent=2, ensure_ascii=False), encoding="utf-8")
                     retried.append(fp.name)
             except Exception:
                 pkt["retry_count"] = int(pkt.get("retry_count", 0)) + 1
                 try:
+                    pkt = seal_packet_golay24(pkt, sector="cognitive_relay")
                     fp.write_text(json.dumps(pkt, indent=2, ensure_ascii=False), encoding="utf-8")
                 except Exception:
                     pass
@@ -214,6 +232,7 @@ class CognitiveRelayQueue:
             "processed": len(processed),
             "quarantined": len(quarantined),
             "retried": len(retried),
+            "repaired_g24": repaired_g24,
             "processed_files": processed,
             "quarantined_files": quarantined,
             "retried_files": retried,
@@ -744,6 +763,16 @@ class AutoExplorationLedger:
             self.breakouts_neutralized += 1
 
         preview = " ".join(raw_s.splitlines())[:140]
+        raw_len = float(len(raw_s))
+        prev_lens = [float(len(a.get("preview", ""))) * 4.0 + float(a.get("raw_len", 80.0)) for a in self.actions]
+        if len(prev_lens) >= 2:
+            mu_l = sum(prev_lens) / len(prev_lens)
+            var_l = sum((v - mu_l) ** 2 for v in prev_lens) / max(1, len(prev_lens) - 1)
+            sig_l = max(16.0, var_l ** 0.5)
+        else:
+            mu_l, sig_l = 240.0, 120.0
+        sp_fold = arctan_spiral_fold(raw_len, mu_l, sig_l)
+
         rec = {
             "step": int(step),
             "tool": t,
@@ -752,6 +781,8 @@ class AutoExplorationLedger:
             "ok": bool(ok),
             "sha256": short_sha,
             "sha256_full": full_sha,
+            "raw_len": int(raw_len),
+            "spiral_fold": sp_fold,
             "duplicate": duplicate,
             "attempt": prev_cnt + 1,
             "breakout_neutralized": bool(breakout_neutralized),
@@ -827,11 +858,13 @@ class AutoExplorationLedger:
         return "\n".join(lines)
 
     def to_dict(self) -> Dict[str, Any]:
+        folds = [abs(float((a.get("spiral_fold") or {}).get("signed_fold", 0.0))) for a in self.actions]
         return {
             "task": self.task,
             "started_utc": self.started_utc,
             "action_count": len(self.actions),
             "unique_action_count": len(self._seen_counts),
+            "max_spiral_fold_anomaly": round(max(folds), 5) if folds else 0.0,
             "files_read": list(self.files_read),
             "files_mutated": list(self.files_mutated),
             "tests_run": list(self.tests_run),

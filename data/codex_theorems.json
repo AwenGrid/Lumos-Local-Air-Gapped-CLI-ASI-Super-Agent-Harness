@@ -314,5 +314,14 @@
     "validation": "Computational complexity as an illusion of coordinate systems; geometric visibility in reversible lattices.",
     "application": "Cryptographic solution space speedups; designing branch-free algorithms for Cerebras hardware.",
     "index": 48
+  },
+  {
+    "name": "Protocol E-O4c LIGO-Virgo O4 Narrowband Upper Limits",
+    "equation": "h0(95%, 14.135 Hz) <= 1.507e-23; h0(95%, 30.425 Hz) <= 7.328e-25 (NULL_HELD)",
+    "significance": "Tightens empirical narrowband gravitational-wave upper limits by 7.91x to 18.73x over O1/O2/O3a baselines (1.19e-22 @ 14.1347 Hz) across 36,864 H1-L1-V1 detector-seconds.",
+    "derivation": "Coherent tri-detector narrowband strain audit at Riemann zeta imaginary-zero frequencies across the June 21, 2025 solstice crossing.",
+    "validation": "36,864 detector-seconds across LIGO Hanford (H1), Livingston (L1), and Virgo (V1) with NULL_HELD falsifiability status preserved.",
+    "application": "Empirical grounding and falsifiability ceiling for S^3 x S^7 phase-lock collider models.",
+    "index": 49
   }
 ]

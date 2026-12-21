@@ -81,7 +81,11 @@ A stand-alone, sovereign, CLI-first local AI orchestration harness built for **b
 - **v2.4.0 Keyless Orbital/Thermal Grimoire Feeds, `/auto` Untrusted-Data Fence + Exploration Ledger & Gate S19 (`gnostic_grimoire.py`, `cognitive_relay.py`, `cli_repl.py`, `purple_team.py`, `mcp_server.py` v2.4.0):**
   - **Human-Only Keyless NASA EONET/FIRMS Thermal & CelesTrak ISS Feeds (`grimoire --live`):** Expands the `Gate S15` HTTPS scientific allowlist with `eonet.gsfc.nasa.gov` (keyless active wildfires), optional `firms.modaps.eosdis.nasa.gov` (via `FIRMS_MAP_KEY`, zero hardcoded keys), and `celestrak.org` (keyless ISS NORAD `25544` TLE + offline `ephem` overhead-pass geometry) while keeping AI/MCP/CodeMode/Auto/Dream 100% air-gapped (`0` network calls).
   - **`/auto` Untrusted-Data Boundary & SHA-256 Exploration Ledger (`/auto --ledger`, `status --auto-ledger`):** Wraps all `/auto` tool outputs inside `<untrusted_tool_output ... sha256="...">` with embedded tag-breakout neutralization and tracks deduplicated tried actions + SHA-256/Witness evidence proofs so local LLMs avoid redundant reads and close with cryptographically verifiable findings.
-  - **Security Gate S19 (`purple-team s19`):** Scales verification to **`19/19` Security Gates (S1–S19)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`73/73` automated unit tests**.
+  - **Security Gate S19 (`purple-team s19`) & Studio A14B Upgrade (`studio upscale` / `studio mix`):** Dual-GPU Wan 2.2 A14B LightX2V workflow, RealESRGAN 1080p upscaler, broadcast sidechain audio mix, and `S19-01`..`S19-04`.
+- **v2.5.0 Triadic Cayley-JEPA $S^3$ Governor, Pre-Token Concept Rollout, Golay $G_{24}$ Guard & 5-Step Phase-Lock (`jepa_sidecar.py`, `phase5_crypto.py`, `engine_3d.py`, `mcp_server.py` v2.5.0):**
+  - **Cayley-JEPA $S^3$ Continuity & Continuous Concept Rollout (`jepa s3`, `jepa rollout [--hops N] <q>`, `/deep`, `/duo`):** True Quaternionic Cayley Rotor $N(\mathbf{v}) \in S^3$ session tracking + SHA-256-sealed `session_state_s3.json` continuity across restarts (`S20-01` tamper rejection), Complex Fold $F(e^{i\theta}) = \cos\theta$ `/duo` phase-lock early-stop, and `< 2 ms` 0-token, 0-VRAM multi-hop latent concept trajectories strictly under Legacy Quarantine.
+  - **Golay $G_{24}$ Compaction Guard & Arctan Spiral Fold (`memory golay-audit`, `grimoire --focus`):** `(24,12,8)` 3-bit self-repair + `>3`-bit quarantine on `private` Decision Cards & `cognitive_relay/` (hard Immutable Genome Lock on `shared`/`knowledge`/`library`), plus `NaN`/`Inf`-safe branch-free `arctan_spiral_fold` normalization.
+  - **5-Step $S^3 \times S^7$ Phase-Lock Protocol (`render3d s3s7 --verify-lock`), Protocol E-O4c Codex (#49) & Security Gate S20 (`purple-team s20`):** Verifies `||q||_2 = 1.0`, `snorm16` halo parity, Mode 2 quadrature + real NVML joules, fail-closed `B_S3 >= 0.9516` & Middle Moufang `<= 3.50e-7`, and LIGO/Virgo O4 narrowband bounds (`NULL_HELD`) — scaling verification to **`20/20` Security Gates (S1–S20)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`78/78` automated unit tests**.
 - **Canonical URE-VM, Proofs & Geometric Acceleration:**
   - 8 branch-free Klein-4 opcodes, 4-Channel Parseval Ledger, 370-tick clock with preemptive Tick `360` $O(1)$ `FOLD` intercept before Forbidden State `361` ($19^2$), CCWC2027 `LogQuaternion` arithmetic (`[1e-300, 1e+300]`, 60-product prefix sharing), and hash-chained Provenance Sealing with real measured NVML hardware joules.
   - `HoRPC` tensor-train SVD proof compression + `SPCS` Merkle accumulator + `TFQS` 10D hyperbolic task scheduler.
@@ -125,10 +129,10 @@ python scripts/launch_lumos.py --dream-bg
 
 ### 6. Run Verification, Security & Production Gates
 ```bash
-# Full Security Gate (S1-S19) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
+# Full Security Gate (S1-S20) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6) Gates:
 python scripts/run_security_and_prod_gates.py
 
-# Full 73-test automated unit & integration suite:
+# Full 78-test automated unit & integration suite:
 python -m unittest discover -s tests -v
 ```
 

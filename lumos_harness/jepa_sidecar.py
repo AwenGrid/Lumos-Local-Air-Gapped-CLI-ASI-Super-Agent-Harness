@@ -42,6 +42,70 @@ def _l2_normalize(vec: np.ndarray, eps: float = 1e-8) -> np.ndarray:
     return arr / np.maximum(norms, eps)
 
 
+def cayley_rotor_s3(v3: Sequence[float]) -> np.ndarray:
+    """
+    v2.5.0 True Quaternionic Cayley Map on S^3:
+      N(v) = (1 + v)(1 - v)^(-1) = ((1 - ||v||^2), 2*v_x, 2*v_y, 2*v_z) / (1 + ||v||^2)
+    Branch-free, zero trig calls, denominator >= 1.0 (never divides by zero), and
+    algebraically exact ||N(v)||_2 == 1.0 on the 3-sphere S^3.
+    """
+    arr = np.asarray(list(v3)[:3], dtype=np.float64)
+    if arr.shape[0] < 3:
+        arr = np.pad(arr, (0, 3 - arr.shape[0]))
+    arr = np.where(np.isfinite(arr), arr, 0.0)
+    r2 = float(np.dot(arr, arr))
+    denom = 1.0 + r2
+    q = np.array([(1.0 - r2) / denom, (2.0 * arr[0]) / denom, (2.0 * arr[1]) / denom, (2.0 * arr[2]) / denom], dtype=np.float64)
+    n = float(np.linalg.norm(q))
+    return q / max(n, 1e-12)
+
+
+def quat_mul_s3(q1: Sequence[float], q2: Sequence[float]) -> np.ndarray:
+    """Exact Hamilton quaternion product on S^3 with unit renormalization guard."""
+    w1, x1, y1, z1 = [float(v) for v in list(q1)[:4]]
+    w2, x2, y2, z2 = [float(v) for v in list(q2)[:4]]
+    out = np.array([
+        w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
+        w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+        w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+        w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+    ], dtype=np.float64)
+    out = np.where(np.isfinite(out), out, np.array([1.0, 0.0, 0.0, 0.0]))
+    n = float(np.linalg.norm(out))
+    return out / max(n, 1e-12)
+
+
+def complex_fold_coherence(
+    vec_a: np.ndarray,
+    vec_b: np.ndarray,
+    phase_lock_thresh: float = 0.96,
+    drift_floor: float = 0.15,
+) -> Dict[str, Any]:
+    """
+    v2.5.0 Triadic Gnostic OS Complex Fold Map: F(e^{i*theta}) = cos(theta).
+    Evaluates angular alignment between consecutive latent states and emits Resonant Sentinel decisions.
+    """
+    za = _l2_normalize(vec_a)
+    zb = _l2_normalize(vec_b)
+    cos_val = float(np.clip(float(np.dot(za, zb)), -1.0, 1.0))
+    theta = float(math.acos(cos_val))
+    if cos_val >= float(phase_lock_thresh):
+        sentinel = "PHASE_LOCK_EARLY_STOP"
+    elif cos_val >= 0.86:
+        sentinel = "ECHO_CHAMBER"
+    elif cos_val < float(drift_floor):
+        sentinel = "DRIFT_SPIKE"
+    else:
+        sentinel = "NOVEL_SYNTHESIS"
+    return {
+        "receptive_core": "ABSORBED",
+        "complex_fold_cos": round(cos_val, 5),
+        "theta_rad": round(theta, 5),
+        "resonant_sentinel": sentinel,
+        "early_stop_recommended": bool(cos_val >= float(phase_lock_thresh)),
+    }
+
+
 def deterministic_text_embedding(text: str, dim: int = 1024) -> np.ndarray:
     """
     Fast, zero-dependency, 100% deterministic token-hash + char-ngram projection into `dim` space.
@@ -143,6 +207,7 @@ class JEPASidecarEngine:
 
         self.weights_path = self.jepa_dir / "jepa_predictor.npz"
         self.manifest_path = self.jepa_dir / "jepa_manifest.json"
+        self.session_state_path = self.jepa_dir / "session_state_s3.json"
 
         # Compact residual transition operator: z_hat = norm(0.75 * z_1 + 0.25 * (z_q @ W_enc) @ W_dec)
         # Seeded deterministically so it works immediately out of the box even before `jepa train`!
@@ -160,7 +225,15 @@ class JEPASidecarEngine:
         self.total_predictions: int = 0
         self.precommit_pivots: int = 0
         self.heavy_visual_loaded: Optional[str] = None
+
+        # v2.5.0 Triadic Cayley-JEPA S^3 Session State & Window Operator Continuity Loop
+        self.session_q_s3: np.ndarray = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
+        self.session_step_count: int = 0
+        self.context_ref: str = ""
+        self.memory_buffer_meta: Dict[str, Any] = {}
+        self.continuity_tamper_rejections: int = 0
         self._load_checkpoint()
+        self.load_session_state()
 
     def _load_checkpoint(self) -> None:
         if not (self.weights_path.exists() and self.manifest_path.exists()):
@@ -186,7 +259,7 @@ class JEPASidecarEngine:
         np.savez_compressed(self.weights_path, W_enc=self.W_enc, W_dec=self.W_dec)
         sha = hashlib.sha256(self.weights_path.read_bytes()).hexdigest()
         manifest = {
-            "version": "2.2.0",
+            "version": "2.5.0",
             "dim": self.dim,
             "bottleneck_dim": self.bottleneck_dim,
             "trained": self.trained,
@@ -408,6 +481,8 @@ class JEPASidecarEngine:
         za_hat = _l2_normalize(0.75 * za + 0.25 * ((za @ self.W_enc) @ self.W_dec))
         e_pred = float(np.sum((za_hat - zb) ** 2))
         cos_ab = float(np.dot(za, zb))
+        fold = complex_fold_coherence(za, zb)
+        s3_step = self.step_cayley_session(f"{text_a[:240]} || {text_b[:240]}", persist=False)
 
         if cos_ab >= 0.86 or e_pred < 0.28:
             band = "ECHO_CHAMBER"
@@ -423,6 +498,11 @@ class JEPASidecarEngine:
             "band": band,
             "e_pred": round(e_pred, 5),
             "cosine_similarity": round(cos_ab, 4),
+            "complex_fold_cos": fold["complex_fold_cos"],
+            "theta_rad": fold["theta_rad"],
+            "resonant_sentinel": fold["resonant_sentinel"],
+            "early_stop_recommended": fold["early_stop_recommended"],
+            "session_q_s3": s3_step["q_s3"],
         }
 
     # ── 5. Private Latent Collapse / Echo Detector (dream --apoptosis) ──
@@ -664,10 +744,230 @@ class JEPASidecarEngine:
             "rationale": rationale,
         }
 
+    # ── 8. v2.5.0 Triadic Cayley-JEPA S^3 Continuity & Post-Token Concept Rollout ──
+
+    @staticmethod
+    def _compute_session_sha(body: Dict[str, Any]) -> str:
+        raw = json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()
+
+    def _reset_session_s3(self) -> None:
+        self.session_q_s3 = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
+        self.session_step_count = 0
+        self.context_ref = ""
+        self.memory_buffer_meta = {}
+
+    def save_session_state(
+        self,
+        context_ref: Optional[str] = None,
+        memory_buffer_meta: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """
+        v2.5.0 Window Operator Continuity Loop (`State_persistent = Context_ref + Memory_Buffer`):
+        Serializes norm-locked S^3 session quaternion + metadata with canonical SHA-256 seal.
+        """
+        if context_ref is not None:
+            self.context_ref = str(context_ref)[:240]
+        if memory_buffer_meta is not None:
+            self.memory_buffer_meta = dict(memory_buffer_meta)
+        q_list = [round(float(x), 10) for x in self.session_q_s3]
+        body = {
+            "version": "2.5.0",
+            "q_s3": q_list,
+            "step_count": int(self.session_step_count),
+            "context_ref": self.context_ref,
+            "memory_buffer": self.memory_buffer_meta,
+            "updated_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        sha = self._compute_session_sha(body)
+        sealed = {**body, "state_sha256": sha}
+        self.session_state_path.write_text(json.dumps(sealed, indent=2), encoding="utf-8")
+        return {"ok": True, "path": str(self.session_state_path), "q_s3": q_list, "state_sha256": sha}
+
+    def load_session_state(self) -> Dict[str, Any]:
+        """
+        Restores `session_state_s3.json` across restarts.
+        Gate S20-01: Rejects any SHA-256 mismatch or norm drift (| ||q||_2 - 1.0 | > 1e-4)
+        and falls back cleanly to a fresh unit quaternion [1, 0, 0, 0] without crashing.
+        """
+        if not self.session_state_path.exists():
+            return {"ok": True, "loaded": False, "q_s3": [1.0, 0.0, 0.0, 0.0]}
+        try:
+            blob = json.loads(self.session_state_path.read_text(encoding="utf-8"))
+            if not isinstance(blob, dict):
+                raise ValueError("session_state_s3 is not a JSON object")
+            claimed_sha = str(blob.get("state_sha256") or "")
+            body = {k: v for k, v in blob.items() if k != "state_sha256"}
+            expected_sha = self._compute_session_sha(body)
+            if not claimed_sha or claimed_sha != expected_sha:
+                raise ValueError("SHA-256 seal mismatch on session_state_s3.json")
+            q_raw = blob.get("q_s3")
+            if not isinstance(q_raw, list) or len(q_raw) != 4:
+                raise ValueError("q_s3 must have 4 components")
+            q_arr = np.asarray([float(v) for v in q_raw], dtype=np.float64)
+            if not np.all(np.isfinite(q_arr)):
+                raise ValueError("non-finite q_s3 components")
+            q_norm = float(np.linalg.norm(q_arr))
+            if abs(q_norm - 1.0) > 1e-4:
+                raise ValueError(f"S^3 unit-norm violation (||q||_2={q_norm:.6f} != 1.0)")
+            self.session_q_s3 = q_arr / q_norm
+            self.session_step_count = int(blob.get("step_count", 0))
+            self.context_ref = str(blob.get("context_ref", ""))[:240]
+            self.memory_buffer_meta = dict(blob.get("memory_buffer") or {})
+            return {
+                "ok": True,
+                "loaded": True,
+                "q_s3": [round(float(x), 8) for x in self.session_q_s3],
+                "step_count": self.session_step_count,
+                "context_ref": self.context_ref,
+            }
+        except Exception as exc:
+            self.continuity_tamper_rejections += 1
+            self._reset_session_s3()
+            return {
+                "ok": False,
+                "loaded": False,
+                "tamper_rejected": True,
+                "reason": str(exc)[:160],
+                "fallback_q_s3": [1.0, 0.0, 0.0, 0.0],
+            }
+
+    def _latent_bottleneck_to_v3(self, h_vec: np.ndarray, gain: float = 0.25) -> np.ndarray:
+        h = np.asarray(h_vec, dtype=np.float64).flatten()
+        if h.size < 3:
+            h = np.pad(h, (0, 3 - h.size))
+        v3 = np.array([
+            float(np.mean(h[0::3])) * gain,
+            float(np.mean(h[1::3])) * gain,
+            float(np.mean(h[2::3])) * gain,
+        ], dtype=np.float64)
+        return np.where(np.isfinite(v3), v3, 0.0)
+
+    def step_cayley_session(
+        self,
+        signal_text: str,
+        context_ref: Optional[str] = None,
+        memory_buffer_meta: Optional[Dict[str, Any]] = None,
+        persist: bool = True,
+    ) -> Dict[str, Any]:
+        """Advances the session S^3 state quaternion via the isometric Quaternionic Cayley Rotor."""
+        z = deterministic_text_embedding(signal_text, dim=self.dim)
+        h = z @ self.W_enc
+        v3 = self._latent_bottleneck_to_v3(h)
+        rotor = cayley_rotor_s3(v3)
+        self.session_q_s3 = quat_mul_s3(rotor, self.session_q_s3)
+        self.session_step_count += 1
+        if persist:
+            self.save_session_state(context_ref=context_ref, memory_buffer_meta=memory_buffer_meta)
+        q_list = [round(float(x), 8) for x in self.session_q_s3]
+        return {
+            "ok": True,
+            "q_s3": q_list,
+            "norm": round(float(np.linalg.norm(self.session_q_s3)), 8),
+            "rotor": [round(float(x), 8) for x in rotor],
+            "step_count": self.session_step_count,
+        }
+
+    def rollout_concept_trajectory(
+        self,
+        query_text: str,
+        memory: Any = None,
+        hops: int = 3,
+        top_k_per_hop: int = 2,
+    ) -> Dict[str, Any]:
+        """
+        v2.5.0 Pre-Token Continuous Concept Trajectory Rollout (`jepa rollout <query> [--hops 3]`):
+          - Evolves `z_0 -> z_1 -> ... -> z_k` purely in 1024d + S^3 Cayley rotor space (< 2 ms, 0 tokens, 0 VRAM).
+          - Optionally anchors each continuous waypoint onto verified fragments in `knowledge` / `library`
+            STRICTLY enforcing v1.3 Legacy Quarantine (`apply_legacy_quarantine`) so retired constants
+            (`0.535233`, `K_ELG`, `F = 0.48`) can never be elevated.
+        """
+        from .hybrid_fts import apply_legacy_quarantine_filter
+
+        n_hops = max(1, min(6, int(hops)))
+        k_top = max(1, min(4, int(top_k_per_hop)))
+        t0 = time.perf_counter()
+
+        z_cur = deterministic_text_embedding(query_text, dim=self.dim)
+        q_traj = self.session_q_s3.copy()
+        waypoints: List[Dict[str, Any]] = []
+
+        # Optional candidate pool fetched once from read-only knowledge/library sectors
+        pool: List[Dict[str, Any]] = []
+        pool_vecs: Optional[np.ndarray] = None
+        if memory is not None:
+            raw_pool: List[Dict[str, Any]] = []
+            fts_idx = getattr(memory, "fts5", None)
+            enc_warm = getattr(memory, "_encoder", None) is not None or bool(getattr(memory, "use_fallback_encoder", False))
+            for sec in ("knowledge", "library"):
+                try:
+                    if enc_warm and hasattr(memory, "hybrid_search"):
+                        raw_pool.extend(memory.hybrid_search(query_text, sector=sec, top_k=12, enable_associator_rerank=False))
+                    elif fts_idx is not None and hasattr(fts_idx, "search_bm25"):
+                        raw_pool.extend(fts_idx.search_bm25(query_text, sector=sec, top_k=12))
+                except Exception:
+                    continue
+            if raw_pool:
+                pool = apply_legacy_quarantine_filter(raw_pool, query=query_text)
+                pool_vecs = np.stack(
+                    [deterministic_text_embedding(str(it.get("text", "")), dim=self.dim) for it in pool],
+                    axis=0,
+                )
+
+        for hop_i in range(1, n_hops + 1):
+            h = z_cur @ self.W_enc
+            delta = h @ self.W_dec
+            z_next = _l2_normalize(0.65 * z_cur + 0.35 * delta)
+            e_hop = float(np.sum((z_next - z_cur) ** 2))
+            fold = complex_fold_coherence(z_cur, z_next)
+            rotor = cayley_rotor_s3(self._latent_bottleneck_to_v3(h))
+            q_traj = quat_mul_s3(rotor, q_traj)
+
+            anchors: List[Dict[str, Any]] = []
+            if pool and pool_vecs is not None:
+                sims = pool_vecs @ z_next
+                scored = []
+                for idx_p, item in enumerate(pool):
+                    pen = -0.15 if item.get("legacy_quarantined") else 0.0
+                    scored.append((float(sims[idx_p]) + pen, idx_p, item))
+                scored.sort(key=lambda t: t[0], reverse=True)
+                for eff_sc, _, it in scored[:k_top]:
+                    anchors.append({
+                        "sector": it.get("sector", "knowledge"),
+                        "index": it.get("index"),
+                        "latent_sim": round(eff_sc, 4),
+                        "legacy_quarantined": bool(it.get("legacy_quarantined", False)),
+                        "preview": str(it.get("text", ""))[:160],
+                    })
+
+            waypoints.append({
+                "hop": hop_i,
+                "e_pred": round(e_hop, 5),
+                "complex_fold_cos": fold["complex_fold_cos"],
+                "resonant_sentinel": fold["resonant_sentinel"],
+                "q_s3": [round(float(x), 6) for x in q_traj],
+                "q_norm": round(float(np.linalg.norm(q_traj)), 6),
+                "anchors": anchors,
+            })
+            z_cur = z_next
+            self.total_predictions += 1
+
+        return {
+            "ok": True,
+            "mode": "post_token_continuous_rollout_v25",
+            "tokens_generated": 0,
+            "vram_used_mb": 0,
+            "query": query_text,
+            "hops": n_hops,
+            "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 3),
+            "final_q_s3": [round(float(x), 6) for x in q_traj],
+            "waypoints": waypoints,
+        }
+
     def status(self) -> Dict[str, Any]:
         return {
             "ok": True,
-            "version": "2.2.0",
+            "version": "2.5.0",
             "device": "cpu_0mb_vram",
             "local_files_only": True,
             "network_calls": 0,
@@ -681,6 +981,14 @@ class JEPASidecarEngine:
             "precommit_pivots": self.precommit_pivots,
             "heavy_visual_loaded": self.heavy_visual_loaded,
             "vcreg": self.last_vcreg,
+            "cayley_s3_session": {
+                "q_s3": [round(float(x), 8) for x in self.session_q_s3],
+                "norm": round(float(np.linalg.norm(self.session_q_s3)), 8),
+                "step_count": self.session_step_count,
+                "context_ref": self.context_ref,
+                "tamper_rejections": self.continuity_tamper_rejections,
+                "state_path": str(self.session_state_path),
+            },
             "checkpoint_path": str(self.weights_path),
             "models_cache_dir": str(self.models_cache_dir),
         }

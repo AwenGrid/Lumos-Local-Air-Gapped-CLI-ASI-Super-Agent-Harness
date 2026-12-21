@@ -154,16 +154,24 @@ Inside `LUMOS_CLI [000/370 | chill]>`:
 
 - **Keyless NASA EONET/FIRMS Thermal & CelesTrak ISS Feeds (`gnostic_grimoire.py`, `grimoire --live`):** Adds `eonet.gsfc.nasa.gov`, `firms.modaps.eosdis.nasa.gov`, and `celestrak.org` strictly to the human-only `Gate S15` HTTPS allowlist. Fetches keyless NASA EONET active wildfires (plus optional NASA FIRMS VIIRS 24h hotspots via `FIRMS_MAP_KEY` — zero hardcoded keys) and CelesTrak ISS (NORAD `25544`) TLE with pure-offline `ephem` overhead-pass geometry (`compute_iss_pass_from_tle`). AI/MCP/CodeMode/Auto/Dream stay 100% offline (`0` network calls).
 - **Untrusted-Data Fence & SHA-256 Exploration Ledger (`cognitive_relay.py`, `cli_repl.py`, `/auto --ledger`, `status --auto-ledger`):** Wraps every `/auto` tool output in `<untrusted_tool_output ... sha256="...">` with embedded breakout-tag neutralization (`&lt;/untrusted_tool_output`) and tracks a deduplicated `[EXPLORATION LEDGER]` + `[AUTO EVIDENCE LEDGER — SHA-256 VERIFIED]` with Witness TXIDs so local LLMs avoid redundant file re-reads and close with verifiable evidence.
-- **Security Gate S19 (`purple-team s19`) & MCP `v2.4.0`:** Scales verification to **`19/19` Security Gates (S1–S19)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`73/73` Unit Tests**.
+- **Security Gate S19 (`purple-team s19`), Dual-GPU Wan 2.2 A14B Studio (`studio upscale` / `studio mix`) & MCP `v2.4.0`:** Adds Dual-GPU Wan 2.2 A14B LightX2V workflow, RealESRGAN 1080p upscaling, broadcast sidechain audio mix, and `S19-01`..`S19-04`.
 
 ---
 
-## 14. Running All Verification Gates
+## 14. Triadic Cayley-JEPA $S^3$ Governor, Golay $G_{24}$ Guard & 5-Step Phase-Lock (v2.5.0)
+
+- **Triadic Cayley-JEPA $S^3$ Governor & Pre-Token Concept Rollout (`jepa_sidecar.py`, `jepa s3`, `jepa rollout [--hops N] <q>`, `/deep`, `/duo`):** Maintains an algebraically unit-norm session quaternion via the Quaternionic Cayley Rotor $N(\mathbf{v}) = (1+\mathbf{v})(1-\mathbf{v})^{-1} \in S^3$, persists SHA-256-sealed `session_state_s3.json` across restarts (rejecting tampered/non-unit states on boot — `S20-01`), early-stops multi-round `/duo` on Complex Fold phase-lock ($\cos\theta \ge 0.96$), and runs multi-hop continuous `1024d` + $S^3$ concept rollouts (`0` tokens, `0` MB VRAM) strictly under Legacy Quarantine.
+- **Extended Binary Golay $G_{24}$ Compaction Guard & Arctan Spiral Fold (`phase5_crypto.py`, `memory golay-audit`, `grimoire --focus`):** Protects `private` compacted Decision Cards and `cognitive_relay/` packets with `(24,12,8)` Golay codeword pairs (`1..3`-bit deterministic self-repair, `>3`-bit quarantine evacuation, hard Immutable Genome Lock on `shared`/`knowledge`/`library`), and adds branch-free `arctan_spiral_fold` anomaly normalization (`NaN`/`Inf`/`sigma=0` safe, `0` network calls).
+- **5-Step $S^3 \times S^7$ Phase-Lock Verification (`render3d s3s7 --verify-lock [--ticks N]`), Protocol E-O4c Codex (#49) & Security Gate S20 (`purple-team s20`):** Audits Dual-GPU VRAM arbitration, `||q||_2 = 1.0` + `snorm16` halo parity, Mode 2 quadrature with measured NVML joules, fail-closed `B_S3 >= 0.9516` & Middle Moufang `<= 3.50e-7`, and Protocol E-O4c narrowband LIGO/Virgo O4 bounds (`NULL_HELD`) — scaling verification to **`20/20` Security Gates (S1–S20)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`78/78` Unit Tests**.
+
+---
+
+## 15. Running All Verification Gates
 
 ```bash
-# Full Security Gate (S1-S19) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6):
+# Full Security Gate (S1-S20) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6):
 python scripts/run_security_and_prod_gates.py
 
-# Full Automated Unit & Integration Suite (73/73):
+# Full Automated Unit & Integration Suite (78/78):
 python -m unittest discover -s tests -v
 ```

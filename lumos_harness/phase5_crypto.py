@@ -605,3 +605,149 @@ class ChaCha20ARXChannel:
             return bytes(a ^ b for a, b in zip(body, ks[: len(body)]))
 
         raise ValueError(f"Unknown cipher mode: {mode!r}")
+
+
+# =============================================================================
+# v2.5.0 Golay G_24 State-Packet Syndrome Guard & Arctan Spiral Fold Normalizer
+# =============================================================================
+
+IMMUTABLE_GENOME_SECTORS = frozenset({"shared", "knowledge", "library"})
+
+
+def arctan_spiral_fold(
+    x: float,
+    mu: float,
+    sigma: float,
+    eps: float = 1e-6,
+) -> Dict[str, Any]:
+    """
+    v2.5.0 Numerically Safe Arctan Spiral Fold Law:
+      theta = arctan( ln( (|x - mu| + eps) / max(|sigma|, eps) ) )  in (-pi/2, +pi/2)
+    Preserves signed direction `sign(x - mu)` and maps multi-order-of-magnitude deviations
+    onto a smooth bounded coordinate `signed_fold` in [-1.0, +1.0].
+    Strictly guarded against NaN, Inf, x == mu, and sigma == 0 (Gate S20-03).
+    """
+    import math as _m
+
+    try:
+        fx, fmu, fsig, feps = float(x), float(mu), float(sigma), max(1e-12, abs(float(eps)))
+    except (TypeError, ValueError):
+        return {"valid": False, "theta_rad": 0.0, "signed_fold": 0.0, "sign": 0.0, "z_ratio": 0.0}
+
+    if not (_m.isfinite(fx) and _m.isfinite(fmu) and _m.isfinite(fsig)):
+        return {"valid": False, "theta_rad": 0.0, "signed_fold": 0.0, "sign": 0.0, "z_ratio": 0.0}
+
+    delta = fx - fmu
+    eff_sigma = max(abs(fsig), feps)
+    z_ratio = (abs(delta) + feps) / eff_sigma
+    theta_rad = _m.atan(_m.log(max(z_ratio, 1e-300)))
+    sign = 0.0 if abs(delta) <= feps else _m.copysign(1.0, delta)
+    signed_fold = sign * ((theta_rad + (_m.pi / 2.0)) / _m.pi)
+    return {
+        "valid": True,
+        "theta_rad": round(theta_rad, 6),
+        "signed_fold": round(signed_fold, 6),
+        "sign": sign,
+        "z_ratio": round(min(z_ratio, 1e12), 6),
+    }
+
+
+def _packet_digest_24bit(record: Dict[str, Any]) -> int:
+    meta = record.get("metadata") if isinstance(record.get("metadata"), dict) else {}
+    core_text = str(record.get("text") if "text" in record else record.get("subject", ""))
+    role = str(record.get("role") or meta.get("role") or meta.get("type") or "admin")
+    weight = str(record.get("urgency") if "urgency" in record else meta.get("card_index", 0))
+    raw = f"{core_text}||{role}||{weight}".encode("utf-8", errors="replace")
+    digest = hashlib.sha256(raw).digest()
+    return ((digest[0] << 16) | (digest[1] << 8) | digest[2]) & 0xFFFFFF
+
+
+def seal_packet_golay24(record: Dict[str, Any], sector: str = "private") -> Dict[str, Any]:
+    """
+    v2.5.0 Extended Binary Golay G_24 (24,12,8) Compaction & Relay Header Seal:
+      - Hard-blocks writes targeting immutable genome sectors (`shared`, `knowledge`, `library` — Gate S20-02).
+      - Encodes a 24-bit structural digest into two 24-bit Golay codewords (`golay_g24: [cw_hi, cw_lo]`).
+    """
+    sec = str(sector or "private").lower().strip()
+    if sec in IMMUTABLE_GENOME_SECTORS:
+        raise PermissionError(
+            f"S20 IMMUTABLE GENOME LOCK: Golay G_24 compaction write denied on immutable sector {sec!r}."
+        )
+    out = dict(record)
+    d24 = _packet_digest_24bit(out)
+    cw_hi = golay24_encode_12bit((d24 >> 12) & 0xFFF)
+    cw_lo = golay24_encode_12bit(d24 & 0xFFF)
+    out["golay_g24"] = [cw_hi, cw_lo]
+    return out
+
+
+def verify_or_repair_packet_golay24(
+    record: Dict[str, Any],
+    sector: str = "private",
+    quarantine_dir: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """
+    v2.5.0 Golay G_24 Syndrome Audit & Deterministic 3-Bit Self-Repair:
+      - <= 3 bit errors per 24-bit codeword: repairs deterministically (`status="REPAIRED_G24"`).
+      - > 3 bit errors or payload digest mismatch: evacuates packet to `quarantine_dir`
+        and flags `null_ledger_fault=True` (`status="QUARANTINED_CORRUPT"`).
+    """
+    from pathlib import Path as _Path
+    import time as _time
+
+    sec = str(sector or "private").lower().strip()
+    if sec in IMMUTABLE_GENOME_SECTORS:
+        raise PermissionError(
+            f"S20 IMMUTABLE GENOME LOCK: Golay G_24 compaction mutation denied on immutable sector {sec!r}."
+        )
+    cw_pair = record.get("golay_g24")
+    if cw_pair is None:
+        return {"ok": True, "status": "UNSEALED_LEGACY", "corrected_bits": 0, "record": dict(record)}
+
+    expected_d24 = _packet_digest_24bit(record)
+    valid_pair = (
+        isinstance(cw_pair, (list, tuple))
+        and len(cw_pair) == 2
+        and all(isinstance(v, int) and 0 <= v <= 0xFFFFFF for v in cw_pair)
+    )
+    if valid_pair:
+        d_hi, fix_hi, ok_hi = golay24_decode_24bit(int(cw_pair[0]))
+        d_lo, fix_lo, ok_lo = golay24_decode_24bit(int(cw_pair[1]))
+        recovered_d24 = ((d_hi & 0xFFF) << 12) | (d_lo & 0xFFF)
+        if ok_hi and ok_lo and recovered_d24 == expected_d24:
+            total_fixed = int(fix_hi) + int(fix_lo)
+            repaired_rec = dict(record)
+            if total_fixed > 0:
+                repaired_rec["golay_g24"] = [golay24_encode_12bit(d_hi), golay24_encode_12bit(d_lo)]
+                return {
+                    "ok": True,
+                    "status": "REPAIRED_G24",
+                    "corrected_bits": total_fixed,
+                    "record": repaired_rec,
+                }
+            return {"ok": True, "status": "CLEAN_OK", "corrected_bits": 0, "record": repaired_rec}
+
+    q_file_str: Optional[str] = None
+    if quarantine_dir is not None:
+        q_dir = _Path(quarantine_dir)
+        q_dir.mkdir(parents=True, exist_ok=True)
+        ts_ms = int(_time.time() * 1000)
+        sig = hashlib.sha256(json.dumps(record, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:8]
+        q_path = q_dir / f"golay_corrupt_{sec}_{ts_ms}_{sig}.json"
+        q_payload = {
+            "fault": "GOLAY_G24_SYNDROME_UNRECOVERABLE",
+            "null_ledger_fault": True,
+            "sector": sec,
+            "quarantined_utc": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()),
+            "corrupt_record": record,
+        }
+        q_path.write_text(json.dumps(q_payload, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+        q_file_str = str(q_path)
+
+    return {
+        "ok": False,
+        "status": "QUARANTINED_CORRUPT",
+        "corrected_bits": -1,
+        "null_ledger_fault": True,
+        "quarantine_file": q_file_str,
+    }

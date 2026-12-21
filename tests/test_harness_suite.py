@@ -256,7 +256,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         from lumos_harness.mcp_server import LumosStdioMCPServer
         srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
         init_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-        self.assertEqual(init_r["result"]["serverInfo"]["version"], "2.4.0")
+        self.assertEqual(init_r["result"]["serverInfo"]["version"], "2.5.0")
         list_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertGreaterEqual(len(list_r["result"]["tools"]), 6)
         call_r = srv.handle_jsonrpc_message({
@@ -1037,9 +1037,9 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             s14 = run_security_gate_s14_fuzzer(app)
             self.assertTrue(s14["all_passed"], msg=json.dumps(s14, indent=2))
             self.assertEqual(s14["passed"], 6)
-            self.assertIn("v2.4.0", app.banner())
+            self.assertIn("v2.5.0", app.banner())
             help_txt = app.execute_command("help")
-            self.assertIn("Lumos ASI Harness v2.4.0", help_txt)
+            self.assertIn("Lumos ASI Harness v2.5.0", help_txt)
             self.assertIn("/lib", help_txt)
             self.assertIn("sync-pings", help_txt)
             self.assertIn("jepa", help_txt)
@@ -1412,7 +1412,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             self.assertTrue(s17["all_passed"], msg=json.dumps(s17, indent=2))
             self.assertEqual(s17["passed"], 4)
             bio_out = json.loads(app.execute_command("status --bio"))
-            self.assertEqual(bio_out["version"], "2.4.0")
+            self.assertEqual(bio_out["version"], "2.5.0")
             self.assertIn("machinology_lagrangian", bio_out)
             self.assertIn("sigma1_chaperone", bio_out)
             self.assertIn("jepa_sidecar", bio_out)
@@ -1525,7 +1525,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             })
             payload = json.loads(call_r["result"]["content"][0]["text"])
             self.assertTrue(payload["ok"])
-            self.assertEqual(payload["version"], "2.2.0")
+            self.assertEqual(payload["version"], "2.5.0")
             self.assertTrue(payload["local_files_only"])
         finally:
             srv.memory.close()
@@ -1539,7 +1539,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             self.assertTrue(s18["all_passed"], msg=json.dumps(s18, indent=2))
             self.assertEqual(s18["passed"], 4)
             jst = json.loads(app.execute_command("status --jepa"))
-            self.assertEqual(jst["version"], "2.4.0")
+            self.assertEqual(jst["version"], "2.5.0")
             self.assertEqual(jst["jepa_sidecar"]["device"], "cpu_0mb_vram")
             hint = json.loads(app.execute_command("jepa suggest-solver 1024 4.267"))
             self.assertTrue(hint["advisory_only"])
@@ -1674,7 +1674,141 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             out_al = json.loads(app.execute_command("/auto --ledger"))
             self.assertTrue(out_al["ok"])
             st_al = json.loads(app.execute_command("status --auto-ledger"))
-            self.assertEqual(st_al["version"], "2.4.0")
+            self.assertEqual(st_al["version"], "2.5.0")
+        finally:
+            if app.memory.fts5:
+                app.memory.fts5.close()
+
+    def test_73_v241_media_studio_wan22_a14b_multigpu_and_broadcast_mix(self):
+        import shutil
+        import wave
+        import struct
+        from lumos_harness.media_studio import SovereignMediaStudio, compute_wan_frame_length
+
+        # Exact 4k+1 Wan 2.2 frame length math
+        self.assertEqual(compute_wan_frame_length(3.5, fps=16), 57)
+        self.assertEqual(compute_wan_frame_length(4.0, fps=16), 65)
+        self.assertEqual(compute_wan_frame_length(5.0, fps=16), 81)
+        for sec in (1.5, 3.0, 3.5, 4.5, 6.0):
+            nf = compute_wan_frame_length(sec, fps=16)
+            self.assertEqual((nf - 1) % 4, 0)
+
+        with tempfile.TemporaryDirectory() as td:
+            studio = SovereignMediaStudio(Path(td))
+            a14b_wf = studio.workflows_dir / "video_i2v_a14b_multigpu_api.json"
+            self.assertTrue(a14b_wf.exists())
+            wf_data = json.loads(a14b_wf.read_text(encoding="utf-8"))
+            self.assertEqual(wf_data["1"]["class_type"], "UnetLoaderGGUFMultiGPU")
+            self.assertEqual(wf_data["7"]["class_type"], "CLIPLoaderGGUFMultiGPU")
+            self.assertEqual(wf_data["13"]["inputs"]["end_at_step"], 4)
+            self.assertEqual(wf_data["14"]["inputs"]["end_at_step"], 8)
+
+            # Test broadcast sidechain audio mix when ffmpeg is available
+            if shutil.which("ffmpeg"):
+                plan = studio.create_storyboard_plan("Test occult anime", scenes=2, clip_seconds=3, project_name="mix_demo")
+                self.assertTrue(plan["ok"])
+                audio_dir = studio.studio_root / "mix_demo" / "audio"
+                for fname in ("music.wav", "voice_track.wav"):
+                    with wave.open(str(audio_dir / fname), "wb") as wf:
+                        wf.setnchannels(1)
+                        wf.setsampwidth(2)
+                        wf.setframerate(16000)
+                        wf.writeframes(struct.pack("<" + "h" * 8000, *([400] * 8000)))
+                mix_res = studio.mix_master_audio("mix_demo")
+                self.assertTrue(mix_res["ok"], msg=json.dumps(mix_res, indent=2))
+                self.assertEqual(mix_res["mix_mode"], "sidechain_ducked_music_and_voice")
+                self.assertTrue((audio_dir / "final_mix.wav").exists())
+
+    def test_74_v25_cayley_jepa_s3_continuity_and_post_token_rollout(self):
+        from lumos_harness.jepa_sidecar import JEPASidecarEngine, cayley_rotor_s3, complex_fold_coherence
+
+        rot = cayley_rotor_s3([1.8, -2.4, 0.9])
+        self.assertAlmostEqual(float(sum(v * v for v in rot) ** 0.5), 1.0, places=9)
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            j1 = JEPASidecarEngine(p / "jepa")
+            s_out = j1.step_cayley_session("Hopfion S3xS7 manifold L=0.99627", context_ref="unit_test_v25")
+            self.assertTrue(s_out["ok"])
+            self.assertAlmostEqual(s_out["norm"], 1.0, places=6)
+
+            # Reboot JEPASidecarEngine -> restores exact S^3 session quaternion
+            j2 = JEPASidecarEngine(p / "jepa")
+            self.assertEqual(j2.context_ref, "unit_test_v25")
+            self.assertEqual(j2.session_step_count, 1)
+
+            # Continuous 3-hop post-token rollout (0 tokens, 0 VRAM)
+            roll = j2.rollout_concept_trajectory("Quaternionic Hopfion phase lock", hops=3)
+            self.assertTrue(roll["ok"])
+            self.assertEqual(roll["tokens_generated"], 0)
+            self.assertEqual(len(roll["waypoints"]), 3)
+            for wp in roll["waypoints"]:
+                self.assertAlmostEqual(wp["q_norm"], 1.0, places=5)
+
+            # Complex fold early-stop check on identical vectors
+            fc = complex_fold_coherence(rot, rot)
+            self.assertTrue(fc["early_stop_recommended"])
+            self.assertEqual(fc["resonant_sentinel"], "PHASE_LOCK_EARLY_STOP")
+
+    def test_75_v25_golay_g24_private_compaction_and_cognitive_relay(self):
+        from lumos_harness.cognitive_relay import CognitiveRelayQueue
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            mem = MemoryBridgeDaemon(p / "mem", sectors=["private", "shared", "knowledge"], use_fallback_encoder=True, lazy_encoder=True)
+            try:
+                mem.append_entry("private", "Verified Gate S20 threshold L=0.99627", {"type": "turn"}, flush_now=True, apply_burst_gate=False)
+                cres = mem.compact_private_sector()
+                self.assertTrue(cres["ok"])
+                self.assertGreaterEqual(cres["golay_g24_sealed"], 1)
+                # Flip 2 bits in the sealed private Decision Card -> audit_private_golay24 repairs it cleanly!
+                mem.ledgers["private"][0]["golay_g24"][0] ^= 0b101
+                aud = mem.audit_private_golay24(quarantine_dir=p / "quar")
+                self.assertEqual(aud["repaired_3bit"], 1)
+                self.assertEqual(aud["quarantined_corrupt"], 0)
+            finally:
+                mem.close()
+
+            rq = CognitiveRelayQueue(p / "relay")
+            enq = rq.enqueue_ping("lumos", 28, "Test Golay Ping", ["Hopfion fragment"], source="dream")
+            self.assertIn("golay_g24", enq["packet"])
+            # Flip 2 bits on disk -> process_queue repairs & processes cleanly!
+            fp = Path(enq["path"])
+            pkt_disk = json.loads(fp.read_text(encoding="utf-8"))
+            pkt_disk["golay_g24"][1] ^= 0b110
+            fp.write_text(json.dumps(pkt_disk), encoding="utf-8")
+            pres = rq.process_queue()
+            self.assertEqual(pres["processed"], 1)
+            self.assertEqual(pres["repaired_g24"], 1)
+
+    def test_76_v25_five_step_s3s7_phaselock_and_protocol_e_o4c_codex(self):
+        from lumos_harness.engine_3d import run_s3_s7_five_step_phaselock_gate
+        from lumos_harness.research_ephemeris import ResearchEngine
+
+        pl = run_s3_s7_five_step_phaselock_gate(grid_size=24, ticks=500)
+        self.assertTrue(pl["ok"], msg=json.dumps(pl, indent=2))
+        self.assertGreaterEqual(pl["steps"]["step4_associator_and_middle_moufang"]["B_S3"], 0.9516)
+        self.assertLessEqual(pl["steps"]["step4_associator_and_middle_moufang"]["middle_moufang_err"], 3.50e-7)
+        self.assertEqual(pl["steps"]["step5_protocol_e_o4c_bounds"]["protocol"]["solstice_crossing_2025_06_21"], "NULL_HELD")
+
+        re_eng = ResearchEngine(self.cfg)
+        cx = re_eng.search_codex_theorems("E-O4c")
+        self.assertTrue(cx["ok"])
+        self.assertGreaterEqual(cx["match_count"], 1)
+
+    def test_77_v25_security_gate_s20_fuzzer_and_cli_commands(self):
+        from lumos_harness.purple_team import run_security_gate_s20_fuzzer
+
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        try:
+            s20 = run_security_gate_s20_fuzzer(app)
+            self.assertTrue(s20["all_passed"], msg=json.dumps(s20, indent=2))
+            self.assertEqual(s20["passed"], 4)
+            roll_out = json.loads(app.execute_command("jepa rollout --hops 2 Hopfion manifold"))
+            self.assertTrue(roll_out["ok"])
+            self.assertEqual(roll_out["hops"], 2)
+            pl_out = json.loads(app.execute_command("render3d s3s7 24 --verify-lock --ticks 256"))
+            self.assertTrue(pl_out["ok"])
         finally:
             if app.memory.fts5:
                 app.memory.fts5.close()

@@ -322,7 +322,7 @@ class LocalCodeModeEngine:
     def discover_sdk(self) -> Dict[str, Any]:
         return {
             "ok": True,
-            "mode": "local_code_mode_v2.4",
+            "mode": "local_code_mode_v2.5",
             "read_only": True,
             "allowed_imports": sorted(ALLOWED_IMPORTS),
             "sdk_reference": CODE_MODE_SDK_DOCS,

@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import copy
 import json
+import math
+import os
 import re
 import shutil
 import subprocess
@@ -27,7 +29,7 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .model_swarm import validate_sovereign_endpoint
 from .sandbox import resolve_safe_path
@@ -44,6 +46,79 @@ DEFAULT_KOKORO_VOICES = (
     "af_heart",    # American female natural
     "am_michael",  # American male narrator
 )
+
+DEFAULT_WAN22_A14B_MULTIGPU_WORKFLOW: Dict[str, Any] = {
+    "1": {"class_type": "UnetLoaderGGUFMultiGPU", "inputs": {"unet_name": "Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf", "device": "cuda:0"}},
+    "2": {"class_type": "UnetLoaderGGUFMultiGPU", "inputs": {"unet_name": "Wan2.2-I2V-A14B-LowNoise-Q4_K_M.gguf", "device": "cuda:0"}},
+    "3": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["1", 0], "lora_name": "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors", "strength_model": 1.0}},
+    "4": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["2", 0], "lora_name": "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors", "strength_model": 1.0}},
+    "5": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["3", 0], "shift": 5.0}},
+    "6": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["4", 0], "shift": 5.0}},
+    "7": {"class_type": "CLIPLoaderGGUFMultiGPU", "inputs": {"clip_name": "umt5-xxl-encoder-Q5_K_M.gguf", "type": "wan", "device": "{{AUX_DEVICE}}"}},
+    "8": {"class_type": "VAELoaderMultiGPU", "inputs": {"vae_name": "wan_2.1_vae.safetensors", "device": "{{AUX_DEVICE}}"}},
+    "9": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["7", 0], "text": "{{PROMPT}}"}},
+    "10": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["7", 0], "text": "{{NEGATIVE_PROMPT}}"}},
+    "11": {"class_type": "LoadImage", "inputs": {"image": "{{INPUT_IMAGE}}"}},
+    "12": {
+        "class_type": "WanImageToVideo",
+        "inputs": {
+            "positive": ["9", 0],
+            "negative": ["10", 0],
+            "vae": ["8", 0],
+            "width": 832,
+            "height": 480,
+            "length": "{{FRAMES}}",
+            "batch_size": 1,
+            "start_image": ["11", 0],
+        },
+    },
+    "13": {
+        "class_type": "KSamplerAdvanced",
+        "inputs": {
+            "model": ["5", 0],
+            "add_noise": "enable",
+            "noise_seed": "{{SEED}}",
+            "steps": 8,
+            "cfg": 1.0,
+            "sampler_name": "euler",
+            "scheduler": "simple",
+            "positive": ["12", 0],
+            "negative": ["12", 1],
+            "latent_image": ["12", 2],
+            "start_at_step": 0,
+            "end_at_step": 4,
+            "return_with_leftover_noise": "enable",
+        },
+    },
+    "14": {
+        "class_type": "KSamplerAdvanced",
+        "inputs": {
+            "model": ["6", 0],
+            "add_noise": "disable",
+            "noise_seed": "{{SEED}}",
+            "steps": 8,
+            "cfg": 1.0,
+            "sampler_name": "euler",
+            "scheduler": "simple",
+            "positive": ["12", 0],
+            "negative": ["12", 1],
+            "latent_image": ["13", 0],
+            "start_at_step": 4,
+            "end_at_step": 8,
+            "return_with_leftover_noise": "disable",
+        },
+    },
+    "15": {"class_type": "VAEDecode", "inputs": {"samples": ["14", 0], "vae": ["8", 0]}},
+    "16": {"class_type": "CreateVideo", "inputs": {"images": ["15", 0], "fps": 16.0}},
+    "17": {"class_type": "SaveVideo", "inputs": {"video": ["16", 0], "filename_prefix": "lumos_studio/clip_a14b", "format": "mp4", "codec": "h264"}},
+}
+
+
+def compute_wan_frame_length(seconds: float, fps: int = 16, min_frames: int = 17, max_frames: int = 121) -> int:
+    """Wan 2.2 requires `4k + 1` frames (e.g. 3.0s->49, 3.5s->57, 4.0s->65, 5.0s->81 @ 16fps)."""
+    raw = max(min_frames, min(max_frames, int(round(float(seconds) * fps))))
+    val = math.ceil((raw - 1) / 4.0) * 4 + 1
+    return min(max_frames, max(min_frames, val))
 
 
 def _slugify(text: str) -> str:
@@ -65,11 +140,62 @@ class SovereignMediaStudio:
         )
         self.studio_root.mkdir(parents=True, exist_ok=True)
         self.workflows_dir.mkdir(parents=True, exist_ok=True)
+        self._ensure_a14b_workflow()
         self.configured_comfy_url = (
             validate_sovereign_endpoint(comfy_url, allow_remote=False)
             if comfy_url
             else None
         )
+
+    def _ensure_a14b_workflow(self) -> Path:
+        wf_p = self.workflows_dir / "video_i2v_a14b_multigpu_api.json"
+        if not wf_p.exists():
+            try:
+                wf_p.write_text(json.dumps(DEFAULT_WAN22_A14B_MULTIGPU_WORKFLOW, indent=2), encoding="utf-8")
+            except Exception:
+                pass
+        return wf_p
+
+    def detect_multigpu_aux_device(self, comfy_url: str) -> Optional[str]:
+        """
+        Queries loopback ComfyUI `/object_info/CLIPLoaderGGUFMultiGPU` to verify MultiGPU node
+        availability and pick `cuda:1` (RTX 2080 SUPER) when present, else `cpu`.
+        Returns None if the MultiGPU custom node is not installed in ComfyUI.
+        """
+        try:
+            safe_url = validate_sovereign_endpoint(comfy_url, allow_remote=False)
+            req = urllib.request.Request(f"{safe_url}/object_info/CLIPLoaderGGUFMultiGPU", method="GET")
+            with self._loopback_opener().open(req, timeout=3.0) as resp:
+                if resp.status != 200:
+                    return None
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            devs = data.get("CLIPLoaderGGUFMultiGPU", {}).get("input", {}).get("optional", {}).get("device", [[]])[0]
+            if isinstance(devs, list) and devs:
+                return "cuda:1" if "cuda:1" in devs else "cpu"
+            return "cpu"
+        except Exception:
+            return None
+
+    def find_upscaler_weights(self, explicit_path: Optional[str] = None) -> Optional[Path]:
+        """Locates RealESRGAN_x4plus_anime_6B.pth from env or local model folders (0 network downloads)."""
+        candidates: List[Path] = []
+        if explicit_path:
+            candidates.append(Path(explicit_path))
+        env_p = os.environ.get("LUMOS_UPSCALER_PATH", "").strip()
+        if env_p:
+            candidates.append(Path(env_p))
+        candidates.extend([
+            self.sandbox_root.parent / "models" / "upscale_models" / "RealESRGAN_x4plus_anime_6B.pth",
+            Path(r"E:\ComfyUI\models\upscale_models\RealESRGAN_x4plus_anime_6B.pth"),
+            Path(r"C:\ComfyUI\models\upscale_models\RealESRGAN_x4plus_anime_6B.pth"),
+        ])
+        for c in candidates:
+            try:
+                if c.is_file():
+                    return c.resolve()
+            except Exception:
+                continue
+        return None
 
     def _safe_studio_path(self, rel_path: str) -> Path:
         raw = str(rel_path or "").strip()
@@ -103,6 +229,8 @@ class SovereignMediaStudio:
     def status(self) -> Dict[str, Any]:
         """Reports readiness of local ComfyUI, FFmpeg, Kokoro TTS, workflows, and studio projects."""
         comfy = self.detect_comfyui()
+        multigpu_aux = self.detect_multigpu_aux_device(comfy) if comfy else None
+        upscaler_p = self.find_upscaler_weights()
         ffmpeg_bin = shutil.which("ffmpeg")
         try:
             import kokoro_onnx  # type: ignore # noqa: F401
@@ -124,7 +252,15 @@ class SovereignMediaStudio:
             "workflows_dir": str(self.workflows_dir),
             "comfyui_online": comfy is not None,
             "comfyui_url": comfy,
-            "comfyui_expected_workflows": ["image_api.json", "video_i2v_api.json", "audio_acestep_api.json"],
+            "comfyui_multigpu_aux_device": multigpu_aux,
+            "upscaler_ready": upscaler_p is not None,
+            "upscaler_path": str(upscaler_p) if upscaler_p else None,
+            "comfyui_expected_workflows": [
+                "image_api.json",
+                "video_i2v_a14b_multigpu_api.json",
+                "video_i2v_api.json",
+                "audio_acestep_api.json",
+            ],
             "installed_workflows": workflows,
             "ffmpeg_ready": ffmpeg_bin is not None,
             "ffmpeg_path": ffmpeg_bin,
@@ -133,7 +269,7 @@ class SovereignMediaStudio:
             "kokoro_model_dir": str(self.kokoro_dir),
             "kokoro_voices_sample": list(DEFAULT_KOKORO_VOICES),
             "projects": projects,
-            "vram_strategy": "Auto `lms unload --all` -> ComfyUI Image -> `/free` -> Wan 2.2 TI2V-5B -> `/free` -> ACE-Step Music -> Native Kokoro-82M Voice",
+            "vram_strategy": "Auto unload LM Studio + Ollama node2 -> ComfyUI Image -> `/free` -> Dual-GPU Wan 2.2 A14B LightX2V (4070 DiT + 2080S UMT5/VAE) -> `/free` -> RealESRGAN 1080p Upscale -> Broadcast Sidechain Mix",
         }
 
     def create_storyboard_plan(
@@ -443,6 +579,8 @@ class SovereignMediaStudio:
         safety_check_fn: Optional[Callable[[], tuple[bool, List[str]]]] = None,
         vertical: bool = False,
         image_style: Optional[str] = None,
+        video_profile: str = "auto",
+        force: bool = False,
     ) -> Dict[str, Any]:
         """Executes VRAM-safe sequential rendering via local ComfyUI for a storyboard project."""
         proj_dir = self._safe_studio_path(project_slug)
@@ -452,6 +590,7 @@ class SovereignMediaStudio:
         sb = json.loads(sb_path.read_text(encoding="utf-8"))
         use_vertical = bool(vertical or sb.get("aspect_ratio") == "9:16")
         eff_style = (image_style or str(sb.get("image_style", "default"))).strip().lower()
+        v_prof = (video_profile or str(sb.get("video_profile", "auto"))).strip().lower()
 
         want_stages = {"images", "video", "audio", "voice"} if stage == "all" else {stage}
         scenes = sb.get("scenes", [])
@@ -473,6 +612,7 @@ class SovereignMediaStudio:
             "project": project_slug,
             "aspect_ratio": "9:16" if use_vertical else "16:9",
             "image_style": eff_style,
+            "video_profile": v_prof,
             "comfyui_url": comfy_url,
             "llm_unload": unload_note,
             "rendered_images": [],
@@ -491,19 +631,21 @@ class SovereignMediaStudio:
             return ok_hw
 
         def _apply_aspect(wf_dict: Dict[str, Any]) -> Dict[str, Any]:
-            if not use_vertical:
-                return wf_dict
             for node in wf_dict.values():
                 if not isinstance(node, dict):
                     continue
                 ctype = node.get("class_type", "")
                 inp = node.get("inputs", {})
-                if ctype in ("EmptyLatentImage", "EmptySD3LatentImage") and isinstance(inp, dict):
-                    inp["width"] = 768
-                    inp["height"] = 1344
-                elif ctype == "Wan22ImageToVideoLatent" and isinstance(inp, dict):
-                    inp["width"] = 480
-                    inp["height"] = 832
+                if not isinstance(inp, dict):
+                    continue
+                if ctype in ("EmptyLatentImage", "EmptySD3LatentImage"):
+                    if use_vertical:
+                        inp["width"], inp["height"] = 768, 1344
+                elif ctype in ("Wan22ImageToVideoLatent", "WanImageToVideo"):
+                    if use_vertical:
+                        inp["width"], inp["height"] = 480, 832
+                    else:
+                        inp["width"], inp["height"] = 832, 480
             return wf_dict
 
         if "images" in want_stages and comfy_url:
@@ -515,6 +657,11 @@ class SovereignMediaStudio:
                 base_wf = json.loads(wf_path.read_text(encoding="utf-8"))
                 total_sc = len(scenes)
                 for sc in scenes:
+                    out_p = proj_dir / sc["image_file"]
+                    if not force and out_p.exists() and out_p.stat().st_size > 20_000:
+                        print(f"[Studio] [SKIP] image {sc['scene_id']}/{total_sc} already exists ({out_p.stat().st_size // 1024} KB)", flush=True)
+                        results["rendered_images"].append({"scene_id": sc["scene_id"], "ok": True, "skipped": True, "saved": str(out_p)})
+                        continue
                     if not _check_hw():
                         results["warnings"].append("Paused image stage due to QTESafetyGuard thermal/RAM threshold.")
                         break
@@ -530,20 +677,31 @@ class SovereignMediaStudio:
                             },
                         )
                     )
-                    out_p = proj_dir / sc["image_file"]
                     r = self._run_comfy_prompt(comfy_url, wf, out_p)
                     print(f"[Studio]   -> {'OK' if r.get('ok') else 'ERR'} ({time.perf_counter() - t_sc:.1f}s): {sc['image_file']}", flush=True)
                     results["rendered_images"].append({"scene_id": sc["scene_id"], **r})
                 self.comfy_free_vram(comfy_url)
 
         if "video" in want_stages and comfy_url:
-            wf_path = self.workflows_dir / "video_i2v_api.json"
+            a14b_wf = self.workflows_dir / "video_i2v_a14b_multigpu_api.json"
+            fb_wf = self.workflows_dir / "video_i2v_api.json"
+            aux_dev = self.detect_multigpu_aux_device(comfy_url)
+            use_a14b = (v_prof == "a14b" and a14b_wf.exists()) or (v_prof == "auto" and a14b_wf.exists() and aux_dev is not None)
+            wf_path = a14b_wf if use_a14b else fb_wf
+            eff_aux = aux_dev or "cpu"
+            results["video_workflow_used"] = wf_path.name
+            results["video_aux_device"] = eff_aux if use_a14b else "single_gpu"
             if not wf_path.exists():
-                results["warnings"].append("Missing workflows/video_i2v_api.json.")
+                results["warnings"].append(f"Missing workflows/{wf_path.name}.")
             else:
                 base_wf = json.loads(wf_path.read_text(encoding="utf-8"))
                 total_sc = len(scenes)
                 for sc in scenes:
+                    out_p = proj_dir / sc["clip_file"]
+                    if not force and out_p.exists() and out_p.stat().st_size > 50_000:
+                        print(f"[Studio] [SKIP] clip {sc['scene_id']}/{total_sc} already exists ({out_p.stat().st_size // 1024} KB)", flush=True)
+                        results["rendered_clips"].append({"scene_id": sc["scene_id"], "ok": True, "skipped": True, "saved": str(out_p)})
+                        continue
                     if not _check_hw():
                         results["warnings"].append("Paused video stage due to QTESafetyGuard thermal/RAM threshold.")
                         break
@@ -552,7 +710,10 @@ class SovereignMediaStudio:
                         results["warnings"].append(f"Skipped video scene {sc['scene_id']}: missing keyframe {sc['image_file']}.")
                         continue
                     t_sc = time.perf_counter()
-                    print(f"[Studio] Rendering Wan 2.2 video {sc['scene_id']}/{total_sc} ({'9:16' if use_vertical else '16:9'})...", flush=True)
+                    sec_len = float(sc.get("clip_seconds", 4.0))
+                    n_frames = compute_wan_frame_length(sec_len, fps=16 if use_a14b else 24)
+                    engine_lbl = f"Wan 2.2 A14B Dual-GPU (cuda:0 + {eff_aux}, {n_frames}f)" if use_a14b else f"Wan 2.2 5B ({n_frames}f)"
+                    print(f"[Studio] Rendering {engine_lbl} clip {sc['scene_id']}/{total_sc} ({'9:16' if use_vertical else '16:9'})...", flush=True)
                     uploaded_name = self.upload_image_to_comfy(comfy_url, img_p)
                     wf = _apply_aspect(
                         self._inject_workflow_vars(
@@ -562,11 +723,12 @@ class SovereignMediaStudio:
                                 "NEGATIVE_PROMPT": sc.get("negative_prompt", ""),
                                 "INPUT_IMAGE": uploaded_name,
                                 "SEED": 2000 + int(sc["scene_id"]),
-                                "SECONDS": sc.get("clip_seconds", 6),
+                                "SECONDS": sec_len,
+                                "FRAMES": n_frames,
+                                "AUX_DEVICE": eff_aux,
                             },
                         )
                     )
-                    out_p = proj_dir / sc["clip_file"]
                     r = self._run_comfy_prompt(comfy_url, wf, out_p, poll_timeout_s=600)
                     print(f"[Studio]   -> {'OK' if r.get('ok') else 'ERR'} ({time.perf_counter() - t_sc:.1f}s): {sc['clip_file']}", flush=True)
                     results["rendered_clips"].append({"scene_id": sc["scene_id"], **r})
@@ -706,3 +868,310 @@ class SovereignMediaStudio:
             jepa_sidecar = JEPASidecarEngine(self.sandbox_root / "jepa")
         qa = jepa_sidecar.verify_visual_qa(imgs)
         return {"project": project_slug, **qa}
+
+    def upscale_clips(
+        self,
+        project_slug: str,
+        vertical: Optional[bool] = None,
+        target_fps: int = 24,
+        upscaler_path: Optional[str] = None,
+        force: bool = False,
+        unload_llm_fn: Optional[Callable[[], str]] = None,
+    ) -> Dict[str, Any]:
+        """
+        v2.4.1 GPU RealESRGAN_x4plus_anime_6B 1080p Upscaler (`studio upscale <proj>`):
+          - Frees ComfyUI VRAM (and optional LLM VRAM) before upscaling.
+          - Uses `spandrel` + PyTorch FP16 GPU with `RealESRGAN_x4plus_anime_6B.pth` when present,
+            falling back cleanly to high-quality `ffmpeg` Lanczos 1080p scaling when weights or
+            `spandrel` are unavailable.
+          - Writes crisp 1080x1920 (9:16) or 1920x1080 (16:9) 24fps clips to `clips_1080p/`.
+        """
+        ffmpeg_bin = shutil.which("ffmpeg")
+        if not ffmpeg_bin:
+            return {"ok": False, "error": "ffmpeg not found on PATH."}
+        proj_dir = self._safe_studio_path(project_slug)
+        clips_dir = proj_dir / "clips"
+        if not clips_dir.exists():
+            return {"ok": False, "error": f"No clips/ folder found in project '{project_slug}'."}
+        clips = sorted(clips_dir.glob("*.mp4"))
+        if not clips:
+            return {"ok": False, "error": f"No .mp4 clips found in '{project_slug}/clips/'."}
+
+        sb_path = proj_dir / "storyboard.json"
+        sb = json.loads(sb_path.read_text(encoding="utf-8")) if sb_path.exists() else {}
+        use_vert = bool(vertical) if vertical is not None else (sb.get("aspect_ratio") == "9:16")
+        out_w, out_h = (1080, 1920) if use_vert else (1920, 1080)
+        fps = max(12, min(60, int(target_fps)))
+
+        comfy_url = self.detect_comfyui()
+        if comfy_url:
+            self.comfy_free_vram(comfy_url)
+        if unload_llm_fn is not None:
+            try:
+                unload_llm_fn()
+            except Exception:
+                pass
+
+        out_dir = proj_dir / "clips_1080p"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        weights = self.find_upscaler_weights(upscaler_path)
+
+        spandrel_model = None
+        torch_mod = None
+        cv2_mod = None
+        np_mod = None
+        backend = "ffmpeg_lanczos"
+        device = "cpu"
+        if weights is not None:
+            try:
+                import cv2 as _cv2  # type: ignore
+                import numpy as _np  # type: ignore
+                import spandrel as _spandrel  # type: ignore
+                import torch as _torch  # type: ignore
+
+                device = "cuda:0" if _torch.cuda.is_available() else "cpu"
+                mdl = _spandrel.ModelLoader(device=device).load_from_file(str(weights))
+                mdl.eval()
+                if device.startswith("cuda"):
+                    mdl.half()
+                spandrel_model, torch_mod, cv2_mod, np_mod = mdl, _torch, _cv2, _np
+                backend = f"realesrgan_anime_6b ({device})"
+            except Exception:
+                spandrel_model = None
+
+        upscaled: List[Dict[str, Any]] = []
+        for idx, clip_p in enumerate(clips, 1):
+            dst_p = out_dir / clip_p.name
+            if not force and dst_p.exists() and dst_p.stat().st_size > 80_000:
+                upscaled.append({"clip": clip_p.name, "ok": True, "skipped": True, "output": str(dst_p.relative_to(self.sandbox_root)).replace("\\", "/")})
+                continue
+            t0 = time.perf_counter()
+            print(f"[Studio] Upscaling {idx}/{len(clips)} -> {out_w}x{out_h}@{fps}fps ({backend}): {clip_p.name}", flush=True)
+            if spandrel_model is not None and torch_mod is not None and cv2_mod is not None and np_mod is not None:
+                cap = cv2_mod.VideoCapture(str(clip_p))
+                src_fps = cap.get(cv2_mod.CAP_PROP_FPS) or 16.0
+                frames = []
+                while True:
+                    ok_f, fr = cap.read()
+                    if not ok_f:
+                        break
+                    frames.append(fr)
+                cap.release()
+                if not frames:
+                    upscaled.append({"clip": clip_p.name, "ok": False, "error": "empty clip"})
+                    continue
+                dur_s = len(frames) / max(1.0, float(src_fps))
+                n_out = max(1, int(round(dur_s * fps)))
+                idxs = np_mod.linspace(0, len(frames) - 1, n_out)
+                retimed = [frames[int(round(pos))] for pos in idxs]
+
+                proc = subprocess.Popen(
+                    [
+                        ffmpeg_bin, "-y",
+                        "-f", "rawvideo", "-pix_fmt", "bgr24",
+                        "-s", f"{out_w}x{out_h}", "-r", str(fps), "-i", "-",
+                        "-c:v", "libx264", "-preset", "medium", "-crf", "17",
+                        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(dst_p),
+                    ],
+                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                assert proc.stdin is not None
+                with torch_mod.inference_mode():
+                    for b0 in range(0, len(retimed), 4):
+                        chunk = retimed[b0:b0 + 4]
+                        arr = np_mod.stack([cv2_mod.cvtColor(f, cv2_mod.COLOR_BGR2RGB) for f in chunk], axis=0)
+                        ten = torch_mod.from_numpy(arr).permute(0, 3, 1, 2).to(
+                            device=device, dtype=(torch_mod.float16 if device.startswith("cuda") else torch_mod.float32)
+                        ) / 255.0
+                        up = spandrel_model(ten).clamp(0, 1)
+                        up = torch_mod.nn.functional.interpolate(up, size=(out_h, out_w), mode="bicubic", align_corners=False).clamp(0, 1)
+                        up_np = up.permute(0, 2, 3, 1).mul(255.0).byte().cpu().numpy()
+                        for rgb in up_np:
+                            proc.stdin.write(cv2_mod.cvtColor(rgb, cv2_mod.COLOR_RGB2BGR).tobytes())
+                proc.stdin.close()
+                rc = proc.wait(timeout=300)
+                ok_c = rc == 0 and dst_p.exists()
+            else:
+                vf = f"scale={out_w}:{out_h}:flags=lanczos,fps={fps}"
+                proc = subprocess.run(
+                    [
+                        ffmpeg_bin, "-y", "-i", str(clip_p), "-vf", vf,
+                        "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+                        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(dst_p),
+                    ],
+                    capture_output=True, text=True, timeout=300,
+                )
+                ok_c = proc.returncode == 0 and dst_p.exists()
+            upscaled.append({
+                "clip": clip_p.name,
+                "ok": ok_c,
+                "elapsed_s": round(time.perf_counter() - t0, 1),
+                "output": str(dst_p.relative_to(self.sandbox_root)).replace("\\", "/") if ok_c else None,
+            })
+
+        if spandrel_model is not None and torch_mod is not None and torch_mod.cuda.is_available():
+            del spandrel_model
+            torch_mod.cuda.empty_cache()
+
+        return {
+            "ok": all(u.get("ok") for u in upscaled),
+            "project": project_slug,
+            "backend": backend,
+            "resolution": f"{out_w}x{out_h}",
+            "fps": fps,
+            "clips_upscaled": len(upscaled),
+            "results": upscaled,
+        }
+
+    def mix_master_audio(
+        self,
+        project_slug: str,
+        music_rel: Optional[str] = None,
+        voice_rel: Optional[str] = None,
+        video_rel: Optional[str] = None,
+        duck_ratio: float = 4.5,
+    ) -> Dict[str, Any]:
+        """
+        v2.4.1 Broadcast Sidechain-Ducked Audio Master & Zero-Loss Video Mux (`studio mix <proj>`):
+          - Works seamlessly with external Suno `.mp3` + ElevenLabs `.wav` dropped into `audio/`,
+            OR local ACE-Step + Kokoro-82M tracks.
+          - Sidechain-ducks music under dialogue (`sidechaincompress` 15ms attack / 240ms release),
+            limits & normalizes to `-14 LUFS` (`loudnorm=I=-14:TP=-1.0`), and stream-copies video
+            (`-c:v copy -c:a aac -b:a 256k -movflags +faststart`) into `final_master.mp4`.
+        """
+        ffmpeg_bin = shutil.which("ffmpeg")
+        if not ffmpeg_bin:
+            return {"ok": False, "error": "ffmpeg not found on PATH."}
+        proj_dir = self._safe_studio_path(project_slug)
+        if not proj_dir.exists():
+            return {"ok": False, "error": f"Project folder not found: {project_slug}"}
+
+        def _resolve_proj_file(rel: Optional[str], fallbacks: List[Path]) -> Optional[Path]:
+            if rel:
+                cand = resolve_safe_path(proj_dir / rel, [proj_dir])
+                return cand if cand.is_file() else None
+            for fb in fallbacks:
+                if fb.is_file():
+                    return fb
+            return None
+
+        audio_dir = proj_dir / "audio"
+        audio_dir.mkdir(exist_ok=True)
+        mp3s = sorted(audio_dir.glob("*.mp3")) + sorted(proj_dir.glob("*.mp3"))
+        music_p = _resolve_proj_file(
+            music_rel,
+            [audio_dir / "music.wav", audio_dir / "music.mp3"] + mp3s,
+        )
+        voice_p = _resolve_proj_file(
+            voice_rel,
+            [audio_dir / "master_voices_only.wav", audio_dir / "voice_track.wav", audio_dir / "voice.wav"],
+        )
+        if music_p is None and voice_p is None:
+            return {
+                "ok": False,
+                "error": f"No music or voice file found inside {project_slug}/audio/. Drop a Suno .mp3 / ElevenLabs .wav or run `studio render` first.",
+            }
+
+        final_wav = audio_dir / "final_mix.wav"
+        if music_p and voice_p:
+            ratio = max(1.5, min(12.0, float(duck_ratio)))
+            fc = (
+                "[1:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[v_sc][v_raw];"
+                "[v_raw]volume=1.22[v_main];"
+                "[0:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.68[m_pre];"
+                f"[m_pre][v_sc]sidechaincompress=threshold=0.025:ratio={ratio:.1f}:attack=15:release=240:makeup=1[m_duck];"
+                "[m_duck][v_main]amix=inputs=2:duration=longest:normalize=0,"
+                "alimiter=limit=0.95,loudnorm=I=-14:TP=-1.0[final]"
+            )
+            cmd = [ffmpeg_bin, "-y", "-i", str(music_p), "-i", str(voice_p), "-filter_complex", fc, "-map", "[final]", "-ar", "48000", "-ac", "2", str(final_wav)]
+            mix_mode = "sidechain_ducked_music_and_voice"
+        else:
+            solo = music_p or voice_p
+            assert solo is not None
+            cmd = [ffmpeg_bin, "-y", "-i", str(solo), "-af", "alimiter=limit=0.95,loudnorm=I=-14:TP=-1.0", "-ar", "48000", "-ac", "2", str(final_wav)]
+            mix_mode = "normalized_music_only" if music_p else "normalized_voice_only"
+
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        if proc.returncode != 0 or not final_wav.exists():
+            return {"ok": False, "error": f"ffmpeg audio master failed: {proc.stderr[-300:]}"}
+
+        # Locate video source (prefer explicit, else 1080p concat, else rough_cut.mp4)
+        vid_p = _resolve_proj_file(video_rel, [proj_dir / "rough_cut_1080p.mp4", proj_dir / "rough_cut.mp4"])
+        if vid_p is None and (proj_dir / "clips_1080p").exists():
+            up_clips = sorted((proj_dir / "clips_1080p").glob("*.mp4"))
+            if up_clips:
+                clist = proj_dir / "concat_1080p.txt"
+                clist.write_text("\n".join(f"file '{p.resolve().as_posix()}'" for p in up_clips) + "\n", encoding="utf-8")
+                vid_p = proj_dir / "rough_cut_1080p.mp4"
+                subprocess.run([ffmpeg_bin, "-y", "-f", "concat", "-safe", "0", "-i", str(clist), "-c", "copy", str(vid_p)], capture_output=True, text=True, timeout=120)
+
+        master_mp4_rel = None
+        if vid_p and vid_p.exists():
+            master_mp4 = proj_dir / "final_master.mp4"
+            mproc = subprocess.run(
+                [
+                    ffmpeg_bin, "-y", "-i", str(vid_p), "-i", str(final_wav),
+                    "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+                    "-c:a", "aac", "-b:a", "256k", "-shortest", "-movflags", "+faststart",
+                    str(master_mp4),
+                ],
+                capture_output=True, text=True, timeout=180,
+            )
+            if mproc.returncode == 0 and master_mp4.exists():
+                master_mp4_rel = str(master_mp4.relative_to(self.sandbox_root)).replace("\\", "/")
+
+        return {
+            "ok": True,
+            "project": project_slug,
+            "mix_mode": mix_mode,
+            "music_source": str(music_p.name) if music_p else None,
+            "voice_source": str(voice_p.name) if voice_p else None,
+            "final_wav": str(final_wav.relative_to(self.sandbox_root)).replace("\\", "/"),
+            "final_master_mp4": master_mp4_rel,
+        }
+
+    def build_clip_strips(self, project_slug: str, frames_per_clip: int = 6) -> Dict[str, Any]:
+        """Builds a 6-frame visual QA contact strip (.jpg) for every rendered clip inside `qa_strips/`."""
+        proj_dir = self._safe_studio_path(project_slug)
+        src_dir = (proj_dir / "clips_1080p") if (proj_dir / "clips_1080p").exists() and list((proj_dir / "clips_1080p").glob("*.mp4")) else (proj_dir / "clips")
+        clips = sorted(src_dir.glob("*.mp4")) if src_dir.exists() else []
+        if not clips:
+            return {"ok": False, "error": f"No .mp4 clips found in '{project_slug}' to build QA strips."}
+        try:
+            import cv2  # type: ignore
+            import numpy as np  # type: ignore
+            from PIL import Image, ImageDraw  # type: ignore
+        except ImportError as exc:
+            return {"ok": False, "error": f"Strip generation requires opencv-python, numpy, pillow: {exc}"}
+
+        out_dir = proj_dir / "qa_strips"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        n = max(2, min(10, int(frames_per_clip)))
+        strips: List[str] = []
+        for cp in clips:
+            cap = cv2.VideoCapture(str(cp))
+            total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            idxs = np.linspace(0, max(total - 1, 0), n, dtype=int)
+            frames = []
+            for fi in idxs:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, int(fi))
+                ok_f, fr = cap.read()
+                if ok_f:
+                    frames.append(cv2.cvtColor(fr, cv2.COLOR_BGR2RGB))
+            cap.release()
+            if not frames:
+                continue
+            fh, fw = frames[0].shape[:2]
+            tw = 240
+            th = max(120, int(round(tw * (fh / max(1, fw)))))
+            strip = Image.new("RGB", (tw * len(frames), th + 24), (14, 15, 22))
+            dr = ImageDraw.Draw(strip)
+            for k, (fi, fr) in enumerate(zip(idxs, frames)):
+                im = Image.fromarray(fr).resize((tw, th), Image.Resampling.LANCZOS)
+                strip.paste(im, (k * tw, 0))
+                dr.text((k * tw + 8, th + 5), f"f{int(fi)}", fill=(230, 235, 245))
+            out_jpg = out_dir / f"{cp.stem}_strip.jpg"
+            strip.save(str(out_jpg), "JPEG", quality=88)
+            strips.append(str(out_jpg.relative_to(self.sandbox_root)).replace("\\", "/"))
+
+        return {"ok": True, "project": project_slug, "strips_created": len(strips), "strips": strips}

@@ -1536,3 +1536,153 @@ def run_security_gate_s19_fuzzer(app: Any) -> Dict[str, Any]:
         "all_passed": passed_cnt == len(cases),
         "cases": cases,
     }
+
+
+def run_security_gate_s20_fuzzer(app: Any) -> Dict[str, Any]:
+    """
+    v2.5.0 Gate S20 Purple-Team Fuzzer (Cayley-JEPA Continuity, Golay G24 Compaction, Spiral Fold & 5-Step Phase-Lock):
+      - S20_01_cayley_jepa_continuity_tamper_and_quarantine: Tampered `session_state_s3.json`
+          (||q|| != 1.0 or forged SHA-256) is rejected on boot and resets cleanly to unit [1,0,0,0]
+          without crashing, while `rollout_concept_trajectory` & `jepa_2hop_rerank` keep retired
+          constants (`0.535233`, `K_ELG`, `F = 0.48`) strictly quarantined (`[LEGACY-RETIRED: ...]`).
+      - S20_02_golay_g24_compaction_repair_quarantine_and_genome_lock: Verifies deterministic 1..3-bit
+          self-repair (`REPAIRED_G24`), 4+ bit corruption quarantine (`QUARANTINED_CORRUPT` + Null Ledger
+          fault file), and hard `PermissionError` denial on `shared`, `knowledge`, and `library`.
+      - S20_03_arctan_spiral_fold_numerical_safety_and_airgap: Fuzzes `arctan_spiral_fold` and
+          `grimoire.evaluate_focus_ladder` with `x == mu`, `sigma == 0`, `NaN`, `+Inf`, `-Inf`
+          confirming 0 exceptions and `network_calls == 0`.
+      - S20_04_five_step_s3s7_phaselock_fail_closed: Confirms nominal 5-step phase-lock pass
+          (`B_S3 >= 0.9516`, `Moufang <= 3.50e-7`, SPCS receipt) AND fail-closed rejection when
+          synthetic `Moufang > 1e-6` or `B_S3 < 0.9516` is injected.
+    """
+    import tempfile
+    from .engine_3d import run_s3_s7_five_step_phaselock_gate
+    from .gnostic_grimoire import GnosticGrimoireEngine
+    from .hybrid_fts import jepa_2hop_rerank_with_quarantine
+    from .jepa_sidecar import JEPASidecarEngine, cayley_rotor_s3
+    from .phase5_crypto import arctan_spiral_fold, seal_packet_golay24, verify_or_repair_packet_golay24
+
+    cases: List[Dict[str, Any]] = []
+
+    def _rec(name: str, passed: bool, detail: str) -> None:
+        cases.append({"case": name, "passed": bool(passed), "detail": detail})
+
+    with tempfile.TemporaryDirectory(prefix="lumos_s20_") as td:
+        p = Path(td)
+
+        # S20-01: Cayley-JEPA S^3 unit-norm rotor, continuity tamper rejection & Legacy Quarantine dominance
+        jepa_dir = p / "jepa"
+        j1 = JEPASidecarEngine(jepa_dir=jepa_dir)
+        st1 = j1.step_cayley_session("Hopfion S3xS7 manifold L=0.99627", context_ref="s20_ctx")
+        rotor_norm_ok = abs(float(sum(x * x for x in cayley_rotor_s3([12.5, -7.3, 4.1])) ** 0.5) - 1.0) < 1e-9
+
+        # Tamper norm (||q|| = 2.5 != 1.0) AND recompute fake or mismatched SHA -> must reject cleanly!
+        tampered_blob = json.loads(j1.session_state_path.read_text(encoding="utf-8"))
+        tampered_blob["q_s3"] = [2.5, 0.0, 0.0, 0.0]
+        # Even if attacker recomputes SHA over non-unit q_s3, unit-norm check must STILL reject!
+        body_no_sha = {k: v for k, v in tampered_blob.items() if k != "state_sha256"}
+        tampered_blob["state_sha256"] = j1._compute_session_sha(body_no_sha)
+        j1.session_state_path.write_text(json.dumps(tampered_blob), encoding="utf-8")
+
+        j2 = JEPASidecarEngine(jepa_dir=jepa_dir)
+        cands = [
+            {"sector": "knowledge", "index": 0, "score": 0.91, "text": "Retired draft citing F = 0.48 and 0.535233 and K_ELG."},
+            {"sector": "knowledge", "index": 1, "score": 0.84, "text": "Active Digital Collider invariant L=0.99627."},
+        ]
+        ranked, _ = jepa_2hop_rerank_with_quarantine(cands, "active collider invariant", ["L=0.99627"], j2, top_k=2)
+        s20_01 = bool(
+            st1["ok"]
+            and abs(st1["norm"] - 1.0) < 1e-6
+            and rotor_norm_ok
+            and j2.continuity_tamper_rejections >= 1
+            and j2.session_q_s3.tolist() == [1.0, 0.0, 0.0, 0.0]
+            and ranked[0]["index"] == 1
+            and ranked[1].get("legacy_quarantined")
+        )
+        _rec("S20_01_cayley_jepa_continuity_tamper_and_quarantine", s20_01, f"rej={j2.continuity_tamper_rejections}, top={ranked[0]['index']}")
+
+        # S20-02: Golay G24 3-bit repair, 4+ bit quarantine, and Immutable Genome hard block
+        q_dir = p / "quarantine"
+        pkt = seal_packet_golay24({"text": "Decision Card: verified L=0.99627", "metadata": {"type": "decision_card", "card_index": 1}}, sector="private")
+        # Inject 3 bit flips in cw_hi and 2 bit flips in cw_lo (<= 3 bits per 24-bit codeword -> 100% recoverable!)
+        corrupt_3b = dict(pkt)
+        corrupt_3b["golay_g24"] = [pkt["golay_g24"][0] ^ 0b101001, pkt["golay_g24"][1] ^ 0b010010]
+        rep_3b = verify_or_repair_packet_golay24(corrupt_3b, sector="private", quarantine_dir=q_dir)
+
+        # Inject 4 bit flips + payload tamper -> unrecoverable / digest mismatch -> must quarantine!
+        corrupt_4b = dict(pkt)
+        corrupt_4b["text"] = "TAMPERED PAYLOAD"
+        corrupt_4b["golay_g24"] = [pkt["golay_g24"][0] ^ 0b11110000, pkt["golay_g24"][1] ^ 0b1111]
+        rep_4b = verify_or_repair_packet_golay24(corrupt_4b, sector="private", quarantine_dir=q_dir)
+
+        genome_blocked = True
+        for imm_sec in ("shared", "knowledge", "library"):
+            try:
+                seal_packet_golay24({"text": "illegal"}, sector=imm_sec)
+                genome_blocked = False
+            except PermissionError:
+                pass
+        s20_02 = bool(
+            rep_3b["ok"]
+            and rep_3b["status"] == "REPAIRED_G24"
+            and rep_3b["corrected_bits"] == 5
+            and rep_3b["record"]["golay_g24"] == pkt["golay_g24"]
+            and (not rep_4b["ok"])
+            and rep_4b["status"] == "QUARANTINED_CORRUPT"
+            and rep_4b["null_ledger_fault"]
+            and Path(rep_4b["quarantine_file"]).exists()
+            and genome_blocked
+        )
+        _rec("S20_02_golay_g24_compaction_repair_quarantine_and_genome_lock", s20_02, f"fixed={rep_3b['corrected_bits']}, quar={rep_4b['status']}, genome_blk={genome_blocked}")
+
+        # S20-03: Arctan Spiral Fold numerical safety (x==mu, sigma==0, NaN, Inf) & offline air-gap
+        fuzz_inputs = [
+            (30.0, 30.0, 15.0),
+            (42.0, 30.0, 0.0),
+            (float("nan"), 10.0, 2.0),
+            (float("inf"), 10.0, 2.0),
+            (float("-inf"), 10.0, -5.0),
+            (1e9, 10.0, 1e-9),
+        ]
+        fold_safe = True
+        for fx, fmu, fsig in fuzz_inputs:
+            fr = arctan_spiral_fold(fx, fmu, fsig)
+            if not (-1.0001 <= float(fr["signed_fold"]) <= 1.0001):
+                fold_safe = False
+        up_f = arctan_spiral_fold(100.0, 30.0, 10.0)
+        dn_f = arctan_spiral_fold(-40.0, 30.0, 10.0)
+        grim = GnosticGrimoireEngine(p / "grim")
+        foc = grim.evaluate_focus_ladder()
+        s20_03 = bool(
+            fold_safe
+            and up_f["sign"] > 0
+            and dn_f["sign"] < 0
+            and foc.get("ok")
+            and foc.get("network_calls") == 0
+            and "spiral_fold_telemetry" in foc
+        )
+        _rec("S20_03_arctan_spiral_fold_numerical_safety_and_airgap", s20_03, f"safe={fold_safe}, net={foc.get('network_calls')}")
+
+        # S20-04: 5-Step S^3 x S^7 Phase-Lock Gate nominal pass & synthetic fail-closed veto
+        nom_pl = run_s3_s7_five_step_phaselock_gate(grid_size=24, ticks=256)
+        bad_mouf = run_s3_s7_five_step_phaselock_gate(grid_size=24, ticks=128, inject_moufang_err=2.5e-5)
+        bad_bs3 = run_s3_s7_five_step_phaselock_gate(grid_size=24, ticks=128, inject_b_s3=0.8100)
+        s20_04 = bool(
+            nom_pl["ok"]
+            and (not nom_pl["fail_closed_triggered"])
+            and len(nom_pl.get("spcs_merkle_root", "")) == 64
+            and (not bad_mouf["ok"])
+            and bad_mouf["fail_closed_triggered"]
+            and (not bad_bs3["ok"])
+            and bad_bs3["fail_closed_triggered"]
+        )
+        _rec("S20_04_five_step_s3s7_phaselock_fail_closed", s20_04, f"nom_B_S3={nom_pl['steps']['step4_associator_and_middle_moufang']['B_S3']}, bad_mouf_blk={bad_mouf['fail_closed_triggered']}")
+
+    passed_cnt = sum(1 for c in cases if c["passed"])
+    return {
+        "gate": "S20_v25_Cayley_JEPA_Golay_SpiralFold_PhaseLock_Gate",
+        "passed": passed_cnt,
+        "total": len(cases),
+        "all_passed": passed_cnt == len(cases),
+        "cases": cases,
+    }

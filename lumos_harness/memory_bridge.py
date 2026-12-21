@@ -869,6 +869,8 @@ class MemoryBridgeDaemon:
             if not raw_entries:
                 return {"ok": True, "archived_to_cold": 0, "active_private_fragments": 0, "distilled_cards": 0}
 
+            from .phase5_crypto import seal_packet_golay24, verify_or_repair_packet_golay24
+
             keep_recent = max(0, int(keep_recent_raw))
             to_archive = raw_entries[:-keep_recent] if (keep_recent > 0 and len(raw_entries) > keep_recent) else raw_entries
             recent_tail = raw_entries[-keep_recent:] if (keep_recent > 0 and len(raw_entries) > keep_recent) else []
@@ -878,7 +880,19 @@ class MemoryBridgeDaemon:
                 for e in to_archive:
                     af.write(json.dumps(e, ensure_ascii=False) + "\n")
 
-            kept = [e for e in to_archive if e.get("metadata", {}).get("type") in ("session_summary", "decision_card")]
+            q_dir = self.base_dir.parent / "cognitive_relay" / "quarantine"
+            kept: List[Dict[str, Any]] = []
+            golay_repaired = 0
+            golay_quarantined = 0
+            for e in to_archive:
+                if e.get("metadata", {}).get("type") in ("session_summary", "decision_card"):
+                    g_chk = verify_or_repair_packet_golay24(e, sector="private", quarantine_dir=q_dir)
+                    if not g_chk["ok"]:
+                        golay_quarantined += 1
+                        continue
+                    if g_chk["status"] == "REPAIRED_G24":
+                        golay_repaired += 1
+                    kept.append(g_chk["record"])
 
             # Stage 1: Semantic distillation into compact Decision & Discovery Cards
             distill_mode = "deterministic"
@@ -913,16 +927,20 @@ class MemoryBridgeDaemon:
                 ]
 
             for card_idx, card_text in enumerate(cards):
-                kept.append({
-                    "text": card_text,
-                    "metadata": {
-                        "type": "decision_card",
-                        "distill_mode": distill_mode,
-                        "card_index": card_idx,
-                        "archived_turns": len(to_archive),
-                        "ts": time.time(),
+                sealed_card = seal_packet_golay24(
+                    {
+                        "text": card_text,
+                        "metadata": {
+                            "type": "decision_card",
+                            "distill_mode": distill_mode,
+                            "card_index": card_idx,
+                            "archived_turns": len(to_archive),
+                            "ts": time.time(),
+                        },
                     },
-                })
+                    sector="private",
+                )
+                kept.append(sealed_card)
             kept.extend(recent_tail)
 
             # Stage 2: Atomically rewrite private ledger + rebuild private FAISS & FTS5
@@ -950,9 +968,61 @@ class MemoryBridgeDaemon:
                 "ok": True,
                 "distill_mode": distill_mode,
                 "distilled_cards": len(cards),
+                "golay_g24_sealed": len(cards),
+                "golay_g24_repaired": golay_repaired,
+                "golay_g24_quarantined": golay_quarantined,
                 "archived_to_cold": len(to_archive),
                 "cold_archive": str(archive_path),
                 "active_private_fragments": len(kept),
+            }
+
+    def audit_private_golay24(self, quarantine_dir: Optional[Path] = None) -> Dict[str, Any]:
+        """
+        v2.5.0 Golay G_24 Syndrome Audit & Deterministic 3-Bit Self-Repair on `private` ONLY.
+        Strictly leaves `shared`, `knowledge`, and `library` (`LazyJSONLLedger`) untouched.
+        """
+        from .phase5_crypto import verify_or_repair_packet_golay24
+
+        q_dir = quarantine_dir or (self.base_dir.parent / "cognitive_relay" / "quarantine")
+        with self._lock:
+            entries = list(self.ledgers.get("private", []))
+            clean_entries: List[Dict[str, Any]] = []
+            repaired = 0
+            quarantined = 0
+            checked_sealed = 0
+            mutated = False
+
+            for e in entries:
+                if "golay_g24" in e:
+                    checked_sealed += 1
+                res = verify_or_repair_packet_golay24(e, sector="private", quarantine_dir=q_dir)
+                if not res["ok"]:
+                    quarantined += 1
+                    mutated = True
+                    continue
+                if res["status"] == "REPAIRED_G24":
+                    repaired += 1
+                    mutated = True
+                clean_entries.append(res["record"])
+
+            if mutated:
+                jpath = self._jsonl_path("private")
+                tmp_j = jpath.with_suffix(".jsonl.tmp")
+                with open(tmp_j, "w", encoding="utf-8") as f:
+                    for e in clean_entries:
+                        f.write(json.dumps(e, ensure_ascii=False) + "\n")
+                os.replace(str(tmp_j), str(jpath))
+                self.ledgers["private"] = clean_entries
+
+            return {
+                "ok": True,
+                "sector": "private",
+                "immutable_genome_untouched": True,
+                "checked_total": len(entries),
+                "checked_sealed": checked_sealed,
+                "repaired_3bit": repaired,
+                "quarantined_corrupt": quarantined,
+                "active_private_fragments": len(clean_entries),
             }
 
     def flush(self, sector: Optional[str] = None) -> None:

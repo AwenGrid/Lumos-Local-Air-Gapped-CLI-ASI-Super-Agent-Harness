@@ -1912,6 +1912,18 @@ class GnosticGrimoireEngine:
             except Exception:
                 jepa_temporal = None
 
+        # v2.5.0 Branch-Free Arctan Spiral Fold Multi-Scale Telemetry Normalizer (0 network calls)
+        from .phase5_crypto import arctan_spiral_fold
+
+        spiral_fold_telemetry = {
+            "gridload": arctan_spiral_fold(gridload, mu=30.0, sigma=15.0),
+            "kp": arctan_spiral_fold(kp_val, mu=2.0, sigma=1.2),
+            "schumann_f1_hz": arctan_spiral_fold(sch_f1, mu=7.83, sigma=0.15),
+            "cme_i": arctan_spiral_fold(float(eng.get("cme_i", 0.0)), mu=0.20, sigma=0.15),
+            "atm_p": arctan_spiral_fold(float(eng.get("atm_p", 0.0)), mu=0.25, sigma=0.15),
+            "crustal_s": arctan_spiral_fold(float(eng.get("crustal_s", 0.0)), mu=0.35, sigma=0.20),
+        }
+
         return {
             "ok": True,
             "network_calls": 0,
@@ -1929,6 +1941,7 @@ class GnosticGrimoireEngine:
                 "anchor_window": anchor_active,
                 "chaperone_shield": chap_shield,
             },
+            "spiral_fold_telemetry": spiral_fold_telemetry,
             "sergeyev_burst": {
                 "triggered": sergeyev_burst,
                 "delta_gridload": delta_grid,
