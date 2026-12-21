@@ -58,6 +58,8 @@ GRIMOIRE_ALLOWED_HOSTS = frozenset({
     "eonet.gsfc.nasa.gov",
     "firms.modaps.eosdis.nasa.gov",
     "celestrak.org",
+    "live.ariss.org",
+    "api.wheretheiss.at",
     "www.gdacs.org",
     "api.open-meteo.com",
     "marine-api.open-meteo.com",
@@ -1036,9 +1038,14 @@ class GnosticGrimoireEngine:
         }
 
     def _fetch_gdacs(self, fresh: bool) -> Dict[str, Any]:
-        data, err, cached = self._get_cached_http(
-            "https://www.gdacs.org/gdacsapi/api/events/geteventlist/MAP", ttl=1800, fresh=fresh
+        now = datetime.now(timezone.utc)
+        frm = (now - timedelta(days=7)).strftime("%Y-%m-%d")
+        to = now.strftime("%Y-%m-%d")
+        url = (
+            "https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH"
+            f"?fromDate={frm}&toDate={to}&alertlevel=Green;Orange;Red&eventlist=EQ;TC;FL;VO;WF;DR"
         )
+        data, err, cached = self._get_cached_http(url, ttl=1800, fresh=fresh)
         if not isinstance(data, dict) or "features" not in data:
             return {"status": "error", "error": err or "bad shape"}
         counts = {"Green": 0, "Orange": 0, "Red": 0}
@@ -1047,7 +1054,7 @@ class GnosticGrimoireEngine:
         seen = set()
         for f in data["features"]:
             p = f.get("properties", {})
-            if str(p.get("iscurrent")).lower() != "true":
+            if p.get("iscurrent") is not None and str(p.get("iscurrent")).lower() != "true":
                 continue
             eid = p.get("eventid") or (p.get("eventtype"), p.get("name"))
             if eid in seen:
@@ -1138,21 +1145,33 @@ class GnosticGrimoireEngine:
 
     def _fetch_celestrak_iss(self, cfg: Dict[str, Any], now_utc: datetime, fresh: bool) -> Dict[str, Any]:
         """
-        v2.4.0 Human-CLI Allowlisted CelesTrak ISS (NORAD 25544) Keyless Orbital Pass Feed.
-        Fetches TLE from `celestrak.org` (TTL 3600s) and computes local overhead geometry offline.
+        v2.4.0 Human-CLI Allowlisted Keyless ISS (NORAD 25544) Orbital Pass Feed.
+        Tries fast official ARISS/NASA TLE (`live.ariss.org`), then `api.wheretheiss.at`,
+        then `celestrak.org` (TTL 3600s, 5s timeout) and computes local pass geometry offline.
         """
-        tle_txt, err, cached = self._get_cached_http(
-            "https://celestrak.org/NORAD/elements/gp.php?CATNR=25544&FORMAT=tle",
-            as_json=False,
-            ttl=3600,
-            fresh=fresh,
+        mirrors = (
+            ("live.ariss.org", "https://live.ariss.org/iss.txt"),
+            ("api.wheretheiss.at", "https://api.wheretheiss.at/v1/satellites/25544/tles?format=text"),
+            ("celestrak.org", "https://celestrak.org/NORAD/elements/gp.php?CATNR=25544&FORMAT=tle"),
         )
+        tle_txt: Any = None
+        last_err: Optional[str] = None
+        used_source = "live.ariss.org"
+        cached_flag = False
+        for src_name, url in mirrors:
+            data, err, cached = self._get_cached_http(url, as_json=False, ttl=3600, timeout=5, tries=1, fresh=fresh)
+            if data and "1 25544" in str(data) and "2 25544" in str(data):
+                tle_txt = data
+                used_source = src_name
+                cached_flag = cached
+                break
+            last_err = err or f"{src_name} invalid TLE"
         if not tle_txt:
-            return {"status": "error", "error": err or "celestrak TLE unavailable"}
+            return {"status": "error", "error": last_err or "ISS TLE mirrors unavailable"}
         loc = cfg["location"]
         res = compute_iss_pass_from_tle(str(tle_txt), float(loc["lat"]), float(loc["lon"]), now_utc=now_utc)
-        res["cached"] = cached
-        res["source"] = "celestrak.org"
+        res["cached"] = cached_flag
+        res["source"] = used_source
         return res
 
     def _fetch_weather(self, cfg: Dict[str, Any], fresh: bool) -> Dict[str, Any]:
@@ -1594,10 +1613,11 @@ class GnosticGrimoireEngine:
         xray = snap["cosmic"].get("xray", {})
         sch = snap["cosmic"].get("schumann", {})
         usgs = snap["earth"].get("usgs", {})
+        gdacs = snap["earth"].get("gdacs", {})
         thermal = snap["earth"].get("thermal", {})
         iss = (snap.get("orbital") or {}).get("iss", {})
         wx = snap["local"].get("weather", {})
-        if any(d.get("status") == "ok" for d in (kp, wind, usgs, wx, sch, thermal, iss)):
+        if any(d.get("status") == "ok" for d in (kp, wind, usgs, gdacs, wx, sch, thermal, iss)):
             lines.append("\n── ☀️ COSMIC · 🌍 EARTH · 🛰️ ORBITAL · 🌊 LOCAL TELEMETRY ────────────")
             if kp.get("status") == "ok":
                 lines.append(f"  Kp {kp['kp']:.1f} ({kp['label']}) · Wind {fnum(wind.get('speed'), '.0f')} km/s · Bz {fnum(mag.get('bz'), '+.1f')} nT · X-ray {xray.get('cls', '—')}")
@@ -1607,6 +1627,13 @@ class GnosticGrimoireEngine:
                 lines.append(
                     f"  USGS M4.5+ (7d): {usgs['count']} events · max M{usgs['max_mag']:.1f} · "
                     f"shallow {usgs['shallow_sig']} · GR b={usgs.get('b_value') or 'n<30'} · M_eq={usgs['m_equiv']}"
+                )
+            if gdacs.get("status") == "ok":
+                gc = gdacs.get("counts") or {}
+                top_n = gdacs.get("notable") or []
+                not_txt = f" · top: {top_n[0]['level']} {top_n[0]['type']} ({str(top_n[0]['name'])[:32]})" if top_n else ""
+                lines.append(
+                    f"  GDACS (7d): Red {gc.get('Red', 0)} · Orange {gc.get('Orange', 0)} · Green {gc.get('Green', 0)}{not_txt}"
                 )
             if thermal.get("status") == "ok":
                 firms_part = f" · FIRMS 24h={thermal['firms_hotspots_24h']}" if thermal.get("firms_hotspots_24h") is not None else ""
@@ -1620,7 +1647,7 @@ class GnosticGrimoireEngine:
                 np_txt = f" · next pass {str(np_info.get('rise_utc', ''))[:16]}Z (max {np_info.get('max_alt_deg')}°)" if np_info.get("rise_utc") else ""
                 vis_lbl = "ABOVE HORIZON" if iss.get("above_horizon") else "below"
                 lines.append(
-                    f"  🛰️ CelesTrak ISS: sub ({fnum(iss.get('sublat_deg'))}°, {fnum(iss.get('sublon_deg'))}°) · "
+                    f"  🛰️ Orbital ISS ({iss.get('source', 'live.ariss.org')}): sub ({fnum(iss.get('sublat_deg'))}°, {fnum(iss.get('sublon_deg'))}°) · "
                     f"alt {fnum(iss.get('alt_deg'))}° {iss.get('az_compass', '')} ({vis_lbl}) · "
                     f"period {fnum(iss.get('period_min'))}m{np_txt}"
                 )

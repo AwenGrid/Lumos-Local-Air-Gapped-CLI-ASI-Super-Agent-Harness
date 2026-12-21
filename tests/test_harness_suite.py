@@ -1636,7 +1636,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             snap["orbital"]["iss"] = iss
             rep = eng.format_report(snap)
             self.assertIn("Thermal (eonet_keyless): 12 open wildfires", rep)
-            self.assertIn("CelesTrak ISS:", rep)
+            self.assertIn("Orbital ISS (", rep)
 
     def test_71_v24_untrusted_tool_output_fence_and_exploration_ledger(self):
         from lumos_harness.cognitive_relay import AutoExplorationLedger, build_untrusted_tool_frame
