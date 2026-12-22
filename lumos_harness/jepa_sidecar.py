@@ -259,7 +259,7 @@ class JEPASidecarEngine:
         np.savez_compressed(self.weights_path, W_enc=self.W_enc, W_dec=self.W_dec)
         sha = hashlib.sha256(self.weights_path.read_bytes()).hexdigest()
         manifest = {
-            "version": "2.6.0",
+            "version": "2.6.1",
             "dim": self.dim,
             "bottleneck_dim": self.bottleneck_dim,
             "trained": self.trained,
@@ -772,7 +772,7 @@ class JEPASidecarEngine:
             self.memory_buffer_meta = dict(memory_buffer_meta)
         q_list = [round(float(x), 10) for x in self.session_q_s3]
         body = {
-            "version": "2.6.0",
+            "version": "2.6.1",
             "q_s3": q_list,
             "step_count": int(self.session_step_count),
             "context_ref": self.context_ref,
@@ -967,7 +967,7 @@ class JEPASidecarEngine:
     def status(self) -> Dict[str, Any]:
         return {
             "ok": True,
-            "version": "2.6.0",
+            "version": "2.6.1",
             "device": "cpu_0mb_vram",
             "local_files_only": True,
             "network_calls": 0,

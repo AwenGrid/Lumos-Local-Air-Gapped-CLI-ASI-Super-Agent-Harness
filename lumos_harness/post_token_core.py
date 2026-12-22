@@ -1,5 +1,5 @@
 """
-post_token_core.py — v2.6.0 Geometry-First Post-Token Cognitive Engine (M1–M5 & Triadic Gnostic OS).
+post_token_core.py — v2.6.1 Geometry-First Post-Token Cognitive Engine (M1–M5 & Triadic Gnostic OS).
 
 Inverts the traditional token-first LLM loop so query parsing, multi-hop latent traversal,
 Obsidian 2-hop graph linking, contradiction auditing, state evolution, and extractive synthesis
@@ -246,7 +246,7 @@ class PostTokenState:
     def to_dict(self) -> Dict[str, Any]:
         return {
             "ok": True,
-            "version": "2.6.0",
+            "version": "2.6.1",
             "mode": "post_token_m1_m5_direct",
             "tokens_generated": self.tokens_generated,
             "vram_used_mb": self.vram_used_mb,
@@ -267,7 +267,7 @@ class PostTokenState:
 
 class PostTokenCognitiveCore:
     """
-    v2.6.0 Five-Stage `M1–M5` Post-Token Cognitive Engine & Triadic Gnostic OS.
+    v2.6.1 Five-Stage `M1–M5` Post-Token Cognitive Engine & Triadic Gnostic OS.
     Composes `jepa_sidecar.py`, `memory_bridge.py`, `obsidian_vault.py`, `ure_vm.py`,
     `hardware.py`, and `phase5_crypto.py` with zero duplicated crypto/VM kernels.
     """
@@ -706,9 +706,9 @@ class PostTokenCognitiveCore:
     def format_direct_report(state: PostTokenState, failover_banner: bool = False) -> str:
         """Renders a clean, human-readable, citation-locked Post-Token Cognitive Synthesis (`0` LLM tokens)."""
         hdr = (
-            "[AUTO-FAILOVER -> POST-TOKEN DIRECT ENGINE v2.6.0 (LLMs unloaded | 0 tokens | 0 MB VRAM)]"
+            "[AUTO-FAILOVER -> POST-TOKEN DIRECT ENGINE v2.6.1 (LLMs unloaded | 0 tokens | 0 MB VRAM)]"
             if failover_banner
-            else "[POST-TOKEN DIRECT COGNITION v2.6.0 | 0 LLM Tokens | 0 MB VRAM | 0 Network Calls]"
+            else "[POST-TOKEN DIRECT COGNITION v2.6.1 | 0 LLM Tokens | 0 MB VRAM | 0 Network Calls]"
         )
         m1 = state.m1_ur412
         m2 = state.m2_cayley_s3

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Main CLI Entry Point for the Awen Grid Lumos ASI All-Purpose Super-Agent Harness (v2.6.0).
+Main CLI Entry Point for the Awen Grid Lumos ASI All-Purpose Super-Agent Harness (v2.6.1).
 
 Usage:
   py -3.11 scripts/launch_lumos.py --load bonsai --dual-gpu --morning --pocket-sync
@@ -30,7 +30,7 @@ from lumos_harness.config import HarnessConfig
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Launch the Awen Grid Lumos ASI Super-Agent Harness (v2.6.0 — Post-Token M1-M5 Core, Cayley-JEPA S3 & 6+4+4 Library).")
+    parser = argparse.ArgumentParser(description="Launch the Awen Grid Lumos ASI Super-Agent Harness (v2.6.1 — Post-Token M1-M5 Core, Cayley-JEPA S3 & 6+4+4 Library).")
     parser.add_argument("--config", type=str, default=None, help="Optional custom swarm_config.json path.")
     parser.add_argument("--cmd", type=str, default=None, help="Run a single non-interactive command and exit.")
     parser.add_argument("--load", type=str, default=None, help="One-command startup: auto-start LM Studio & load profile (e.g. bonsai, gemma4_12b, code_security).")
@@ -44,7 +44,7 @@ def main() -> int:
     parser.add_argument("--mcp", action="store_true", help="Run zero-network local stdio MCP server (JSON-RPC 2.0).")
     parser.add_argument("--compact-private", action="store_true", help="Distill Decision Cards, archive raw private turns, and compact FAISS.")
     parser.add_argument("--compact-profile", type=str, default="auto", help="Model profile for --compact-private distillation (auto|nano|code_security|fast_cli).")
-    parser.add_argument("--no-llm", action="store_true", help="Boot directly into v2.6.0 0-Token / 0-VRAM Post-Token Direct Mode (or offline --compact-private).")
+    parser.add_argument("--no-llm", action="store_true", help="Boot directly into v2.6.1 0-Token / 0-VRAM Post-Token Direct Mode (or offline --compact-private).")
     parser.add_argument("--sentinel", type=str, default=None, help="Optional local air-gapped JSON snapshot (NOAA/USGS/orbital).")
     parser.add_argument("--sentinel-dir", type=str, default=None, help="Optional local directory watched by mtime for fresh sentinel *.json snapshots.")
     parser.add_argument("--pocket-sync", action="store_true", help="Enable opt-in RFC 1918 private-LAN two-way sync endpoint for Lumos Pocket.")
