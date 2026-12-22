@@ -166,12 +166,12 @@ Inside `LUMOS_CLI [000/370 | chill]>`:
 
 ---
 
-## 15. Post-Token `M1–M5` Geometric Cognition, `/direct` Mode & Pocket LAN `/direct` (v2.6.0 / v2.6.1)
+## 15. Post-Token `M1–M5` Geometric Cognition, `/direct` Precision & Pocket LAN `/direct` (v2.6.0 – v2.6.2)
 
 - **Five-Stage `M1–M5` Cognitive Pipeline (`post_token_core.py`, `/direct [--dense] [--json] [--render] <q>`, `mode direct`, `--no-llm`):** Inverts the token-first loop so `M1` (`UR-412` Pendinium primes $p \equiv 1 \pmod{12}$ + Fermat $p = a^2 + b^2$ prime-chord quaternion + Dual-Gear cold/warm retrieval), `M2` (`SMQU` Cayley Rotor on $S^3$ + $120^\circ$ closure), `M3` (`jepa rollout` + Tri-Bank retrieval upstream of Legacy Quarantine + ARTEX tag-breakout sanitizer + Golay $G_{24}$ parity), `M4` (`URE-VM` 8-opcode step + Tick-360 singularity guard + `machinology_lagrangian`), and `M5` (`SPCS` Merkle + real NVML joules + single-use `PQI` mutating veto) execute with **`0` LLM tokens**, **`0 MB` extra VRAM**, and **`0` outbound network calls**.
 - **Triadic Gnostic OS & Seamless Auto-Failover:** Resonant Sentinel weaves citation-locked `[S1..S10]` answers via extractive geometric sentence scoring + 2-hop Obsidian BFS + explicit Contradiction Auditing, and normal chat automatically fails over to `/direct` whenever local LLMs are unloaded.
-- **v2.6.1 Pocket v1.6.0 LAN Bridge & Library Pack Exporter (`pocket_sync.py`, `scripts/export_mobile_pack.py`):** Exposes RFC 1918 + PSK-authenticated `POST /direct` on `--pocket-sync` (`:8765`) so Lumos Pocket v1.6.0 can query your PC's full multi-bank archive + 2-hop Obsidian graph at `0 MB` GPU VRAM, and adds `--mode library` / `--include-library` mobile `.sqlite` pack exports.
-- **Code Mode `v2.6` (`lumos.post_token_direct`), MCP `v2.6.1` (`post_token_direct`) & Security Gate S21 (`purple-team s21`):** Scales verification to **`21/21` Security Gates (S1–S21)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`82/82` Unit Tests**.
+- **v2.6.1 / v2.6.2 `/direct` Precision, `SentenceWeaver` Hygiene & Pocket LAN Bridge (`post_token_core.py`, `hybrid_fts.py`, `pocket_sync.py`, `scripts/export_mobile_pack.py`):** Two-tier `AND`-first quoted identifier FTS5 (`"E-O4c"`, `"S21"`, `"G24"`), upstream Obsidian title/body + 49-Theorem Codex `[S1]` injection, smart `359k` `library` fan-out cap (`< 1 s`), JSON/OCR/KaTeX/chunk-edge prose cleaning, RFC 1918 + PSK `POST /direct` `--pocket-sync` route, and `--mode library` / `--include-library` mobile pack exports.
+- **Code Mode `v2.6` (`lumos.post_token_direct`), MCP `v2.6.2` (`post_token_direct`) & Security Gate S21 (`purple-team s21`):** Scales verification to **`21/21` Security Gates (S1–S21)**, **`6/6` Production Gates (P1–P6)**, **`15/15` Monograph + Phase 5 Gates**, and **`83/83` Unit Tests**.
 
 ---
 
@@ -181,6 +181,6 @@ Inside `LUMOS_CLI [000/370 | chill]>`:
 # Full Security Gate (S1-S21) + Production Gate (P1-P6) + Monograph (9/9) & Phase 5 (6/6):
 python scripts/run_security_and_prod_gates.py
 
-# Full Automated Unit & Integration Suite (82/82):
+# Full Automated Unit & Integration Suite (83/83):
 python -m unittest discover -s tests -v
 ```

@@ -256,7 +256,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         from lumos_harness.mcp_server import LumosStdioMCPServer
         srv = LumosStdioMCPServer(self.cfg, use_fallback_encoder=True)
         init_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-        self.assertEqual(init_r["result"]["serverInfo"]["version"], "2.6.1")
+        self.assertEqual(init_r["result"]["serverInfo"]["version"], "2.6.2")
         list_r = srv.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         self.assertGreaterEqual(len(list_r["result"]["tools"]), 6)
         call_r = srv.handle_jsonrpc_message({
@@ -1037,9 +1037,9 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             s14 = run_security_gate_s14_fuzzer(app)
             self.assertTrue(s14["all_passed"], msg=json.dumps(s14, indent=2))
             self.assertEqual(s14["passed"], 6)
-            self.assertIn("v2.6.1", app.banner())
+            self.assertIn("v2.6.2", app.banner())
             help_txt = app.execute_command("help")
-            self.assertIn("Lumos ASI Harness v2.6.1", help_txt)
+            self.assertIn("Lumos ASI Harness v2.6.2", help_txt)
             self.assertIn("/lib", help_txt)
             self.assertIn("sync-pings", help_txt)
             self.assertIn("jepa", help_txt)
@@ -1412,7 +1412,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             self.assertTrue(s17["all_passed"], msg=json.dumps(s17, indent=2))
             self.assertEqual(s17["passed"], 4)
             bio_out = json.loads(app.execute_command("status --bio"))
-            self.assertEqual(bio_out["version"], "2.6.1")
+            self.assertEqual(bio_out["version"], "2.6.2")
             self.assertIn("machinology_lagrangian", bio_out)
             self.assertIn("sigma1_chaperone", bio_out)
             self.assertIn("jepa_sidecar", bio_out)
@@ -1525,7 +1525,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             })
             payload = json.loads(call_r["result"]["content"][0]["text"])
             self.assertTrue(payload["ok"])
-            self.assertEqual(payload["version"], "2.6.1")
+            self.assertEqual(payload["version"], "2.6.2")
             self.assertTrue(payload["local_files_only"])
         finally:
             srv.memory.close()
@@ -1539,7 +1539,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             self.assertTrue(s18["all_passed"], msg=json.dumps(s18, indent=2))
             self.assertEqual(s18["passed"], 4)
             jst = json.loads(app.execute_command("status --jepa"))
-            self.assertEqual(jst["version"], "2.6.1")
+            self.assertEqual(jst["version"], "2.6.2")
             self.assertEqual(jst["jepa_sidecar"]["device"], "cpu_0mb_vram")
             hint = json.loads(app.execute_command("jepa suggest-solver 1024 4.267"))
             self.assertTrue(hint["advisory_only"])
@@ -1674,7 +1674,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
             out_al = json.loads(app.execute_command("/auto --ledger"))
             self.assertTrue(out_al["ok"])
             st_al = json.loads(app.execute_command("status --auto-ledger"))
-            self.assertEqual(st_al["version"], "2.6.1")
+            self.assertEqual(st_al["version"], "2.6.2")
         finally:
             if app.memory.fts5:
                 app.memory.fts5.close()
@@ -1852,7 +1852,7 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
                 self.assertTrue(d["M2_smqu_cayley_s3"]["closure_ok"])
                 self.assertEqual(len(d["M5_spcs_provenance"]["spcs_merkle_root"]), 64)
                 rep = core.format_direct_report(st)
-                self.assertIn("POST-TOKEN DIRECT COGNITION v2.6.1", rep)
+                self.assertIn("POST-TOKEN DIRECT COGNITION v2.6.2", rep)
 
                 # Verify Gate S20-01 boot seal compatibility on restart!
                 jepa_reboot = JEPASidecarEngine(p / "jepa")
@@ -1867,15 +1867,15 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
         try:
             out_dir = app.execute_command("/direct Protocol E-O4c Hopfion L=0.99627")
-            self.assertIn("POST-TOKEN DIRECT COGNITION v2.6.1", out_dir)
+            self.assertIn("POST-TOKEN DIRECT COGNITION v2.6.2", out_dir)
             out_js = json.loads(app.execute_command("/direct --json Hopfion L=0.99627"))
-            self.assertEqual(out_js["version"], "2.6.1")
+            self.assertEqual(out_js["version"], "2.6.2")
             self.assertEqual(out_js["tokens_generated"], 0)
 
             # mode direct routes normal chat through 0-token Post-Token Core
             self.assertIn("direct", app.execute_command("mode direct"))
             chat_dir = app.execute_command("chat Hopfion manifold L=0.99627")
-            self.assertIn("POST-TOKEN DIRECT COGNITION v2.6.1", chat_dir)
+            self.assertIn("POST-TOKEN DIRECT COGNITION v2.6.2", chat_dir)
 
             # Code Mode v2.6 lumos.post_token_direct()
             cm_res = app.code_mode.execute_script(
@@ -1914,6 +1914,52 @@ class TestLumosHarnessEndToEnd(unittest.TestCase):
         finally:
             if app.memory.fts5:
                 app.memory.fts5.close()
+
+    def test_82_v262_direct_precision_eo4c_s1_and_sentence_weaver_hygiene(self):
+        from lumos_harness.hybrid_fts import build_fts5_precision_queries
+        from lumos_harness.post_token_core import PostTokenCognitiveCore, map_query_ur412
+
+        # 1. Quoted hyphenated/alphanumeric identifier AND-first FTS5 query builder
+        exprs = build_fts5_precision_queries("what is Protocol E-O4c?")
+        self.assertGreaterEqual(len(exprs), 1)
+        self.assertIn('"E-O4c"', exprs[0])
+        self.assertNotIn(" OR ", exprs[0])
+        self.assertNotIn('"what"', exprs[0].lower())
+        self.assertNotIn('"is"', exprs[0].lower())
+
+        # 2. Conversational stopwords stripped in M1 UR-412
+        m1 = map_query_ur412("what is Protocol E-O4c and how does it establish bounds?")
+        open_matches = {a["match"] for a in m1["anchors"] if a["tier"] == "open_vocab"}
+        for sw in ("what", "is", "how", "does", "protocol", "establish"):
+            self.assertNotIn(sw, open_matches)
+
+        # 3. SentenceWeaver filters JSON, raw OCR soup, repeated KaTeX & mid-word chunk prefixes
+        self.assertIsNone(PostTokenCognitiveCore._clean_prose_sentence('{"op": "file.write", "target": "sandbox/test.py", "lines": 42}'))
+        self.assertIsNone(PostTokenCognitiveCore._clean_prose_sentence(".31^592 .321424 99.104 // 0.00214 ^ 77.318 = 44.1209"))
+        cleaned_katex = PostTokenCognitiveCore._clean_prose_sentence(
+            "gn3D> = 0.9952), Preemptive Tick-360 FOLD executes in O(1)O(1)O(1) time complexity across quaternionic registers."
+        )
+        self.assertIsNotNone(cleaned_katex)
+        self.assertIn("O(1)", cleaned_katex)
+        self.assertNotIn("O(1)O(1)", cleaned_katex)
+        self.assertFalse(cleaned_katex.startswith("gn3D>"))
+
+        # 4. `/direct E-O4c` & `/direct what is Protocol E-O4c?` land Protocol E-O4c (`1.507e-23`, `NULL_HELD`) at [S1]
+        app = LumosHarnessApp(self.cfg, use_fallback_encoder=True)
+        try:
+            for q in ("E-O4c", "what is Protocol E-O4c?"):
+                js = json.loads(app.execute_command(f"/direct --json {q}"))
+                self.assertTrue(js["ok"])
+                cites = js["resonant_sentinel"]["citations"]
+                pts = js["resonant_sentinel"]["synthesized_points"]
+                self.assertGreaterEqual(len(cites), 1)
+                self.assertGreaterEqual(len(pts), 1)
+                self.assertEqual(cites[0]["cite"], "S1")
+                self.assertIn("E-O4c", cites[0]["preview"])
+                top_blob = " ".join(p["sentence"] for p in pts[:2])
+                self.assertTrue("1.507e-23" in top_blob or "E-O4c" in top_blob, msg=top_blob)
+        finally:
+            app.memory.close()
 
 
 if __name__ == "__main__":

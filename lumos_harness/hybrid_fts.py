@@ -21,11 +21,48 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
 TOKEN_RE = re.compile(r"[A-Za-z0-9_.\-]+")
+IDENTIFIER_TOKEN_RE = re.compile(r"(?:[-_.]|\d)")
 STOPWORDS = {
-    "the", "and", "for", "that", "this", "with", "from", "have", "what", "when",
-    "where", "which", "about", "into", "your", "they", "them", "been", "were",
-    "would", "could", "should", "there", "their", "just", "like", "then", "than",
+    "the", "and", "for", "that", "this", "with", "from", "have", "has", "had",
+    "what", "whats", "when", "where", "which", "who", "whom", "whose", "why", "how",
+    "about", "into", "your", "they", "them", "been", "were", "was", "are", "is",
+    "be", "being", "do", "does", "did", "can", "will", "would", "could", "should",
+    "there", "their", "just", "like", "then", "than", "also", "only", "more", "some",
+    "such", "in", "on", "to", "of", "at", "by", "or", "an", "as", "it", "we", "so",
+    "up", "if", "no", "my", "me", "our", "explain", "describe", "tell", "define",
+    "show", "give", "please", "hey", "hello",
 }
+
+
+def _extract_fts5_tokens(raw_query: str, max_terms: int = 12) -> Tuple[List[str], List[str]]:
+    """
+    Extracts symbol-safe tokens and separates high-specificity identifier tokens
+    (containing `-`, `_`, `.`, or digits, such as `E-O4c`, `S21`, `G24`, `0.99627`, `US11354666B1`).
+    """
+    raw_tokens = TOKEN_RE.findall(raw_query or "")
+    all_cleaned: List[str] = []
+    id_cleaned: List[str] = []
+    seen: set[str] = set()
+    for tok in raw_tokens:
+        t = tok.strip(".-_")
+        if len(t) < 2:
+            continue
+        low = t.lower()
+        is_ident = bool(IDENTIFIER_TOKEN_RE.search(t))
+        if (not is_ident and low in STOPWORDS) or low in seen:
+            continue
+        seen.add(low)
+        safe_tok = t.replace('"', '""')
+        quoted = f'"{safe_tok}"'
+        all_cleaned.append(quoted)
+        if is_ident:
+            id_cleaned.append(quoted)
+        if len(all_cleaned) >= max_terms:
+            break
+    if not all_cleaned:
+        fallback = [t.strip(".-_").replace('"', '""') for t in raw_tokens if t.strip(".-_")]
+        all_cleaned = [f'"{t}"' for t in fallback[:4]]
+    return (all_cleaned, id_cleaned)
 
 
 def sanitize_fts5_query(raw_query: str, max_terms: int = 12) -> str:
@@ -33,27 +70,38 @@ def sanitize_fts5_query(raw_query: str, max_terms: int = 12) -> str:
     Converts arbitrary user prose/math/symbols into a safe FTS5 MATCH expression.
     Quotes every token so hyphens, dots, colons, and operators never cause FTS syntax errors.
     """
-    raw_tokens = TOKEN_RE.findall(raw_query or "")
-    cleaned: List[str] = []
-    seen = set()
-    for tok in raw_tokens:
-        t = tok.strip(".-_")
-        if len(t) < 2:
-            continue
-        low = t.lower()
-        if low in STOPWORDS or low in seen:
-            continue
-        seen.add(low)
-        # Escape any stray double quotes (TOKEN_RE already excludes them)
-        safe_tok = t.replace('"', '""')
-        cleaned.append(f'"{safe_tok}"')
-        if len(cleaned) >= max_terms:
-            break
-    if not cleaned:
-        # Fallback to any 1-char+ alphanumeric token if all were stopwords
-        fallback = [t.strip(".-_") for t in raw_tokens if t.strip(".-_")]
-        cleaned = [f'"{t}"' for t in fallback[:4]]
+    cleaned, _ = _extract_fts5_tokens(raw_query, max_terms=max_terms)
     return " OR ".join(cleaned)
+
+
+def build_fts5_precision_queries(raw_query: str, max_terms: int = 12) -> List[str]:
+    """
+    v2.6.2 Two-Tier Precision FTS5 Query Builder:
+      - Tier 1 (Exact Identifier / Conjunctive `AND`):
+          If query contains hyphenated or alphanumeric identifiers (`E-O4c`, `S21`, `G24`, `1.507e-23`),
+          requires those exact quoted phrases via `AND` first so broad words (`Protocol`) never
+          flood 531k rows or split hyphenated codes into single-letter `"E"` noise.
+      - Tier 2 (Broad `OR` fallback):
+          Standard disjunctive `OR` query used only if Tier 1 yields fewer than required hits.
+    """
+    all_toks, id_toks = _extract_fts5_tokens(raw_query, max_terms=max_terms)
+    if not all_toks:
+        return []
+    exprs: List[str] = []
+    if id_toks:
+        id_and = " AND ".join(id_toks[:5])
+        exprs.append(id_and)
+        if len(all_toks) <= 4 and len(all_toks) > len(id_toks):
+            full_and = " AND ".join(all_toks)
+            if full_and not in exprs:
+                exprs.insert(0, full_and)
+    elif 2 <= len(all_toks) <= 5:
+        exprs.append(" AND ".join(all_toks))
+
+    or_expr = " OR ".join(all_toks)
+    if or_expr not in exprs:
+        exprs.append(or_expr)
+    return exprs
 
 
 class SQLiteFTS5Index:
@@ -231,36 +279,78 @@ class SQLiteFTS5Index:
             self._conn.commit()
 
     def search_bm25(self, query: str, sector: Optional[str] = None, top_k: int = 15) -> List[Dict[str, Any]]:
-        """Executes BM25 lexical search with symbol-safe FTS5 query sanitization."""
-        fts_expr = sanitize_fts5_query(query)
-        if not fts_expr:
+        """
+        Executes BM25 lexical search with v2.6.2 two-tier (`AND`-first identifier precision -> `OR` fallback)
+        and fast indexed pre-filtering so unindexed `sector = ?` checks never stall across 531k+ rows.
+        """
+        exprs = build_fts5_precision_queries(query)
+        if not exprs:
             return []
+        cap = max(1, int(top_k))
+        collected: List[Tuple[Any, ...]] = []
+        seen_row_keys: set[Tuple[str, int]] = set()
+        min_desired = min(cap, 3)
+
         with self._lock:
-            try:
-                if sector and sector != "all":
-                    rows = self._conn.execute(
-                        """
-                        SELECT sector, ledger_idx, text, meta_json, bm25(memory_fts) AS rank_score
-                        FROM memory_fts
-                        WHERE memory_fts MATCH ? AND sector = ?
-                        ORDER BY rank_score ASC
-                        LIMIT ?
-                        """,
-                        (fts_expr, sector, top_k),
-                    ).fetchall()
-                else:
-                    rows = self._conn.execute(
-                        """
-                        SELECT sector, ledger_idx, text, meta_json, bm25(memory_fts) AS rank_score
-                        FROM memory_fts
-                        WHERE memory_fts MATCH ?
-                        ORDER BY rank_score ASC
-                        LIMIT ?
-                        """,
-                        (fts_expr, top_k),
-                    ).fetchall()
-            except sqlite3.OperationalError:
-                return []
+            for tier_idx, fts_expr in enumerate(exprs):
+                need = cap - len(collected)
+                if need <= 0:
+                    break
+                try:
+                    if sector and sector != "all":
+                        # Fast path on large multi-sector FTS5 tables: pull top global BM25 hits via FTS index first
+                        fast_lim = max(cap * 10, 80)
+                        global_rows = self._conn.execute(
+                            """
+                            SELECT sector, ledger_idx, text, meta_json, bm25(memory_fts) AS rank_score
+                            FROM memory_fts
+                            WHERE memory_fts MATCH ?
+                            ORDER BY rank_score ASC
+                            LIMIT ?
+                            """,
+                            (fts_expr, fast_lim),
+                        ).fetchall()
+                        sec_rows = [r for r in global_rows if r[0] == sector]
+                        # Only run sector-filtered scan if global top-80 saturated without enough hits for this sector
+                        # AND expression is selective (tier 0 `AND`), avoiding 46s `OR` full-table scans on 1.42 GB!
+                        if len(sec_rows) < min_desired and len(global_rows) == fast_lim and (" OR " not in fts_expr):
+                            sec_rows = self._conn.execute(
+                                """
+                                SELECT sector, ledger_idx, text, meta_json, bm25(memory_fts) AS rank_score
+                                FROM memory_fts
+                                WHERE memory_fts MATCH ? AND sector = ?
+                                ORDER BY rank_score ASC
+                                LIMIT ?
+                                """,
+                                (fts_expr, sector, cap),
+                            ).fetchall()
+                        rows = sec_rows
+                    else:
+                        rows = self._conn.execute(
+                            """
+                            SELECT sector, ledger_idx, text, meta_json, bm25(memory_fts) AS rank_score
+                            FROM memory_fts
+                            WHERE memory_fts MATCH ?
+                            ORDER BY rank_score ASC
+                            LIMIT ?
+                            """,
+                            (fts_expr, cap),
+                        ).fetchall()
+                except sqlite3.OperationalError:
+                    continue
+
+                for r in rows:
+                    rk = (str(r[0]), int(r[1]))
+                    if rk not in seen_row_keys:
+                        seen_row_keys.add(rk)
+                        collected.append(r)
+                        if len(collected) >= cap:
+                            break
+                # If precision tier (`AND`) already found exact hits, don't dilute with noisy `OR` hits!
+                if tier_idx == 0 and len(collected) >= min_desired:
+                    break
+
+        rows = collected
 
         results: List[Dict[str, Any]] = []
         for sec, lidx, txt, mjson, rscore in rows:

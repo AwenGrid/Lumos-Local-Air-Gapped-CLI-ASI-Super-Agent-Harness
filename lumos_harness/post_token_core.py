@@ -1,5 +1,5 @@
 """
-post_token_core.py — v2.6.1 Geometry-First Post-Token Cognitive Engine (M1–M5 & Triadic Gnostic OS).
+post_token_core.py — v2.6.2 Geometry-First Post-Token Cognitive Engine (M1–M5 & Triadic Gnostic OS).
 
 Inverts the traditional token-first LLM loop so query parsing, multi-hop latent traversal,
 Obsidian 2-hop graph linking, contradiction auditing, state evolution, and extractive synthesis
@@ -32,6 +32,7 @@ import math
 import re
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -131,11 +132,30 @@ _COMPILED_CONCEPTS: Tuple[Tuple[int, str, re.Pattern[str]], ...] = tuple(
 )
 
 _STOPWORDS = frozenset({
-    "the", "and", "for", "with", "that", "this", "from", "what", "when", "where",
-    "which", "how", "does", "about", "into", "over", "under", "between", "have",
-    "has", "had", "were", "was", "are", "our", "your", "their", "they", "them",
+    "the", "and", "for", "with", "that", "this", "from", "what", "whats", "when", "where",
+    "which", "who", "whom", "whose", "why", "how", "does", "do", "did", "is", "are", "am",
+    "be", "been", "being", "about", "into", "over", "under", "between", "have",
+    "has", "had", "were", "was", "our", "your", "their", "they", "them",
     "then", "than", "also", "only", "just", "more", "some", "such", "can", "will",
+    "would", "could", "should", "explain", "describe", "tell", "define", "show", "give",
+    "please", "hey", "hello", "lumos", "tesla", "establish", "establishes", "established",
+    "alongside", "protocol", "protocols", "mean", "means", "meaning", "summary", "check",
+    "in", "on", "to", "of", "at", "by", "or", "an", "as", "it", "we", "so", "up", "if",
 })
+
+_IDENTIFIER_RE = re.compile(r"(?:[-_.]|\d)")
+_JSON_OR_CODE_PREFIX_RE = re.compile(
+    r"^\s*(?:\{|\[?\s*\{\"|\"op\"\s*:|\"tool\"|def\s+\w+|class\s+\w+|import\s+\w+|from\s+\w+\s+import|return\s+|self\.|>>>|Traceback|File\s+\")",
+    re.IGNORECASE,
+)
+_CODE_NOISE_SUBSTR_RE = re.compile(
+    r"(?:\"op\"\s*:|\"tool_call\"|\"arguments\"\s*:|</?parameter>|def\s+_[a-z0-9_]+\s*\(|self\._[a-z0-9_]+)",
+    re.IGNORECASE,
+)
+_GLUED_KATEX_DUP_RE = re.compile(r"([A-Za-z]\([A-Za-z0-9^_+\-*/,\s]{1,12}\))(?:\s*\1){1,}")
+_WORD_DUP_RE = re.compile(r"\b([A-Za-z0-9_^+\-]{2,18})(?:\s+\1){2,}\b")
+_LEADING_MIDWORD_CHUNK_RE = re.compile(r"^[^A-Z\[\"'(0-9]{1,28}(?=[A-Z\[])")
+_MIDWORD_FRAG_PREFIX_RE = re.compile(r"^[a-z][A-Za-z0-9_^<>=\s.+\-]{0,28}[>)}\],;:]+\s+(?=[A-Z\[])")
 
 
 def fermat_two_squares(p: int) -> Tuple[int, int]:
@@ -175,14 +195,20 @@ def map_query_ur412(query: str, max_open_anchors: int = 10) -> Dict[str, Any]:
                 "tier": "canonical",
             })
 
-    raw_toks = re.findall(r"[A-Za-z0-9_.\-/]{3,40}", text.lower())
+    raw_toks = re.findall(r"[A-Za-z0-9_.\-/]{2,40}", text.lower())
     open_added = 0
     for tok in raw_toks:
         if open_added >= max_open_anchors:
             break
-        if tok in _STOPWORDS or tok.isdigit() and len(tok) < 3:
+        clean_tok = tok.strip(".-_/")
+        if len(clean_tok) < 2:
             continue
-        digest = hashlib.blake2b(tok.encode("utf-8"), digest_size=8).digest()
+        is_ident = bool(_IDENTIFIER_RE.search(clean_tok))
+        if len(clean_tok) < 3 and not is_ident:
+            continue
+        if (not is_ident and clean_tok in _STOPWORDS) or (clean_tok.isdigit() and len(clean_tok) < 3):
+            continue
+        digest = hashlib.blake2b(clean_tok.encode("utf-8"), digest_size=8).digest()
         slot_idx = 100 + (int.from_bytes(digest, "little") % 312)
         if slot_idx in seen_slots:
             continue
@@ -191,8 +217,8 @@ def map_query_ur412(query: str, max_open_anchors: int = 10) -> Dict[str, Any]:
         a, b = fermat_two_squares(p)
         anchors.append({
             "slot": slot_idx,
-            "symbol": f"UR_{slot_idx:03d}:{tok[:24]}",
-            "match": tok[:24],
+            "symbol": f"UR_{slot_idx:03d}:{clean_tok[:24]}",
+            "match": clean_tok[:24],
             "prime_p": p,
             "fermat_ab": [a, b],
             "tier": "open_vocab",
@@ -246,7 +272,7 @@ class PostTokenState:
     def to_dict(self) -> Dict[str, Any]:
         return {
             "ok": True,
-            "version": "2.6.1",
+            "version": "2.6.2",
             "mode": "post_token_m1_m5_direct",
             "tokens_generated": self.tokens_generated,
             "vram_used_mb": self.vram_used_mb,
@@ -267,7 +293,7 @@ class PostTokenState:
 
 class PostTokenCognitiveCore:
     """
-    v2.6.1 Five-Stage `M1–M5` Post-Token Cognitive Engine & Triadic Gnostic OS.
+    v2.6.2 Five-Stage `M1–M5` Post-Token Cognitive Engine & Triadic Gnostic OS.
     Composes `jepa_sidecar.py`, `memory_bridge.py`, `obsidian_vault.py`, `ure_vm.py`,
     `hardware.py`, and `phase5_crypto.py` with zero duplicated crypto/VM kernels.
     """
@@ -289,6 +315,127 @@ class PostTokenCognitiveCore:
         self.hw = hw
         self.chaperone = chaperone
         self.grimoire = grimoire
+        self._codex_cache: Optional[List[Dict[str, Any]]] = None
+
+    def _load_codex_theorems(self) -> List[Dict[str, Any]]:
+        if self._codex_cache is not None:
+            return self._codex_cache
+        candidates = []
+        base_dir = getattr(self.memory, "base_dir", None)
+        if base_dir is not None:
+            candidates.append(Path(base_dir).resolve().parent / "data" / "codex_theorems.json")
+        candidates.append(Path(__file__).resolve().parent.parent / "data" / "codex_theorems.json")
+        for cp in candidates:
+            if cp.exists():
+                try:
+                    data = json.loads(cp.read_text(encoding="utf-8"))
+                    if isinstance(data, list):
+                        self._codex_cache = data
+                        return self._codex_cache
+                except Exception:
+                    pass
+        self._codex_cache = []
+        return self._codex_cache
+
+    def _collect_obsidian_and_codex_priority_hits(
+        self,
+        query: str,
+        ur412: Dict[str, Any],
+        is_admin: bool,
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], bool]:
+        """
+        v2.6.2 Ticket #2:
+          Searches Obsidian vaults (`knowledge_vault` + admin `private_vault`) and the 49-Theorem Codex
+          UPSTREAM of `M3` so exact title/protocol notes (e.g. `Protocol E-O4c`) inject their clean
+          body paragraphs directly into the `[S1..Sn]` candidate pool.
+        """
+        priority_hits: List[Dict[str, Any]] = []
+        v_hits: List[Dict[str, Any]] = []
+        has_exact_title = False
+        q_low = (query or "").strip().lower()
+        q_focus_terms = [
+            t.strip(".-_/")
+            for t in re.findall(r"[a-z0-9_.\-]{2,40}", q_low)
+            if t.strip(".-_/") not in _STOPWORDS and (len(t.strip(".-_/")) >= 3 or bool(_IDENTIFIER_RE.search(t)))
+        ]
+        id_terms = [t for t in q_focus_terms if _IDENTIFIER_RE.search(t)]
+
+        # 1. Obsidian Vault Title & Body Injection
+        if self.vaults is not None:
+            try:
+                v_scope = "both" if is_admin else "knowledge"
+                v_hits = self.vaults.search(query, vault=v_scope, limit=3).get("hits", [])
+                for vh in v_hits[:2]:
+                    v_name = str(vh.get("vault", "knowledge"))
+                    n_path = str(vh.get("note_path", ""))
+                    v_title = str(vh.get("title") or n_path)
+                    low_title = v_title.lower()
+                    title_hits = sum(1 for t in q_focus_terms if t in low_title)
+                    id_in_title = any(t in low_title for t in id_terms)
+                    is_strong_title = (id_in_title if id_terms else False) or (
+                        bool(q_focus_terms) and not id_terms and title_hits >= max(1, min(2, len(q_focus_terms)))
+                    )
+                    if not is_strong_title:
+                        continue
+                    has_exact_title = True
+                    note_res = self.vaults.read_note(v_name, n_path, max_chars=4500)
+                    body = str(note_res.get("body", "") or vh.get("excerpt", ""))
+                    paras: List[str] = []
+                    for block in re.split(r"\n\s*\n", body):
+                        lines = [
+                            ln.strip().lstrip("#*- ").strip()
+                            for ln in block.splitlines()
+                            if ln.strip()
+                            and not ln.strip().startswith(("|", "```", "---", "Linked Concepts:"))
+                            and ln.count("|") < 3
+                        ]
+                        merged = re.sub(r"\s+", " ", " ".join(lines)).replace("**", "").strip()
+                        if len(merged) >= 45:
+                            paras.append(merged)
+                        if len(paras) >= 3:
+                            break
+                    for p_idx, para in enumerate(paras[:3]):
+                        priority_hits.append({
+                            "sector": "knowledge" if v_name == "knowledge" else "private",
+                            "index": f"vault:{n_path}#{p_idx}",
+                            "text": f"[VAULT:{v_title}] {para}",
+                            "metadata": {"source": n_path, "vault": v_name, "title": v_title},
+                            "score": 1.25 - 0.04 * p_idx,
+                            "title_matched": is_strong_title,
+                        })
+            except Exception:
+                pass
+
+        # 2. 49-Theorem Awen Grid Mathematical Codex Fast-Lookup (< 0.2 ms, 0 tokens)
+        if q_focus_terms:
+            for thm in self._load_codex_theorems():
+                t_name = str(thm.get("name", ""))
+                t_eq = str(thm.get("equation", ""))
+                t_sig = str(thm.get("significance", ""))
+                t_val = str(thm.get("validation", ""))
+                low_name = t_name.lower()
+                low_blob = f"{low_name} {t_eq.lower()} {t_sig.lower()}"
+                id_hit = any(t in low_blob for t in id_terms) if id_terms else False
+                name_overlap = sum(1 for t in q_focus_terms if t in low_name)
+                if id_hit or (name_overlap >= 2) or (len(q_focus_terms) == 1 and name_overlap == 1 and len(q_focus_terms[0]) >= 5):
+                    has_exact_title = True
+                    t_idx = thm.get("index", "?")
+                    codex_txt = (
+                        f"[CODEX #{t_idx}: {t_name}] {t_name} establishes {t_eq}. "
+                        f"{t_sig} {t_val}".strip()
+                    )
+                    priority_hits.append({
+                        "sector": "knowledge",
+                        "index": f"codex:{t_idx}",
+                        "text": codex_txt,
+                        "metadata": {"source": "codex_theorems.json", "theorem_index": t_idx, "title": t_name},
+                        "score": 1.30 if id_hit else 1.15,
+                        "title_matched": True,
+                    })
+                    if len(priority_hits) >= 5:
+                        break
+
+        return (priority_hits, v_hits, has_exact_title)
 
     @staticmethod
     def verify_triadic_120_closure() -> Dict[str, Any]:
@@ -350,11 +497,14 @@ class PostTokenCognitiveCore:
         query: str,
         caller_role: str = "admin",
         force_dense: bool = False,
+        has_exact_priority_hit: bool = False,
     ) -> Tuple[str, List[Dict[str, Any]]]:
         """
-        Dual-Gear M1/M3 Retrieval:
+        Dual-Gear M1/M3 Retrieval (v2.6.2):
           - `warm_hybrid_rrf`: full 1024d FP16 FAISS + FTS5 RRF when encoder is warm or `force_dense=True`.
-          - `instant_fts5_latent`: sub-140ms SQLite FTS5 BM25 + deterministic 1024d scoring when cold / `--no-llm`.
+          - `instant_fts5_latent`: sub-400ms SQLite FTS5 BM25 (`AND`-first precision) + deterministic 1024d scoring.
+          - Caps `library` (359k+ chunks) dense fan-out automatically when `knowledge`/Vault/Codex already has an
+            exact title/identifier match and `--dense` was not explicitly requested (preventing 46s library scans).
         """
         is_admin = (caller_role or "user").strip().lower() == "admin"
         enc_warm = (
@@ -363,8 +513,8 @@ class PostTokenCognitiveCore:
             or bool(force_dense)
         )
         fts = getattr(self.memory, "fts5", None)
-        sectors = ["shared", "knowledge", "library"] + (["private"] if is_admin else [])
-        per_sec = {"shared": 6, "knowledge": 4, "library": 4, "private": 3}
+        sectors = ["knowledge", "shared", "library"] + (["private"] if is_admin else [])
+        per_sec = {"shared": 6, "knowledge": 5, "library": 4, "private": 3}
 
         raw_hits: List[Dict[str, Any]] = []
         gear = "warm_hybrid_rrf" if enc_warm else "instant_fts5_latent"
@@ -373,11 +523,17 @@ class PostTokenCognitiveCore:
             if sec not in getattr(self.memory, "ledgers", {}):
                 continue
             k = per_sec.get(sec, 4)
+            # v2.6.2 Ticket #4: Skip 359k dense `library` scan unless `--dense` forced, when exact title/knowledge hit exists
+            skip_dense_lib = (
+                sec == "library"
+                and not force_dense
+                and (has_exact_priority_hit or len(raw_hits) >= 6)
+            )
             try:
-                if enc_warm and hasattr(self.memory, "hybrid_search"):
+                if enc_warm and not skip_dense_lib and hasattr(self.memory, "hybrid_search"):
                     hits = self.memory.hybrid_search(query, sector=sec, top_k=k)
                 elif fts is not None and hasattr(fts, "search_bm25"):
-                    hits = fts.search_bm25(query, sector=sec, top_k=k)
+                    hits = fts.search_bm25(query, sector=sec, top_k=2 if skip_dense_lib else k)
                 else:
                     hits = []
                 for h in hits:
@@ -389,7 +545,7 @@ class PostTokenCognitiveCore:
 
         # Fallback scan over tiny in-memory ledgers (e.g. unit-test fixtures with < 200 entries and FTS disabled)
         if not raw_hits:
-            q_terms = [t for t in re.findall(r"[a-z0-9_.\-]{3,}", query.lower()) if t not in _STOPWORDS]
+            q_terms = [t for t in re.findall(r"[a-z0-9_.\-]{2,}", query.lower()) if t not in _STOPWORDS]
             for sec in sectors:
                 ledger = (getattr(self.memory, "ledgers", {}) or {}).get(sec, [])
                 if not ledger or len(ledger) > 2000:
@@ -410,6 +566,44 @@ class PostTokenCognitiveCore:
         return (gear, raw_hits)
 
     @staticmethod
+    def _clean_prose_sentence(raw_line: str) -> Optional[str]:
+        """
+        v2.6.2 Ticket #3 Sentence Hygiene Filter:
+          - Rejects JSON/tool payloads (`{"op":...}`), raw Python source/tracebacks, and Markdown pipe tables.
+          - Trims broken mid-word PDF chunk prefixes (`}$), however...`, `gn3D> = ...`).
+          - Deduplicates repeated PDF dual-layer KaTeX spans (`O(1)O(1)O(1)` -> `O(1)`).
+          - Rejects low-letter-ratio raw OCR numeric/symbol soup (`.31^592 .321424`).
+        """
+        s = re.sub(r"\s+", " ", str(raw_line or "")).strip()
+        if len(s) < 28:
+            return None
+        if _JSON_OR_CODE_PREFIX_RE.search(s) or _CODE_NOISE_SUBSTR_RE.search(s):
+            return None
+        if s.count("|") >= 3 or s.count("{") + s.count("}") >= 4:
+            return None
+
+        # Strip leading markdown list/header tokens & mid-word chunk debris
+        s = re.sub(r"^(?:[#*\->•]+\s+)+", "", s).replace("**", "").strip()
+        if not s.startswith("["):
+            s = _MIDWORD_FRAG_PREFIX_RE.sub("", s)
+            s = _LEADING_MIDWORD_CHUNK_RE.sub("", s)
+        s = s.strip()
+
+        # Deduplicate repeated inline PDF dual-layer math/KaTeX spans (`O(1)O(1)O(1)` -> `O(1)`)
+        s = _GLUED_KATEX_DUP_RE.sub(r"\1", s)
+        s = _WORD_DUP_RE.sub(r"\1", s)
+        s = re.sub(r"(O\([^)]{1,10}\))(?:\1)+", r"\1", s)
+
+        if len(s) < 30:
+            return None
+        alpha_cnt = sum(1 for ch in s if ch.isalpha())
+        if (alpha_cnt / float(len(s))) < 0.48:
+            return None
+        if len(re.findall(r"\b[A-Za-z]{3,}\b", s)) < 4:
+            return None
+        return s[:320]
+
+    @staticmethod
     def _weave_extractive_sentences(
         query: str,
         ur412: Dict[str, Any],
@@ -419,30 +613,54 @@ class PostTokenCognitiveCore:
     ) -> List[Dict[str, Any]]:
         """
         Resonant Sentinel Extractive Geometric SentenceWeaver (0 autoregressive tokens):
-          Scores candidate sentences from top fragments against the continuous trajectory
-          `(z_0, z_1, z_2, z_3)` + `UR-412` anchor matches, downweights `[LEGACY-RETIRED: ...]`
-          sentences so retired constants never headline synthesis, and deduplicates near-clones.
+          Scores clean prose sentences from top fragments against `(z_0..z_k)` + `UR-412` anchors +
+          exact hyphenated/numeric identifiers + title-match priority, while filtering JSON/OCR/KaTeX noise
+          and downweighting `[LEGACY-RETIRED: ...]` archival hits.
         """
-        anchor_terms = [str(a["match"]).lower() for a in ur412.get("anchors", []) if len(str(a.get("match", ""))) >= 3]
+        q_low = (query or "").strip().lower()
+        focus_terms = [
+            t.strip(".-_/")
+            for t in re.findall(r"[a-z0-9_.\-]{2,40}", q_low)
+            if t.strip(".-_/") not in _STOPWORDS and (len(t.strip(".-_/")) >= 3 or bool(_IDENTIFIER_RE.search(t)))
+        ]
+        id_terms = [t for t in focus_terms if _IDENTIFIER_RE.search(t)]
+        anchor_terms = list(dict.fromkeys(
+            focus_terms
+            + [
+                str(a["match"]).lower()
+                for a in ur412.get("anchors", [])
+                if len(str(a.get("match", ""))) >= 2 and str(a.get("match", "")).lower() not in _STOPWORDS
+            ]
+        ))
         candidates: List[Tuple[float, np.ndarray, Dict[str, Any]]] = []
 
         for cite_idx, hit in enumerate(clean_hits[:14], 1):
             raw_txt = str(hit.get("text", "")).strip()
             is_leg = bool(hit.get("legacy_quarantined", False)) or "[LEGACY-RETIRED:" in raw_txt
-            # Strip leading `[PAPER:...]` or `[LEGACY-RETIRED:...]` prefixes only for clean sentence splitting
+            is_title_hit = bool(hit.get("title_matched", False))
             body_txt = re.sub(r"^\[LEGACY-RETIRED:[^\]]+\]\s*", "", raw_txt)
-            sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", body_txt) if len(s.strip()) >= 32]
-            if not sents and len(body_txt) >= 20:
-                sents = [body_txt[:280]]
+            raw_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", body_txt) if len(s.strip()) >= 28]
+            if not raw_sents and len(body_txt) >= 28:
+                raw_sents = [body_txt[:300]]
 
-            for s in sents[:5]:
-                s_clean = s[:320]
+            kept_in_hit = 0
+            for s in raw_sents:
+                if kept_in_hit >= 5:
+                    break
+                s_clean = PostTokenCognitiveCore._clean_prose_sentence(s)
+                if not s_clean:
+                    continue
+                kept_in_hit += 1
                 sv = deterministic_text_embedding(s_clean, dim=1024)
                 traj_sim = max(float(np.dot(sv, wv)) for wv in waypoint_vecs) if waypoint_vecs else 0.0
                 low_s = s_clean.lower()
                 anc_hits = sum(1 for t in anchor_terms if t in low_s)
-                pen = -0.25 if is_leg else 0.0
-                score = traj_sim + 0.06 * min(anc_hits, 5) + pen
+                exact_id_hits = sum(1 for t in id_terms if t in low_s)
+                title_boost = 0.28 if is_title_hit else 0.0
+                id_boost = 0.22 * min(exact_id_hits, 3)
+                rank_bonus = 0.12 / (1.0 + 0.35 * (cite_idx - 1))
+                pen = -0.35 if is_leg else 0.0
+                score = traj_sim + 0.08 * min(anc_hits, 6) + title_boost + id_boost + rank_bonus + pen
                 if is_leg:
                     s_clean = f"[LEGACY-RETIRED CONTEXT] {s_clean}"
                 candidates.append((
@@ -511,9 +729,24 @@ class PostTokenCognitiveCore:
         # ── M2: SMQU 3-Vector Cayley Rotor & 120-deg Closure ──
         m2 = self.step_m2_smqu(q_str, persist=False)
 
-        # ── Receptive Core & M3: 3-Hop Continuous Rollout + Tri-Bank Retrieval + G_24 Seal ──
-        rollout = self.jepa.rollout_concept_trajectory(q_str, memory=self.memory, hops=hops, top_k_per_hop=2)
-        gear, raw_hits = self._retrieve_dual_gear(q_str, caller_role=role, force_dense=force_dense)
+        # ── Receptive Core & M3: Obsidian/Codex Title Priority + Dual-Gear Tri-Bank + 3-Hop Rollout + G_24 Seal ──
+        priority_hits, cached_v_hits, has_exact_priority = self._collect_obsidian_and_codex_priority_hits(
+            q_str, m1, is_admin=is_admin
+        )
+        gear, bank_hits = self._retrieve_dual_gear(
+            q_str,
+            caller_role=role,
+            force_dense=force_dense,
+            has_exact_priority_hit=has_exact_priority,
+        )
+        raw_hits = priority_hits + bank_hits
+        rollout = self.jepa.rollout_concept_trajectory(
+            q_str,
+            memory=self.memory,
+            hops=hops,
+            top_k_per_hop=2,
+            precomputed_pool=raw_hits,
+        )
 
         # Merge unique hits & run NON-NEGOTIABLE Legacy Quarantine Filter + ARTEX tag-breakout neutralization
         dedup: List[Dict[str, Any]] = []
@@ -584,8 +817,7 @@ class PostTokenCognitiveCore:
         vault_bridges: List[str] = []
         if self.vaults is not None:
             try:
-                v_scope = "both" if is_admin else "knowledge"
-                v_hits = self.vaults.search(q_str, vault=v_scope, limit=3).get("hits", [])
+                v_hits = cached_v_hits
                 for idx_v, vh in enumerate(v_hits[:3]):
                     v_name = vh.get("vault", "knowledge")
                     n_path = vh.get("note_path", "")
@@ -706,9 +938,9 @@ class PostTokenCognitiveCore:
     def format_direct_report(state: PostTokenState, failover_banner: bool = False) -> str:
         """Renders a clean, human-readable, citation-locked Post-Token Cognitive Synthesis (`0` LLM tokens)."""
         hdr = (
-            "[AUTO-FAILOVER -> POST-TOKEN DIRECT ENGINE v2.6.1 (LLMs unloaded | 0 tokens | 0 MB VRAM)]"
+            "[AUTO-FAILOVER -> POST-TOKEN DIRECT ENGINE v2.6.2 (LLMs unloaded | 0 tokens | 0 MB VRAM)]"
             if failover_banner
-            else "[POST-TOKEN DIRECT COGNITION v2.6.1 | 0 LLM Tokens | 0 MB VRAM | 0 Network Calls]"
+            else "[POST-TOKEN DIRECT COGNITION v2.6.2 | 0 LLM Tokens | 0 MB VRAM | 0 Network Calls]"
         )
         m1 = state.m1_ur412
         m2 = state.m2_cayley_s3

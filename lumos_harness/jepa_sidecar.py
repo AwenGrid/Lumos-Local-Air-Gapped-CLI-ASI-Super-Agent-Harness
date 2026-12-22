@@ -259,7 +259,7 @@ class JEPASidecarEngine:
         np.savez_compressed(self.weights_path, W_enc=self.W_enc, W_dec=self.W_dec)
         sha = hashlib.sha256(self.weights_path.read_bytes()).hexdigest()
         manifest = {
-            "version": "2.6.1",
+            "version": "2.6.2",
             "dim": self.dim,
             "bottleneck_dim": self.bottleneck_dim,
             "trained": self.trained,
@@ -772,7 +772,7 @@ class JEPASidecarEngine:
             self.memory_buffer_meta = dict(memory_buffer_meta)
         q_list = [round(float(x), 10) for x in self.session_q_s3]
         body = {
-            "version": "2.6.1",
+            "version": "2.6.2",
             "q_s3": q_list,
             "step_count": int(self.session_step_count),
             "context_ref": self.context_ref,
@@ -874,12 +874,13 @@ class JEPASidecarEngine:
         memory: Any = None,
         hops: int = 3,
         top_k_per_hop: int = 2,
+        precomputed_pool: Optional[Sequence[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """
-        v2.5.0 Pre-Token Continuous Concept Trajectory Rollout (`jepa rollout <query> [--hops 3]`):
+        v2.5.0 / v2.6.2 Pre-Token Continuous Concept Trajectory Rollout (`jepa rollout <query> [--hops 3]`):
           - Evolves `z_0 -> z_1 -> ... -> z_k` purely in 1024d + S^3 Cayley rotor space (< 2 ms, 0 tokens, 0 VRAM).
           - Optionally anchors each continuous waypoint onto verified fragments in `knowledge` / `library`
-            STRICTLY enforcing v1.3 Legacy Quarantine (`apply_legacy_quarantine`) so retired constants
+            STRICTLY enforcing v1.3 Legacy Quarantine (`apply_legacy_quarantine_filter`) so retired constants
             (`0.535233`, `K_ELG`, `F = 0.48`) can never be elevated.
         """
         from .hybrid_fts import apply_legacy_quarantine_filter
@@ -892,14 +893,30 @@ class JEPASidecarEngine:
         q_traj = self.session_q_s3.copy()
         waypoints: List[Dict[str, Any]] = []
 
-        # Optional candidate pool fetched once from read-only knowledge/library sectors
+        # Optional candidate pool (reuses precomputed M3 pool in `/direct` to avoid duplicate 359k library scans)
         pool: List[Dict[str, Any]] = []
         pool_vecs: Optional[np.ndarray] = None
-        if memory is not None:
-            raw_pool: List[Dict[str, Any]] = []
+        if precomputed_pool is not None:
+            raw_pool = list(precomputed_pool)
+            if raw_pool:
+                pool = apply_legacy_quarantine_filter(raw_pool, query=query_text)
+                pool_vecs = np.stack(
+                    [deterministic_text_embedding(str(it.get("text", "")), dim=self.dim) for it in pool],
+                    axis=0,
+                )
+        elif memory is not None:
+            raw_pool = []
             fts_idx = getattr(memory, "fts5", None)
             enc_warm = getattr(memory, "_encoder", None) is not None or bool(getattr(memory, "use_fallback_encoder", False))
             for sec in ("knowledge", "library"):
+                # v2.6.2 Smart library cap: skip 359k dense library scan if knowledge already yielded >= 6 strong hits
+                if sec == "library" and len(raw_pool) >= 6:
+                    if fts_idx is not None and hasattr(fts_idx, "search_bm25"):
+                        try:
+                            raw_pool.extend(fts_idx.search_bm25(query_text, sector="library", top_k=6))
+                        except Exception:
+                            pass
+                    continue
                 try:
                     if enc_warm and hasattr(memory, "hybrid_search"):
                         raw_pool.extend(memory.hybrid_search(query_text, sector=sec, top_k=12, enable_associator_rerank=False))
@@ -967,7 +984,7 @@ class JEPASidecarEngine:
     def status(self) -> Dict[str, Any]:
         return {
             "ok": True,
-            "version": "2.6.1",
+            "version": "2.6.2",
             "device": "cpu_0mb_vram",
             "local_files_only": True,
             "network_calls": 0,
