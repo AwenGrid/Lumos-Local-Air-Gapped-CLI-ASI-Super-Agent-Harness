@@ -9,7 +9,8 @@ with SHA-256 checksums and an SPCS SHA-256 Merkle Root manifest.
 Modes:
   - pdfs      : Exports only monograph PDF chunks from `knowledge` (~3-10 MB, ultra-lightweight)
   - knowledge : Exports the full `knowledge` bank (monograph PDFs + research/dream pings; no conversations)
-  - personal  : Exports `shared` (conversations) + `knowledge` (full personal vault)
+  - personal  : Exports `shared` (conversations) + `knowledge` (full personal vault; optional `--include-private` / `--include-library`)
+  - library   : Exports the `library` sector (`library_fts5.sqlite`) for large SD-card / tablet deployments
   - all       : Exports pdfs, knowledge, and personal packs in one run
 
 Zero re-embedding required. Never modifies the live desktop FAISS or JSONL indices.
@@ -222,6 +223,7 @@ def export_mobile_packs(
     out_dir: Path,
     mode: str = "all",
     include_private: bool = False,
+    include_library: bool = False,
     bundle_nodes: bool = True,
     sync_fts: bool = False,
     root_dir: Path = ROOT_DIR,
@@ -257,11 +259,23 @@ def export_mobile_packs(
                 where_params=(),
             )
             packs.append(info)
+        elif m == "library":
+            info = _export_single_pack(
+                src_db=src_db,
+                dst_db=out_dir / "library_fts5.sqlite",
+                pack_name="library_archive",
+                where_sql="sector = 'library'",
+                where_params=(),
+            )
+            packs.append(info)
         elif m == "personal":
+            sectors = ["shared", "knowledge"]
             if include_private:
-                where_sql = "sector IN ('shared', 'knowledge', 'private')"
-            else:
-                where_sql = "sector IN ('shared', 'knowledge')"
+                sectors.append("private")
+            if include_library:
+                sectors.append("library")
+            placeholders = ", ".join(f"'{s}'" for s in sectors)
+            where_sql = f"sector IN ({placeholders})"
             info = _export_single_pack(
                 src_db=src_db,
                 dst_db=out_dir / "personal_full_fts5.sqlite",
@@ -303,11 +317,12 @@ def export_mobile_packs(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Export portable SQLite FTS5 packs for Lumos Pocket (Android / Termux).")
-    parser.add_argument("--mode", choices=["pdfs", "knowledge", "personal", "all"], default="all", help="Which pack(s) to export.")
+    parser.add_argument("--mode", choices=["pdfs", "knowledge", "personal", "library", "all"], default="all", help="Which pack(s) to export.")
     parser.add_argument("--src", type=str, default="", help="Path to source fts5_index.sqlite (defaults to Harness memory_data/fts5_index.sqlite).")
     parser.add_argument("--out", type=str, required=True, help="Output directory for exported mobile packs.")
     parser.add_argument("--sync-fts", action="store_true", help="Sync desktop JSONL ledgers into FTS5 before exporting.")
     parser.add_argument("--include-private", action="store_true", help="Include desktop private sector in personal pack.")
+    parser.add_argument("--include-library", action="store_true", help="Include desktop library sector (359k+ chunks) in personal pack.")
     parser.add_argument("--no-nodes", action="store_true", help="Skip bundling nodes/ cheat sheets and registry.")
     args = parser.parse_args()
 
@@ -320,6 +335,7 @@ def main() -> int:
         out_dir=out_dir,
         mode=args.mode,
         include_private=args.include_private,
+        include_library=args.include_library,
         bundle_nodes=not args.no_nodes,
         sync_fts=args.sync_fts,
     )

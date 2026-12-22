@@ -419,6 +419,7 @@ class PocketLanSyncServer:
         mailbox: Optional[Any] = None,
         grimoire_provider: Optional[Any] = None,
         relay_queue: Optional[Any] = None,
+        direct_provider: Optional[Any] = None,
     ):
         if not is_rfc1918_or_loopback(bind_host):
             raise PermissionError(f"S9 AIR-GAP LOCK: Refusing to bind Pocket Sync to non-RFC1918 host {bind_host!r}.")
@@ -433,6 +434,8 @@ class PocketLanSyncServer:
         self.mailbox = mailbox
         self.grimoire_provider = grimoire_provider
         self.relay_queue = relay_queue
+        self.direct_provider = direct_provider
+        self._lazy_post_token: Optional[Any] = None
         self._httpd: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
         self.uplink_accepted: int = 0
@@ -521,6 +524,32 @@ class PocketLanSyncServer:
             return (False, {"error": status})
         return self.ingest_uplink_notes({"notes": notes, "spcs_merkle_root": frame["circuit3_spcs_root"]})
 
+    def execute_direct_query(self, query: str, dense: bool = False) -> Tuple[bool, Dict[str, Any]]:
+        """v1.6/v2.6 RFC 1918 LAN Post-Token Direct synthesis for Lumos Pocket (`0` LLM tokens, `0` VRAM)."""
+        q_str = (query or "").strip()
+        if not q_str:
+            return (False, {"error": "Empty query."})
+        if self.direct_provider is not None:
+            return (True, self.direct_provider(q_str, bool(dense)))
+        if self._lazy_post_token is None:
+            from .jepa_sidecar import JEPASidecarEngine
+            from .post_token_core import PostTokenCognitiveCore
+            from .ure_vm import UREVM
+            vm = UREVM()
+            jepa = JEPASidecarEngine(
+                jepa_dir=self.export_dir / "jepa",
+                models_cache_dir=self.export_dir / "models_jepa",
+            )
+            self._lazy_post_token = PostTokenCognitiveCore(
+                memory=self.memory,
+                vm=vm,
+                jepa=jepa,
+                vaults=self.obsidian_vault,
+            )
+        from .post_token_core import PostTokenCognitiveCore
+        st = self._lazy_post_token.execute_direct(q_str, caller_role="admin", force_dense=bool(dense))
+        return (True, {**st.to_dict(), "rendered_text": PostTokenCognitiveCore.format_direct_report(st)})
+
     def start(self) -> Dict[str, Any]:
         if self._httpd is not None:
             return self.pairing_info()
@@ -582,7 +611,7 @@ class PocketLanSyncServer:
             def do_POST(self) -> None:
                 if not self._auth():
                     return
-                if self.path not in ("/uplink/notes", "/uplink/syntonic", "/mailbox"):
+                if self.path not in ("/uplink/notes", "/uplink/syntonic", "/mailbox", "/direct"):
                     self._send_json(404, {"ok": False, "error": "Unknown route"})
                     return
                 clen = min(2 * 1024 * 1024, int(self.headers.get("Content-Length", "0") or 0))
@@ -591,6 +620,13 @@ class PocketLanSyncServer:
                     payload = json.loads(body.decode("utf-8"))
                 except Exception:
                     self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+                    return
+                if self.path == "/direct":
+                    ok_d, res_d = server_ref.execute_direct_query(
+                        str(payload.get("query", "")),
+                        dense=bool(payload.get("dense", False)),
+                    )
+                    self._send_json(200 if ok_d else 400, {"ok": ok_d, **res_d})
                     return
                 if self.path == "/mailbox":
                     if server_ref.mailbox is None:

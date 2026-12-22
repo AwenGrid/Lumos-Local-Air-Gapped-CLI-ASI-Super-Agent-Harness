@@ -361,6 +361,7 @@ class LumosHarnessApp:
                 mailbox=self.mailbox,
                 grimoire_provider=self._provide_pocket_grimoire,
                 relay_queue=self.relay_queue,
+                direct_provider=self._provide_pocket_direct,
             )
             self.pocket_sync_server.start()
 
@@ -467,6 +468,12 @@ class LumosHarnessApp:
         if isinstance(cached, dict) and cached.get("ok"):
             return cached
         return self.grimoire.run_reading(live=False, caller_context="pocket_lan", save_snapshot=False)
+
+    def _provide_pocket_direct(self, query: str, dense: bool = False) -> Dict[str, Any]:
+        """Serves 0-Token / 0-VRAM Post-Token Direct synthesis over PC 531k+ Tri-Bank + Library + Obsidian 2-hop to Pocket."""
+        caller_role = self.nodes.get_role(self.active_node)
+        st = self.post_token.execute_direct(query, caller_role=caller_role, force_dense=bool(dense))
+        return {**st.to_dict(), "rendered_text": PostTokenCognitiveCore.format_direct_report(st)}
 
     @staticmethod
     def _load_sentinel(path: Optional[str | Path]) -> Optional[Dict[str, Any]]:
